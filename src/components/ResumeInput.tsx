@@ -167,7 +167,7 @@ const ResumeInput = ({ onSubmit, isLoading }: ResumeInputProps) => {
 
       <Button
         type="submit"
-        disabled={isLoading || !resume.trim()}
+        disabled={isLoading || parsing || !resume.trim()}
         className="w-full font-mono text-sm font-semibold"
         size="lg"
       >
