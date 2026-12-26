@@ -102,6 +102,28 @@ Deno.serve(
       PRODUCTION_AGENT_BUDGET,
     );
 
+    const saved = await context.rpc(
+      "persist_agent_result",
+      {
+        p_run_id: context.runId,
+        p_resume_id: request.resumeId,
+        p_status: result.state.status,
+        p_request: request,
+        p_usage: result.state.usage,
+        p_events: result.state.events,
+        p_jobs: result.jobs,
+      },
+    );
+
+    if (
+      !isRecord(saved) ||
+      saved.saved !== true ||
+      saved.run_id !== context.runId ||
+      saved.job_count !== result.jobs.length
+    ) {
+      throw new Error("Agent result persistence failed");
+    }
+
     if (result.state.status === "partial") {
       context.markPartial();
     }

@@ -16,7 +16,7 @@ type AgentContext = {
     anonKey: string;
     accessToken: string;
   };
-  rpc: (name: "record_job_search", args: Record<string, unknown>) => Promise<unknown>;
+  rpc: (name: "record_job_search" | "persist_agent_result", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
   markPartial: () => void;
 };
@@ -124,7 +124,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       const secretKey = Deno.env.get("SUPABASE_SECRET_KEY") || legacyServiceKey;
       if (!secretKey) throw new Error("Supabase RPC configuration unavailable");
 
-      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search", args: Record<string, unknown>) => {
+      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "persist_agent_result", args: Record<string, unknown>) => {
         const rpcHeaders: Record<string, string> = { apikey: secretKey, "Content-Type": "application/json" };
         if (secretKey === legacyServiceKey) rpcHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/rpc/${name}`, {

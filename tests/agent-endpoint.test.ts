@@ -36,6 +36,8 @@ let authStatus: number;
 let authUser: unknown;
 let storedResume: string | null;
 let quotaResponse: unknown;
+let persistenceResponse: unknown;
+let persistenceFailure: boolean;
 
 beforeAll(async () => {
   vi.stubGlobal("Deno", {
@@ -66,6 +68,8 @@ beforeEach(() => {
   authUser = { id: userId, role: "authenticated" };
   storedResume = originalResume;
   quotaResponse = { run_id: runId };
+  persistenceResponse = undefined;
+  persistenceFailure = false;
 
   fetchMock.mockReset().mockImplementation(
     async (input, init) => {
@@ -110,6 +114,24 @@ beforeEach(() => {
 
         if (url.pathname.endsWith("/reserve_agent_run")) {
           return Response.json(quotaResponse);
+        }
+
+        if (url.pathname.endsWith("/persist_agent_result")) {
+          expect(body.p_run_id).toBe(runId);
+          expect(body.p_resume_id).toBe(resumeId);
+          expect(body.p_user_id).toBe(userId);
+
+          if (persistenceFailure) {
+            return Response.json({ message: "Database unavailable" }, {
+              status: 503,
+            });
+          }
+
+          return Response.json(persistenceResponse === undefined ? {
+            saved: true,
+            run_id: body.p_run_id,
+            job_count: body.p_jobs.length,
+          } : persistenceResponse);
         }
 
         if (url.pathname.endsWith("/finish_agent_run")) {
@@ -319,11 +341,132 @@ describe("Authenticated agent endpoint", () => {
       p_status: "completed",
     });
   });
+
+  it("persists a successful result and validates its acknowledgment", async () => {
+    mockAgentExecution({ count: 2 });
+
+    const response = await post(request);
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    const [, options] = callsTo(
+      "/rest/v1/rpc/persist_agent_result",
+    )[0];
+    const saved = JSON.parse(String(options?.body));
+
+    expect(saved).toMatchObject({
+      p_user_id: userId,
+      p_run_id: runId,
+      p_resume_id: resumeId,
+      p_status: "awaiting_approval",
+      p_request: request,
+    });
+    expect(saved.p_jobs).toHaveLength(2);
+    expect(saved.p_jobs[0]).toMatchObject({
+      job: { id: makeAgentJob(0).id },
+      assessment: { verdict: "proceed" },
+      draft: { resume: originalResume },
+    });
+    expect(data.jobs).toHaveLength(2);
+  });
+
+  it("persists partial results before returning them", async () => {
+    mockAgentExecution({ failedQueries: 1 });
+
+    const response = await post(request);
+    const [, options] = callsTo(
+      "/rest/v1/rpc/persist_agent_result",
+    )[0];
+    const saved = JSON.parse(String(options?.body));
+
+    expect(response.status).toBe(200);
+    expect(saved.p_status).toBe("partial");
+    expect(saved.p_jobs).toHaveLength(1);
+    expect(callsTo("/rest/v1/rpc/persist_agent_result"))
+      .toHaveLength(1);
+  });
+
+  it("persists failed searches and returns their failure status", async () => {
+    mockAgentExecution({ searchFailure: true });
+
+    const response = await post(request);
+    const [, options] = callsTo(
+      "/rest/v1/rpc/persist_agent_result",
+    )[0];
+
+    expect(response.status).toBe(502);
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      p_run_id: runId,
+      p_status: "failed",
+      p_jobs: [],
+    });
+  });
+
+  it("does not run or persist for an unauthorized identity", async () => {
+    authUser = { id: "not-a-user-id", role: "authenticated" };
+
+    const response = await post(request);
+
+    expect(response.status).toBe(401);
+    expect(callsTo("/rest/v1/rpc/persist_agent_result"))
+      .toHaveLength(0);
+    expect(toolCalls()).toHaveLength(0);
+  });
+
+  it("keeps caller identity overrides out of the persisted request", async () => {
+    mockAgentExecution();
+
+    const response = await post({
+      ...request,
+      userId: "00000000-0000-4000-8000-999999999999",
+      runId: "00000000-0000-4000-8000-999999999998",
+    });
+
+    expect(response.status).toBe(200);
+    const [, options] = callsTo(
+      "/rest/v1/rpc/persist_agent_result",
+    )[0];
+    const saved = JSON.parse(String(options?.body));
+
+    expect(saved.p_user_id).toBe(userId);
+    expect(saved.p_run_id).toBe(runId);
+    expect(saved.p_request).toEqual(request);
+  });
+
+  it("returns unavailable when the persistence database call fails", async () => {
+    persistenceFailure = true;
+    mockAgentExecution();
+
+    const response = await post(request);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "Service temporarily unavailable",
+    });
+    expect(callsTo("/rest/v1/rpc/finish_agent_run"))
+      .toHaveLength(1);
+  });
+
+  it.each([
+    null,
+    { saved: false, run_id: runId, job_count: 0 },
+    { saved: true, run_id: "00000000-0000-4000-8000-999999999999", job_count: 0 },
+    { saved: true, run_id: runId, job_count: 2 },
+  ])("rejects malformed or mismatched persistence acknowledgment", async (ack) => {
+    persistenceResponse = ack;
+    mockAgentExecution();
+
+    const response = await post(request);
+
+    expect(response.status).toBe(503);
+    expect(callsTo("/rest/v1/rpc/persist_agent_result"))
+      .toHaveLength(1);
+  });
 });
 
 function makeAgentJob(index: number) {
   return {
-    id: `job-${index}`,
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
     externalId: `external-${index}`,
     title: "AI Engineer",
     company: `Employer ${index}`,
