@@ -1,0 +1,30 @@
+import type { Job } from "@/components/JobCard";
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isJob(value: unknown): value is Job {
+  if (!isRecord(value)) return false;
+
+  const { title, company, location, description, url, source, postedDate, category,
+    salaryMin, salaryMax, score, fitScore, reasons, gaps, recommendation } = value;
+  return (
+    [title, company, location].every((field) => typeof field === "string") &&
+    [description, url, source].every((field) => field === undefined || typeof field === "string") &&
+    [postedDate, category].every((field) => field == null || typeof field === "string") &&
+    [salaryMin, salaryMax].every((salary) => salary == null || typeof salary === "number") &&
+    (score === undefined || typeof score === "number") &&
+    typeof fitScore === "number" && Number.isFinite(fitScore) &&
+    isStringArray(reasons) && isStringArray(gaps) &&
+    (recommendation === "apply" || recommendation === "maybe" || recommendation === "skip")
+  );
+}
+
+export function isJobSearchResponse(value: unknown): value is { jobs: Job[] } {
+  return isRecord(value) && Array.isArray(value.jobs) && value.jobs.every(isJob);
+}

@@ -1,151 +1,74 @@
 # Candid Fit Finder
 
-An AI-powered job matching tool that gives you **brutally honest** assessments of how well you fit a role — including when you don't.
+Candid Fit Finder searches real US job listings from Adzuna and ranks them against a pasted résumé. It highlights strengths and gaps, then helps draft a tailored résumé and cover letter for a selected job.
 
-Most job tools tell you what you want to hear. This one doesn't.
+## What works today
 
-![Job Fit Finder](public/placeholder.svg)
+- Paste a résumé and choose a location or a remote preference. Search infers target titles and seniority from the résumé, queries Adzuna, deduplicates results by title, company, and location, and returns up to 20 ranked postings with source links.
+- Search fit scores and Apply, Maybe, and Skip labels come from rules for title overlap, skills, seniority, location, and listing quality. Adzuna supplies the underlying listings.
+- Tailor a résumé and cover letter from a job card. The Edge Function tries Anthropic, then OpenAI if configured, then a local template. Drafts can be copied or exported as Word documents or PDFs. Applications are submitted by the user outside the app.
+- The separate `assess-fit` endpoint accepts a job description and a résumé and returns a first-person Anthropic assessment. The current landing page exposes search and tailoring.
 
----
+The frontend uses React 18, TypeScript, Vite, Tailwind CSS, and shadcn/ui. The backend uses Supabase Edge Functions on Deno. Vitest runs automated tests using fixture data and mocked API calls. The app keeps search results, résumés, and drafts in React state. The repository has no database migrations, and the generated Supabase types list no public tables.
 
-## What It Does
+## Local development
 
-1. **Paste your resume** — drop in your experience as plain text
-2. **Get matched jobs** — AI generates 5–8 realistic job listings ranked by fit score
-3. **See honest assessments** — each listing includes a candid first-person evaluation of gaps and strengths
-4. **Assess a specific role** — paste any job description for a detailed fit breakdown
-5. **Tailor your application** — get a rewritten resume and cover letter targeted to a specific job
-
----
-
-## Tech Stack
-
-- **Frontend:** React + TypeScript + Tailwind CSS + shadcn/ui
-- **Backend:** Supabase Edge Functions (Deno)
-- **AI:** Claude Sonnet (Anthropic API)
-- **Build:** Vite
-- **Deployment:** Lovable + Supabase
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- [Node.js](https://nodejs.org/) 18+
-- [Supabase CLI](https://supabase.com/docs/guides/cli)
-- An [Anthropic API key](https://console.anthropic.com)
-
-### 1. Clone the repo
+Install Node.js 18+ and npm. Use the Supabase CLI and Docker if you plan to run a local Supabase stack. Deno is optional for type-checking Edge Functions.
 
 ```bash
-git clone https://github.com/kamilj62/candid-fit-finder.git
-cd candid-fit-finder
+npm ci
 ```
 
-### 2. Install dependencies
+Create an ignored `.env` file at the repository root. Use a URL and browser-safe key from the same project or local stack.
+
+```dotenv
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=your-publishable-or-legacy-anon-key
+```
+
+Vite exposes these variables in the browser bundle. Keep provider credentials and Supabase secret or service-role keys in the server environment. Before using a linked environment, verify that the Vite URL, the CLI project, and the intended Edge Functions are for the same project. [Vite environment variables](https://vite.dev/guide/env-and-mode.html) · [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
+
+For a local Supabase stack, put the server variables in an ignored file such as `supabase/.env.local`. Use the local API URL and browser key reported by Supabase.
 
 ```bash
-npm install
+supabase start
+supabase functions serve --env-file supabase/.env.local
 ```
 
-### 3. Set up environment variables
+For a hosted environment, set the same variables as Edge Function secrets on the intended Supabase project.
 
-Create a `.env` file in the root (or update the existing one):
-
-```env
-VITE_SUPABASE_URL=your-supabase-project-url
-VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-anon-key
-```
-
-### 4. Add your Anthropic API key to Supabase secrets
-
-In your [Supabase dashboard](https://supabase.com/dashboard) → Edge Functions → Secrets:
-
-```
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-> ⚠️ Never put your Anthropic API key in the frontend or commit it to git. It must live in Supabase secrets only.
-
-### 5. Deploy the edge functions
-
-```bash
-supabase functions deploy assess-fit
-supabase functions deploy search-jobs
-supabase functions deploy tailor-application
-```
-
-### 6. Run locally
+| Server variable | Used by |
+| --- | --- |
+| `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` | Required for real listings from `search-jobs` |
+| `ANTHROPIC_API_KEY` | Required for `assess-fit` and used as the first provider for tailoring |
+| `ANTHROPIC_MODEL` | Optional model override for both Anthropic calls. Defaults to `claude-sonnet-5-5` |
+| `OPENAI_API_KEY` | Optional fallback for `tailor-application`, using `gpt-4.1-mini` |
 
 ```bash
 npm run dev
 ```
 
----
-
 ## Edge Functions
 
-All AI logic runs server-side in Supabase Edge Functions. The frontend never touches the API key directly.
+| Function | Input | Output |
+| --- | --- | --- |
+| `search-jobs` | `resumeText` (also accepts `resume`), location, remote preference, and optional target titles | Ranked Adzuna listings and search metadata |
+| `assess-fit` | `jobDescription` and `resume` | A structured, first-person assessment of strengths and gaps |
+| `tailor-application` | `resume` and a job object | `resume` and `cover_letter` drafts |
 
-| Function | Endpoint | Description |
-|---|---|---|
-| `search-jobs` | `/functions/v1/search-jobs` | Analyzes resume, returns 5–8 matched job listings with fit scores |
-| `assess-fit` | `/functions/v1/assess-fit` | Takes a job description + resume, returns a structured honest assessment |
-| `tailor-application` | `/functions/v1/tailor-application` | Rewrites resume and generates cover letter for a specific job |
+Supabase exposes these functions under `/functions/v1/`. Test and deploy functions against your intended Supabase project according to its authentication settings. The current handlers have no user-level authorization and use wildcard CORS. The app currently has no sign-in flow. Use an isolated development or staging project for testing. [Supabase function configuration](https://supabase.com/docs/guides/functions/function-configuration)
 
----
+## Verification
 
-## Project Structure
-
-```
-candid-fit-finder/
-├── src/
-│   ├── components/
-│   │   ├── ResumeInput.tsx        # Resume paste input
-│   │   ├── JobCard.tsx            # Individual job listing card
-│   │   ├── JobResultsList.tsx     # List of matched jobs
-│   │   ├── AssessmentForm.tsx     # JD paste + assess fit form
-│   │   ├── AssessmentResult.tsx   # Honest fit assessment display
-│   │   └── TailoredApplication.tsx # Resume + cover letter output
-│   ├── pages/
-│   │   └── Index.tsx              # Main page
-│   └── integrations/
-│       └── supabase/              # Supabase client + types
-├── supabase/
-│   └── functions/
-│       ├── assess-fit/            # Fit assessment edge function
-│       ├── search-jobs/           # Job search edge function
-│       └── tailor-application/    # Application tailoring edge function
-└── public/
+```bash
+npm run test
+npm run build
+npm run lint
+npx tsc --noEmit -p tsconfig.app.json
+deno check --no-lock supabase/functions/search-jobs/index.ts supabase/functions/assess-fit/index.ts supabase/functions/tailor-application/index.ts
 ```
 
----
-
-## How the Honesty Works
-
-The AI is explicitly instructed to **not** oversell you. Key rules baked into the system prompts:
-
-- If there are 3+ major gaps → verdict is "Probably Not Your Person"
-- Missing a required skill → states it directly: "I don't have this"
-- No hedging phrases like "I believe I could learn quickly"
-- Match scores are not inflated — a 65 means 65
-
-The goal is to help you spend time on roles that are actually good fits, and skip the ones that aren't.
-
----
-
-## Deployment
-
-This project is deployed via [Lovable](https://lovable.dev) connected to Supabase. To deploy your own version:
-
-1. Fork this repo
-2. Create a new Lovable project and connect it to your GitHub
-3. Connect your Supabase project
-4. Add `ANTHROPIC_API_KEY` to your Supabase secrets
-5. Deploy edge functions via Supabase CLI
-
----
+Tests cover Adzuna queries and field mapping, deduplication, ranking, skill extraction, the tailoring and assessment provider paths, and document generation. They use synthetic résumés and mocked API calls and require no provider accounts.
 
 ## Author
 
@@ -153,8 +76,6 @@ This project is deployed via [Lovable](https://lovable.dev) connected to Supabas
 
 - GitHub: [@kamilj62](https://github.com/kamilj62)
 - Email: kamilj@umich.edu
-
----
 
 ## License
 

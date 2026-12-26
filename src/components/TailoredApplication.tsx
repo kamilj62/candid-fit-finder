@@ -13,9 +13,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { type Job } from "@/components/JobCard";
-import { Document, Packer, Paragraph, TextRun } from "docx";
-import { saveAs } from "file-saver";
-import jsPDF from "jspdf";
+import { isRecord } from "@/lib/function-responses";
 
 interface Props {
   job: Job;
@@ -25,7 +23,6 @@ interface Props {
 interface TailoredApplicationResponse {
   resume: string;
   cover_letter: string;
-  error?: string;
 }
 
 const TailoredApplication = ({ job, resume }: Props) => {
@@ -47,7 +44,7 @@ const TailoredApplication = ({ job, resume }: Props) => {
     setLoading(true);
 
     try {
-      const { data: res, error } = await supabase.functions.invoke("tailor-application", {
+      const { data: res, error } = await supabase.functions.invoke<unknown>("tailor-application", {
         body: {
           resume,
           job,
@@ -55,9 +52,13 @@ const TailoredApplication = ({ job, resume }: Props) => {
       });
 
       if (error) throw error;
-      if (res?.error) throw new Error(res.error);
+      if (isRecord(res) && typeof res.error === "string" && res.error) throw new Error(res.error);
 
-      if (!res?.resume || !res?.cover_letter) {
+      if (
+        !isRecord(res) ||
+        typeof res.resume !== "string" || !res.resume ||
+        typeof res.cover_letter !== "string" || !res.cover_letter
+      ) {
         throw new Error("Invalid response from tailor-application");
       }
 
@@ -65,11 +66,11 @@ const TailoredApplication = ({ job, resume }: Props) => {
         resume: res.resume,
         cover_letter: res.cover_letter,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         variant: "destructive",
         title: "Failed",
-        description: err?.message || "Try again",
+        description: (err instanceof Error && err.message) || "Try again",
       });
     } finally {
       setLoading(false);
@@ -109,6 +110,10 @@ const TailoredApplication = ({ job, resume }: Props) => {
 
   const downloadDocx = async (content: string, filename: string, title: string) => {
     try {
+      const [{ Document, Packer, Paragraph, TextRun }, { default: saveAs }] = await Promise.all([
+        import("docx"),
+        import("file-saver"),
+      ]);
       const lines = markdownToPlainLines(content);
 
       const doc = new Document({
@@ -148,8 +153,9 @@ const TailoredApplication = ({ job, resume }: Props) => {
     }
   };
 
-  const downloadPdf = (content: string, filename: string, title: string) => {
+  const downloadPdf = async (content: string, filename: string, title: string) => {
     try {
+      const { default: jsPDF } = await import("jspdf");
       const pdf = new jsPDF({
         orientation: "portrait",
         unit: "pt",
@@ -169,7 +175,7 @@ const TailoredApplication = ({ job, resume }: Props) => {
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(11);
 
-      const lines = pdf.splitTextToSize(
+      const lines: string[] = pdf.splitTextToSize(
         markdownToPlainLines(content).join("\n"),
         maxWidth
       );

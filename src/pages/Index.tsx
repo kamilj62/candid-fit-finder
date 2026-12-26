@@ -4,6 +4,7 @@ import ResumeInput from "@/components/ResumeInput";
 import JobResultsList from "@/components/JobResultsList";
 import { type Job } from "@/components/JobCard";
 import { useToast } from "@/hooks/use-toast";
+import { isJobSearchResponse, isRecord } from "@/lib/function-responses";
 
 const Index = () => {
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -27,7 +28,7 @@ const Index = () => {
           ? "Remote"
           : preferredLocation?.trim() || "United States";
 
-      const { data, error } = await supabase.functions.invoke("search-jobs", {
+      const { data, error } = await supabase.functions.invoke<unknown>("search-jobs", {
         body: {
           resumeText,
           location,
@@ -37,19 +38,18 @@ const Index = () => {
 
       if (error) throw error;
 
-      if (data?.jobs && Array.isArray(data.jobs)) {
+      if (isJobSearchResponse(data)) {
         setJobs(data.jobs);
       } else {
         throw new Error("Invalid response format");
       }
-    } catch (err: any) {
-      let description = err?.message || "Something went wrong. Please try again.";
-      const maybeResponse = err?.context;
+    } catch (err: unknown) {
+      let description = (err instanceof Error && err.message) || "Something went wrong. Please try again.";
 
-      if (maybeResponse && typeof maybeResponse.json === "function") {
+      if (isRecord(err) && err.context instanceof Response) {
         try {
-          const payload = await maybeResponse.json();
-          if (typeof payload?.error === "string" && payload.error.trim()) {
+          const payload: unknown = await err.context.json();
+          if (isRecord(payload) && typeof payload.error === "string" && payload.error.trim()) {
             description = payload.error;
           }
         } catch {

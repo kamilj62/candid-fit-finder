@@ -1,58 +1,39 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
-type Job = {
-  title?: string;
-  company?: string;
-  location?: string;
-  description?: string;
-  url?: string;
-  fitScore?: number;
-  reasons?: string[];
-  gaps?: string[];
-};
-
-type TailorRequest = {
-  resume?: string;
-  job?: Job;
-};
+import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
+import { corsHeaders, isRecord, isStringArray, jsonResponse } from "../_shared/http.ts";
 
 type TailorResponse = {
   resume: string;
   cover_letter: string;
 };
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const { resume, job }: TailorRequest = await req.json();
-
-    if (!resume || !resume.trim()) {
+    const body: unknown = await req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.resume !== "string" || !body.resume.trim()) {
       return jsonResponse({ error: "Missing resume" }, 400);
     }
 
-    if (!job || !job.title) {
+    const { resume, job } = body;
+    if (!isRecord(job) || typeof job.title !== "string" || !job.title.trim()) {
       return jsonResponse({ error: "Missing job data" }, 400);
     }
 
     const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
     const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
 
-    const company = job.company || "the employer";
-    const location = job.location || "";
-    const description = job.description || "";
-    const reasons = job.reasons || [];
-    const gaps = job.gaps || [];
+    const employer = typeof job.company === "string" ? job.company : "";
+    const company = employer || "the employer";
+    const location = typeof job.location === "string" ? job.location : "";
+    const description = typeof job.description === "string" ? job.description : "";
+    const reasons = isStringArray(job.reasons) ? job.reasons : [];
+    const gaps = isStringArray(job.gaps) ? job.gaps : [];
 
     const greeting =
-      !company || company.toLowerCase() === "unknown company"
+      company.toLowerCase() === "unknown company"
         ? "Dear Hiring Team,"
         : `Dear ${company} Hiring Team,`;
 
@@ -96,10 +77,10 @@ ${description.slice(0, 8000)}
 
     // 🔹 3. Final fallback
     return jsonResponse(
-      buildFallbackTailoring(resume, job, greeting, reasons, gaps)
+      buildFallbackTailoring(resume, job.title, employer, greeting, reasons)
     );
-  } catch (err) {
-    console.error("tailor-application error:", err);
+  } catch {
+    console.error("Application tailoring could not complete");
     return jsonResponse({ error: "Server error" }, 500);
   }
 });
@@ -122,24 +103,23 @@ async function callAnthropic(
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-3-5-sonnet-latest",
+        model: anthropicModel(),
         max_tokens: 1800,
-        temperature: 0.2,
         messages: [{ role: "user", content: prompt }],
       }),
     });
 
     if (!res.ok) {
-      console.error("Anthropic failed:", await res.text());
+      console.error("Anthropic tailoring failed:", res.status);
       return null;
     }
 
-    const data = await res.json();
-    const text = data?.content?.[0]?.text ?? "";
+    const data: unknown = await res.json();
+    const text = anthropicTextBlocks(data).join("\n");
 
     return safeParse(text);
-  } catch (err) {
-    console.error("Anthropic error:", err);
+  } catch {
+    console.error("Anthropic tailoring response could not be read");
     return null;
   }
 }
@@ -167,18 +147,30 @@ async function callOpenAI(
     });
 
     if (!res.ok) {
-      console.error("OpenAI failed:", await res.text());
+      console.error("OpenAI tailoring failed:", res.status);
       return null;
     }
 
-    const data = await res.json();
-    const text = data?.output_text || "";
-
-    return safeParse(text);
-  } catch (err) {
-    console.error("OpenAI error:", err);
+    const data: unknown = await res.json();
+    return safeParse(openAIText(data));
+  } catch {
+    console.error("OpenAI tailoring response could not be read");
     return null;
   }
+}
+
+function openAIText(data: unknown): string {
+  if (!isRecord(data)) return "";
+  if (typeof data.output_text === "string" && data.output_text) return data.output_text;
+  if (!Array.isArray(data.output)) return "";
+
+  return data.output.flatMap((item: unknown) => {
+    if (!isRecord(item) || item.type !== "message" || !Array.isArray(item.content)) return [];
+
+    return item.content.flatMap((part: unknown) =>
+      isRecord(part) && part.type === "output_text" && typeof part.text === "string" ? [part.text] : []
+    );
+  }).join("\n");
 }
 
 
@@ -188,10 +180,16 @@ async function callOpenAI(
 
 function safeParse(text: string): TailorResponse | null {
   try {
-    const parsed = JSON.parse(text);
-    if (parsed.resume && parsed.cover_letter) return parsed;
+    const parsed: unknown = JSON.parse(text);
+    if (
+      isRecord(parsed) &&
+      typeof parsed.resume === "string" && parsed.resume.trim() &&
+      typeof parsed.cover_letter === "string" && parsed.cover_letter.trim()
+    ) {
+      return { resume: parsed.resume, cover_letter: parsed.cover_letter };
+    }
   } catch {
-    console.error("Bad JSON:", text);
+    // Invalid provider output falls through to the next tailoring option.
   }
   return null;
 }
@@ -203,10 +201,10 @@ function safeParse(text: string): TailorResponse | null {
 
 function buildFallbackTailoring(
   resume: string,
-  job: Job,
+  title: string,
+  company: string,
   greeting: string,
-  reasons: string[],
-  gaps: string[]
+  reasons: string[]
 ): TailorResponse {
   const name = extractNameFromResume(resume);
 
@@ -214,13 +212,13 @@ function buildFallbackTailoring(
 
 ---
 
-Tailored for ${job.title}
+Tailored for ${title}
 Focus on: ${reasons.join(", ") || "relevant experience"}
 `;
 
   const fallbackCoverLetter = `${greeting}
 
-I am excited to apply for the ${job.title}${job.company ? ` at ${job.company}` : ""}.
+I am excited to apply for the ${title}${company ? ` at ${company}` : ""}.
 
 My experience aligns well with this role, especially in ${reasons.join(", ") || "software engineering"}.
 
@@ -255,19 +253,4 @@ function extractNameFromResume(resume: string): string {
   }
 
   return "Your Name";
-}
-
-
-// =======================
-// Response helper
-// =======================
-
-function jsonResponse(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": "application/json",
-    },
-  });
 }

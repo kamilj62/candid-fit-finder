@@ -1,29 +1,15 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
-type SearchRequest = {
-  resumeText?: string;
-  location?: string;
-  remoteOnly?: boolean;
-  targetTitles?: string[];
-  targetJobTitles?: string;
-};
+import { corsHeaders, isRecord, isStringArray, jsonResponse } from "../_shared/http.ts";
 
 type AdzunaJob = {
-  id?: string;
-  title?: string;
-  description?: string;
-  redirect_url?: string;
-  created?: string;
-  salary_min?: number;
-  salary_max?: number;
-  category?: { label?: string; tag?: string };
-  company?: { display_name?: string };
-  location?: { display_name?: string; area?: string[] };
+  title?: string | null;
+  description?: string | null;
+  redirect_url?: string | null;
+  created?: string | null;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  category?: { label?: string | null } | null;
+  company?: { display_name?: string | null } | null;
+  location?: { display_name?: string | null } | null;
 };
 
 type ScoredJob = AdzunaJob & {
@@ -36,18 +22,22 @@ type ScoredJob = AdzunaJob & {
   recommendation: "apply" | "maybe" | "skip";
 };
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const body: SearchRequest = await req.json();
+    const body: unknown = await req.json().catch(() => null);
+    if (!isRecord(body)) {
+      return jsonResponse({ error: "Expected a JSON object" }, 400);
+    }
 
-    const resumeText = (body.resumeText || (body as any).resume || "").trim();
-    console.log("Resume length:", resumeText.length);
-    console.log("Adzuna ID present:", !!Deno.env.get("ADZUNA_APP_ID"));
-    const location = (body.location || "United States").trim();
+    const primaryResume = typeof body.resumeText === "string" ? body.resumeText : "";
+    const legacyResume = typeof body.resume === "string" ? body.resume : "";
+    const resumeText = (primaryResume || legacyResume).trim();
+    const preferredLocation = typeof body.location === "string" ? body.location : "";
+    const location = (preferredLocation || "United States").trim();
     const remoteOnly = Boolean(body.remoteOnly);
 
     const explicitTitles = parseTargetTitles(body.targetTitles, body.targetJobTitles);
@@ -72,26 +62,22 @@ serve(async (req) => {
         ? explicitTitles
         : fallbackTitlesFromResumeText(resumeText);
 
-    const expandedTitles = expandTitles(inferredTitles, resumeText, seniority).slice(0, 3);
+    const expandedTitles = expandTitles(inferredTitles, resumeText).slice(0, 3);
     const searchLocations = buildSearchLocations(location, remoteOnly).slice(0, 2);
 
     const allJobs: AdzunaJob[] = [];
 
     for (const title of expandedTitles) {
       for (const searchLocation of searchLocations) {
-        const titleQuery = applySeniorityToQuery(title, seniority);
-
         const adzunaJobs = await fetchJobsForQuery({
           appId: ADZUNA_APP_ID,
           appKey: ADZUNA_APP_KEY,
-          titleQuery,
+          titleQuery: title,
           locationQuery: searchLocation,
-          remoteOnly,
           resultsPerPage: 10,
           page: 1,
         });
 
-        console.log(`Jobs for "${titleQuery}" in "${searchLocation}": ${adzunaJobs.length}`);
         allJobs.push(...adzunaJobs);
       }
     }
@@ -159,30 +145,14 @@ serve(async (req) => {
         totalDeduped: dedupedJobs.length,
       },
     });
-  } catch (error) {
-    console.error("search-jobs error:", error);
-
-    return jsonResponse(
-      {
-        error: error instanceof Error ? error.message : "Unknown server error",
-      },
-      500
-    );
+  } catch {
+    console.error("Job search could not complete");
+    return jsonResponse({ error: "Job search could not complete" }, 500);
   }
 });
 
-function jsonResponse(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": "application/json",
-    },
-  });
-}
-
-function parseTargetTitles(targetTitles?: string[], targetJobTitles?: string): string[] {
-  const fromArray = Array.isArray(targetTitles) ? targetTitles : [];
+function parseTargetTitles(targetTitles: unknown, targetJobTitles: unknown): string[] {
+  const fromArray = isStringArray(targetTitles) ? targetTitles : [];
   const fromString =
     typeof targetJobTitles === "string"
       ? targetJobTitles.split(",").map((s) => s.trim())
@@ -291,8 +261,7 @@ function fallbackTitlesFromResumeText(resumeText: string): string[] {
 
 function expandTitles(
   baseTitles: string[],
-  resumeText: string,
-  seniority: "entry" | "mid" | "senior"
+  resumeText: string
 ): string[] {
   const variations = new Set<string>();
 
@@ -335,16 +304,13 @@ function expandTitles(
   if (text.includes("fastapi")) variations.add("Backend Engineer");
 
   const cleaned = Array.from(variations)
-    .map((t) => normalizeTitleForSeniority(t, seniority))
+    .map(normalizeTitleForSearch)
     .filter(Boolean);
 
   return Array.from(new Set(cleaned)).slice(0, 8);
 }
 
-function normalizeTitleForSeniority(
-  title: string,
-  seniority: "entry" | "mid" | "senior"
-): string {
+function normalizeTitleForSearch(title: string): string {
   let normalized = title
     .replace(/\bSenior\b/gi, "")
     .replace(/\bStaff\b/gi, "")
@@ -356,14 +322,6 @@ function normalizeTitleForSeniority(
   if (!normalized) normalized = title.trim();
 
   return normalized;
-}
-
-function applySeniorityToQuery(
-  title: string,
-  seniority: "entry" | "mid" | "senior"
-): string {
-  // Keep queries simple — Adzuna struggles with complex OR queries
-  return title;
 }
 
 function buildSearchLocations(location: string, remoteOnly: boolean): string[] {
@@ -393,7 +351,6 @@ async function fetchJobsForQuery(params: {
   appKey: string;
   titleQuery: string;
   locationQuery: string;
-  remoteOnly: boolean;
   resultsPerPage?: number;
   page?: number;
 }): Promise<AdzunaJob[]> {
@@ -417,12 +374,29 @@ async function fetchJobsForQuery(params: {
   const response = await fetch(url.toString());
 
   if (!response.ok) {
-    console.warn("Adzuna search failed:", response.status, await response.text());
+    console.warn("Adzuna search failed:", response.status);
     return [];
   }
 
-  const data = await response.json();
-  return Array.isArray(data?.results) ? data.results : [];
+  const data: unknown = await response.json();
+  return isRecord(data) && Array.isArray(data.results) ? data.results.filter(isAdzunaJob) : [];
+}
+
+function isAdzunaJob(value: unknown): value is AdzunaJob {
+  if (!isRecord(value)) return false;
+
+  const { title, description, redirect_url, created, salary_min, salary_max, category, company, location } = value;
+  return (
+    [title, description, redirect_url, created].every(isOptionalString) &&
+    [salary_min, salary_max].every((salary) => salary == null || typeof salary === "number" && Number.isFinite(salary)) &&
+    (category == null || isRecord(category) && isOptionalString(category.label)) &&
+    (company == null || isRecord(company) && isOptionalString(company.display_name)) &&
+    (location == null || isRecord(location) && isOptionalString(location.display_name))
+  );
+}
+
+function isOptionalString(value: unknown): value is string | null | undefined {
+  return value == null || typeof value === "string";
 }
 
 function dedupeJobs(jobs: AdzunaJob[]): AdzunaJob[] {

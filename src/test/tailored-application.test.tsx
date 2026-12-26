@@ -1,0 +1,71 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { jsPDFOptions } from "jspdf";
+import { expect, it, vi } from "vitest";
+import TailoredApplication from "@/components/TailoredApplication";
+import type { Job } from "@/components/JobCard";
+
+const { invoke, saveWord, savePdf } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  saveWord: vi.fn<(blob: Blob, filename: string) => void>(),
+  savePdf: vi.fn<(contents: ArrayBuffer, filename?: string) => void>(),
+}));
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { functions: { invoke } },
+}));
+vi.mock("file-saver", () => ({ default: saveWord }));
+vi.mock("jspdf", async (importOriginal) => {
+  const { default: JsPDF } = await importOriginal<typeof import("jspdf")>();
+  return {
+    default: function (options: jsPDFOptions) {
+      const pdf = new JsPDF(options);
+      return Object.assign(pdf, {
+        save(filename?: string) {
+          savePdf(pdf.output("arraybuffer"), filename);
+          return pdf;
+        },
+      });
+    },
+  };
+});
+
+it("renders tailored drafts and generates the selected Word and PDF downloads", async () => {
+  const job: Job = {
+    title: "Backend Engineer",
+    company: "Example Labs",
+    location: "Remote",
+    fitScore: 85,
+    reasons: ["Python"],
+    gaps: [],
+    recommendation: "apply",
+  };
+  const resume = "Taylor Example\nBuilt Python services.";
+  invoke.mockResolvedValueOnce({
+    data: { resume: "# Taylor Example\nBuilt Python services.", cover_letter: "Dear Example Labs Hiring Team," },
+    error: null,
+  });
+  render(<TailoredApplication job={job} resume={resume} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Tailor Resume & Cover Letter" }));
+  expect(await screen.findByRole("heading", { name: "Taylor Example" })).toBeInTheDocument();
+  expect(screen.getByText("Dear Example Labs Hiring Team,")).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledWith("tailor-application", { body: { job, resume } });
+  expect(saveWord).not.toHaveBeenCalled();
+  expect(savePdf).not.toHaveBeenCalled();
+
+  const resumeToolbar = screen.getByText("Tailored Resume").parentElement;
+  const coverToolbar = screen.getByText("Cover Letter").parentElement;
+  if (!resumeToolbar || !coverToolbar) throw new Error("Expected document export buttons");
+  fireEvent.click(within(resumeToolbar).getByRole("button", { name: "Word" }));
+  fireEvent.click(within(coverToolbar).getByRole("button", { name: "PDF" }));
+
+  await waitFor(() => {
+    expect(saveWord).toHaveBeenCalledWith(expect.any(Blob), "backend-engineer-resume.docx");
+    expect(savePdf).toHaveBeenCalledWith(expect.any(ArrayBuffer), "backend-engineer-cover-letter.pdf");
+  });
+  const [wordBlob] = saveWord.mock.calls[0];
+  const [pdfBuffer] = savePdf.mock.calls[0];
+  expect(wordBlob.type).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  expect(wordBlob.size).toBeGreaterThan(0);
+  expect(new TextDecoder().decode(pdfBuffer.slice(0, 5))).toBe("%PDF-");
+});

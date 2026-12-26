@@ -1,7 +1,5 @@
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
+import { corsHeaders, isRecord, jsonResponse } from "../_shared/http.ts";
 
 const SYSTEM_PROMPT = `You are an AI assistant representing a job candidate. You speak in FIRST PERSON as the candidate.
 
@@ -69,21 +67,19 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { jobDescription, resume } = await req.json();
-
-    if (!jobDescription || !resume) {
-      return new Response(
-        JSON.stringify({ error: "Both jobDescription and resume are required" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const body: unknown = await req.json().catch(() => null);
+    if (
+      !isRecord(body) ||
+      typeof body.jobDescription !== "string" || !body.jobDescription.trim() ||
+      typeof body.resume !== "string" || !body.resume.trim()
+    ) {
+      return jsonResponse({ error: "Both jobDescription and resume are required" }, 400);
     }
+    const { jobDescription, resume } = body;
 
     const anthropicApiKey = Deno.env.get("ANTHROPIC_API_KEY");
     if (!anthropicApiKey) {
-      return new Response(
-        JSON.stringify({ error: "ANTHROPIC_API_KEY is not configured" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return jsonResponse({ error: "ANTHROPIC_API_KEY is not configured" }, 500);
     }
 
     const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -94,62 +90,31 @@ Deno.serve(async (req) => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-3-5-sonnet-latest",
+        model: anthropicModel(),
         system: SYSTEM_PROMPT,
         messages: [{
           role: "user",
           content: `Here is the job description:\n\n${jobDescription}\n\nHere is my resume/background:\n\n${resume}\n\nPlease provide your honest assessment.`,
         }],
-        temperature: 0.3,
         max_tokens: 2000,
       }),
     });
 
-    const responseText = await response.text();
-    let data: any = null;
-
-    try {
-      data = JSON.parse(responseText);
-    } catch {
-      data = null;
-    }
-
     if (!response.ok) {
-      const gatewayError =
-        (typeof data?.error === "string" && data.error) ||
-        data?.error?.message ||
-        data?.message ||
-        responseText ||
-        "AI request failed";
-
-      console.error("AI gateway request failed:", response.status, gatewayError);
-
-      return new Response(
-        JSON.stringify({ error: gatewayError }),
-        { status: response.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      console.error("Anthropic assessment failed:", response.status);
+      return jsonResponse({ error: "AI request failed" }, response.status);
     }
 
-    const textBlocks = Array.isArray(data?.content)
-      ? data.content.filter((block: any) => block?.type === "text")
-      : [];
-    const assessment = textBlocks.map((block: any) => block.text).join("\n").trim();
+    const data: unknown = await response.json().catch(() => null);
+    const assessment = anthropicTextBlocks(data).join("\n").trim();
 
     if (!assessment) {
-      return new Response(
-        JSON.stringify({ error: "AI response did not contain an assessment" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return jsonResponse({ error: "AI response did not contain an assessment" }, 500);
     }
 
-    return new Response(
-      JSON.stringify({ assessment }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (error) {
-    return new Response(
-      JSON.stringify({ error: error.message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return jsonResponse({ assessment });
+  } catch {
+    console.error("Fit assessment could not complete");
+    return jsonResponse({ error: "Fit assessment could not complete" }, 500);
   }
 });

@@ -77,7 +77,16 @@ const formatSalary = (salaryMin?: number | null, salaryMax?: number | null) => {
   return "N/A";
 };
 
-const getJobLink = (job: Job) => job.url || "";
+const getJobLink = (job: Job) => {
+  if (!job.url) return "";
+
+  try {
+    const { protocol } = new URL(job.url);
+    return protocol === "https:" || protocol === "http:" ? job.url : "";
+  } catch {
+    return "";
+  }
+};
 
 const getJobLinkLabel = (url: string) => {
   if (!url) return "Link unavailable";
