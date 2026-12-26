@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { LoaderCircle, Sparkles, UserRoundCheck } from "lucide-react";
+import { ChevronDown, ChevronUp, LoaderCircle, Sparkles, UserRoundCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -97,6 +97,8 @@ export default function ResumeOnboardingPage() {
   const [resumeCategory, setResumeCategory] = useState("Custom");
   const [progress, setProgress] = useState<ExtractionProgress | null>(null);
   const [extracting, setExtracting] = useState(false);
+  const [extractionComplete, setExtractionComplete] = useState(false);
+  const [showTextEditor, setShowTextEditor] = useState(false);
   const [extractionWarning, setExtractionWarning] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const [error, setError] = useState("");
@@ -128,6 +130,8 @@ export default function ResumeOnboardingPage() {
     setExtracting(true);
     setError("");
     setResumeText("");
+    setExtractionComplete(false);
+    setShowTextEditor(false);
     setProgress(null);
     setExtractionWarning("");
     setAcknowledged(false);
@@ -140,11 +144,15 @@ export default function ResumeOnboardingPage() {
       if (request !== extractionRequest.current) return;
       setResumeText(result.text);
       setExtractionWarning(result.warning ?? "");
+      setExtractionComplete(true);
+      setShowTextEditor(Boolean(result.warning));
       setFile(fileToRead);
       setExistingResumeId("");
     } catch (cause) {
       if (request !== extractionRequest.current) return;
       setError(messageFor(cause, "Text extraction failed. You can enter verified résumé text manually."));
+      setExtractionComplete(false);
+      setShowTextEditor(true);
       if (cause instanceof ResumeExtractionError && cause.code === "unsupported") {
         setFile(null);
         if (fileInput.current) fileInput.current.value = "";
@@ -167,6 +175,8 @@ export default function ResumeOnboardingPage() {
     setUploadPath(null);
     setError("");
     setExtractionWarning("");
+    setExtractionComplete(false);
+    setShowTextEditor(false);
     setAcknowledged(false);
     setSendConsent(false);
     setProgress(null);
@@ -194,9 +204,13 @@ export default function ResumeOnboardingPage() {
       if (request !== extractionRequest.current) return;
       setResumeText(result.text);
       setExtractionWarning(result.warning ?? "");
+      setExtractionComplete(true);
+      setShowTextEditor(Boolean(result.warning));
     } catch (cause) {
       if (request !== extractionRequest.current) return;
       setError(messageFor(cause, "The stored original could not be extracted. Select another version or enter verified text manually."));
+      setExtractionComplete(false);
+      setShowTextEditor(true);
     } finally {
       if (request === extractionRequest.current) {
         setExtracting(false);
@@ -356,8 +370,17 @@ export default function ResumeOnboardingPage() {
             </div>
           </div>
         </Panel>
-        {(extracting || progress) && <div role="status" aria-live="polite" className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground"><p className="flex items-center gap-2"><LoaderCircle className="size-4 animate-spin text-primary" />{progress?.message ?? "Preparing extraction…"}</p>{progress?.total && <progress className="mt-2 h-2 w-full accent-primary" max={progress.total} value={progress.current ?? 0} aria-label="Résumé extraction progress" />}</div>}
-        <Panel title="Searchable résumé text"><Field label="Review or enter résumé text"><Textarea maxLength={20_000} rows={12} disabled={extracting || parsing} value={resumeText} onChange={(event) => { setResumeText(event.target.value); setSendConsent(false); }} /></Field><p className="mt-2 text-xs text-muted-foreground">Scanned PDFs do not include selectable text and cannot be OCR’d here. Enter verified text if extraction is incomplete.</p>
+        {extracting && <div role="status" aria-live="polite" className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground"><p className="flex items-center gap-2"><LoaderCircle className="size-4 animate-spin text-primary" />{progress?.message ?? "Preparing extraction…"}</p>{progress?.total && <progress className="mt-2 h-2 w-full accent-primary" max={progress.total} value={progress.current ?? 0} aria-label="Résumé extraction progress" />}</div>}
+        {extractionComplete && !extracting && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">Résumé text extracted successfully. Continue to profile suggestions, or open the text only if you want to review or edit it.</p>}
+        <Panel title="Résumé text">
+          <Button type="button" variant="ghost" size="sm" className="px-0 text-primary hover:bg-transparent hover:underline" aria-expanded={showTextEditor} aria-controls={showTextEditor ? "onboarding-resume-text-editor" : undefined} onClick={() => setShowTextEditor((shown) => !shown)}>
+            {showTextEditor ? <ChevronUp className="mr-1 size-4" aria-hidden="true" /> : <ChevronDown className="mr-1 size-4" aria-hidden="true" />}
+            View or edit extracted text
+          </Button>
+          {showTextEditor && <div id="onboarding-resume-text-editor" className="mt-2">
+            <Field label="Searchable résumé text"><Textarea maxLength={20_000} rows={12} disabled={extracting || parsing} value={resumeText} placeholder="Paste verified résumé text here, or upload a document to extract it." onChange={(event) => { setResumeText(event.target.value); setSendConsent(false); }} /></Field>
+            <p className="mt-2 text-xs text-muted-foreground">Scanned PDFs do not include selectable text and cannot be OCR’d here. Enter verified text if extraction is incomplete.</p>
+          </div>}
           {extractionWarning && <div role="alert" className="mt-3 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><p>{extractionWarning}</p><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-primary" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />I compared the text with the original and corrected missing details.</label></div>}
           <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><p className="text-sm font-medium">Optional AI profile suggestions</p><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” this résumé text will be sent to Anthropic by our server for AI processing. You can decline and continue with manual profile entry; no AI parsing request will be made without your consent.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to sending this résumé text to Anthropic to prepare profile suggestions.</label></div>
           <div className="mt-4 flex flex-wrap gap-2"><Button type="button" disabled={!resumeText.trim() || !sendConsent || extracting || parsing || Boolean(extractionWarning && !acknowledged)} onClick={() => { void createProposal(); }}>{parsing ? <><LoaderCircle className="mr-2 size-4 animate-spin" />Preparing profile…</> : <><Sparkles className="mr-2 size-4" />Extract profile details</>}</Button><Button type="button" variant="outline" onClick={() => navigate("/profile")}>Continue with manual profile</Button><Button type="button" variant="ghost" onClick={() => navigate("/")}>Skip for now</Button></div>

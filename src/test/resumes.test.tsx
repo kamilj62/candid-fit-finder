@@ -58,7 +58,9 @@ it("populates editable searchable text, shows progress, and preserves the origin
   expect(screen.getByRole("status")).toHaveTextContent("page 1 of 3");
   expect(screen.getByLabelText("PDF text extraction progress")).toHaveAttribute("max", "3");
   await act(async () => { finishExtraction?.({ text: "Verified Python experience" }); });
-  expect(await screen.findByText(/Text extracted/)).toBeInTheDocument();
+  expect(await screen.findByText(/Résumé text extracted successfully/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Searchable text")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View or edit extracted text" }));
   const textField = screen.getByLabelText("Searchable text");
   expect(textField).toHaveValue("Verified Python experience");
   fireEvent.change(textField, { target: { value: "Reviewed Python experience" } });
@@ -73,6 +75,19 @@ it("populates editable searchable text, shows progress, and preserves the origin
   expect(mocks.upload).toHaveBeenCalledWith(expect.stringMatching(/^owner-id\//), file, expect.objectContaining({ upsert: false }));
 });
 
+it("saves a successful extraction without opening or editing searchable text", async () => {
+  mocks.extractResumeText.mockResolvedValue({ text: "Verified résumé experience" });
+  renderPage();
+  const file = selectFile("resume.docx");
+  expect(await screen.findByText(/Résumé text extracted successfully/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Searchable text")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "AI Engineer résumé" } });
+  fireEvent.change(screen.getByLabelText("Category"), { target: { value: "AI/ML Engineer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save original version" }));
+  await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("create_resume_version", expect.objectContaining({ p_resume_text: "Verified résumé experience" })));
+  expect(mocks.upload).toHaveBeenCalledWith(expect.stringMatching(/^owner-id\//), file, expect.objectContaining({ upsert: false }));
+});
+
 it("keeps failed extraction visible and blocks save until the user enters searchable text", async () => {
   mocks.extractResumeText.mockRejectedValue(new Error("No selectable text was found; this PDF may be scanned."));
   renderPage();
@@ -81,6 +96,7 @@ it("keeps failed extraction visible and blocks save until the user enters search
   fireEvent.change(screen.getByLabelText("Category"), { target: { value: "AI/ML Engineer" } });
 
   expect(await screen.findByRole("alert")).toHaveTextContent("original file is still selected");
+  expect(screen.getByRole("button", { name: "View or edit extracted text" })).toHaveAttribute("aria-expanded", "true");
   const saveButton = screen.getByRole("button", { name: "Save original version" });
   expect(saveButton).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Searchable text"), { target: { value: "Manually verified text" } });
@@ -101,8 +117,10 @@ it("ignores an older extraction result if the user selects another file", async 
   selectFile("first.docx");
   selectFile("second.txt");
   pending[1]?.("Second file text");
-  expect(await screen.findByLabelText("Searchable text")).toHaveValue("Second file text");
+  await screen.findByText(/Résumé text extracted successfully/);
+  expect(screen.queryByLabelText("Searchable text")).not.toBeInTheDocument();
   pending[0]?.("Stale first file text");
+  fireEvent.click(screen.getByRole("button", { name: "View or edit extracted text" }));
   expect(screen.getByLabelText("Searchable text")).toHaveValue("Second file text");
 });
 

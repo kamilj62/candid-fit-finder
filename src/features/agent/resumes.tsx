@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { LoaderCircle } from "lucide-react";
+import { ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -39,6 +39,7 @@ export default function ResumesPage() {
   const [extractionWarning, setExtractionWarning] = useState("");
   const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
   const [extractionComplete, setExtractionComplete] = useState(false);
+  const [showTextEditor, setShowTextEditor] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => () => extractionController.current?.abort(), []);
@@ -59,6 +60,7 @@ export default function ResumesPage() {
     setExtractionWarning("");
     setReviewAcknowledged(false);
     setExtractionComplete(false);
+    setShowTextEditor(false);
     setInputVersion((version) => version + 1);
   }
 
@@ -74,6 +76,7 @@ export default function ResumesPage() {
     setExtractionWarning("");
     setReviewAcknowledged(false);
     setExtractionComplete(false);
+    setShowTextEditor(false);
     if (!picked) return;
     const extension = picked.name.split(".").pop()?.toLowerCase();
     if (!extension || !(extension in fileTypes) || !picked.size || picked.size > fileLimit || picked.name.length > 255) {
@@ -94,9 +97,11 @@ export default function ResumesPage() {
       setExtractionWarning(result.warning ?? "");
       setReviewAcknowledged(false);
       setExtractionComplete(true);
+      setShowTextEditor(Boolean(result.warning));
     } catch (error) {
       if (choice !== latestFileChoice.current) return;
       setExtractionError(messageFor(error, "Text extraction failed. Enter and review the résumé text manually."));
+      setShowTextEditor(true);
       setInputVersion((version) => version + 1);
     } finally {
       if (choice === latestFileChoice.current) {
@@ -174,16 +179,24 @@ export default function ResumesPage() {
               <p className="flex items-center gap-2"><LoaderCircle className="size-4 shrink-0 animate-spin text-primary" aria-hidden="true" />{extractionProgress?.message ?? "Preparing résumé text extraction…"}</p>
               {extractionProgress?.total && <progress aria-label="PDF text extraction progress" className="h-2 w-full accent-primary" max={extractionProgress.total} value={extractionProgress.current ?? 0} />}
             </div>}
-            {extractionComplete && !reading && <p role="status" className="text-sm text-emerald-700">Text extracted. Review and edit it below before saving. The original file will be preserved.</p>}
+            {extractionComplete && !reading && <p role="status" className="text-sm text-emerald-700">Résumé text extracted successfully. You can save without opening it; the original file will be preserved.</p>}
             {extractionWarning && <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
               <p>{extractionWarning}</p>
               <label className="flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1 accent-primary" checked={reviewAcknowledged} onChange={(event) => setReviewAcknowledged(event.target.checked)} />I compared the extracted text with the original and added any missing information.</label>
             </div>}
             {extractionError && <p role="alert" className="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-sm text-destructive">{extractionError} The original file is still selected; saving requires non-empty searchable text.</p>}
-            <Field label="Searchable text">
-              <Textarea maxLength={textLimit} disabled={reading || busy} value={text} rows={9} onChange={(event) => { setText(event.target.value); if (extractionWarning) setReviewAcknowledged(false); }} aria-describedby="resume-text-help" />
-            </Field>
-            <p id="resume-text-help" className="text-xs text-muted-foreground">Text is extracted on this device and is not sent to a document-processing service. Review it for accuracy before saving. Scanned PDFs need manually verified text because OCR is not included.</p>
+            <div>
+              <Button type="button" variant="ghost" size="sm" className="px-0 text-primary hover:bg-transparent hover:underline" aria-expanded={showTextEditor} aria-controls={showTextEditor ? "resume-text-editor" : undefined} onClick={() => setShowTextEditor((shown) => !shown)}>
+                {showTextEditor ? <ChevronUp className="mr-1 size-4" aria-hidden="true" /> : <ChevronDown className="mr-1 size-4" aria-hidden="true" />}
+                View or edit extracted text
+              </Button>
+              {showTextEditor && <div id="resume-text-editor" className="mt-2 space-y-2">
+                <Field label="Searchable text">
+                  <Textarea maxLength={textLimit} disabled={reading || busy} value={text} rows={9} placeholder="Paste verified résumé text here, or upload a document to extract it." onChange={(event) => { setText(event.target.value); if (extractionWarning) setReviewAcknowledged(false); }} aria-describedby="resume-text-help" />
+                </Field>
+                <p id="resume-text-help" className="text-xs text-muted-foreground">Text is extracted on this device and is not sent to a document-processing service. Review it for accuracy before saving. Scanned PDFs need manually verified text because OCR is not included.</p>
+              </div>}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={busy || reading || !name.trim() || !category.trim() || !text.trim() || text.length > MAX_RESUME_TEXT_LENGTH || Boolean(extractionWarning && !reviewAcknowledged)}>Save original version</Button>
               {previous && <Button type="button" variant="outline" disabled={busy} onClick={() => chooseVersion(null)}>Start a separate résumé</Button>}

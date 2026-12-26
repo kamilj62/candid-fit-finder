@@ -73,7 +73,9 @@ async function prepareUploadedProposal() {
   renderOnboarding();
   const file = new File(["source document"], "taylor.pdf", { type: "application/pdf" });
   fireEvent.change(screen.getByLabelText("Original résumé"), { target: { files: [file] } });
-  await waitFor(() => expect(screen.getByLabelText("Review or enter résumé text")).toHaveValue(state.extracted));
+  expect(await screen.findByText(/Résumé text extracted successfully/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Searchable résumé text")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "View or edit extracted text" })).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByRole("button", { name: "Extract profile details" })).toBeDisabled();
   expect(state.invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text to Anthropic/ }));
@@ -135,7 +137,7 @@ it("supports importing an existing immutable résumé category without uploading
   state.resumes = [{ id: "resume-ai-v2", label: "AI/ML Engineer", category: "AI/ML Engineer", version: 2, resume_text: state.extracted, object_path: "owner-id/private.pdf", original_filename: "private.pdf" }];
   renderOnboarding();
   fireEvent.change(screen.getByLabelText("Saved résumé"), { target: { value: "resume-ai-v2" } });
-  await waitFor(() => expect(screen.getByLabelText("Review or enter résumé text")).toHaveValue(state.extracted));
+  expect(screen.queryByLabelText("Searchable résumé text")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text to Anthropic/ }));
   fireEvent.click(screen.getByRole("button", { name: "Extract profile details" }));
   await screen.findByRole("heading", { name: "Contact details" });
@@ -148,10 +150,11 @@ it("supports importing an existing immutable résumé category without uploading
 
 it("requires renewed Anthropic consent after résumé text is edited", async () => {
   renderOnboarding();
-  fireEvent.change(screen.getByLabelText("Review or enter résumé text"), { target: { value: state.extracted } });
+  fireEvent.click(screen.getByRole("button", { name: "View or edit extracted text" }));
+  fireEvent.change(screen.getByLabelText("Searchable résumé text"), { target: { value: state.extracted } });
   fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text to Anthropic/ }));
   expect(screen.getByRole("button", { name: "Extract profile details" })).toBeEnabled();
-  fireEvent.change(screen.getByLabelText("Review or enter résumé text"), { target: { value: `${state.extracted}\nAdditional note` } });
+  fireEvent.change(screen.getByLabelText("Searchable résumé text"), { target: { value: `${state.extracted}\nAdditional note` } });
   expect(screen.getByRole("checkbox", { name: /I consent to sending this résumé text to Anthropic/ })).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Extract profile details" })).toBeDisabled();
   expect(state.invoke).not.toHaveBeenCalled();
@@ -173,8 +176,9 @@ it("allows manual correction after document extraction fails without saving empt
   renderOnboarding();
   fireEvent.change(screen.getByLabelText("Original résumé"), { target: { files: [new File(["scan"], "scan.pdf", { type: "application/pdf" })] } });
   expect(await screen.findByRole("alert")).toHaveTextContent("No selectable text was found");
+  expect(screen.getByRole("button", { name: "View or edit extracted text" })).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("button", { name: "Extract profile details" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Review or enter résumé text"), { target: { value: state.extracted } });
+  fireEvent.change(screen.getByLabelText("Searchable résumé text"), { target: { value: state.extracted } });
   fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text to Anthropic/ }));
   fireEvent.click(screen.getByRole("button", { name: "Extract profile details" }));
   await screen.findByRole("heading", { name: "Contact details" });
