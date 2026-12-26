@@ -278,8 +278,8 @@ export default function ApplicationsPage() {
             <ul className="flex flex-wrap gap-2">
               {applications.data.map((application) => (
                 <li key={application.id}>
-                  <Button asChild variant={application.id === active?.id ? "secondary" : "outline"}>
-                    <Link to={`?id=${application.id}`} aria-current={application.id === active?.id ? "true" : undefined}>
+                  <Button asChild variant={application.id === active?.id ? "secondary" : "outline"} className="h-auto min-h-11 whitespace-normal text-left">
+                    <Link className="min-w-0 break-words" to={`?id=${application.id}`} aria-current={application.id === active?.id ? "true" : undefined}>
                       {application.jobs?.title ?? "Application"} · {statusLabel[application.status]}
                     </Link>
                   </Button>

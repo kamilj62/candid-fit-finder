@@ -182,6 +182,19 @@ describe("client-side résumé text extraction", () => {
     expect(task.destroy).toHaveBeenCalledOnce();
   });
 
+  it("preserves second-page education and project sections after a first-page skills list", async () => {
+    const pageOne = "TECHNICAL SKILLS\nPython, Machine Learning, XGBoost, Random Forest, LSTM,";
+    const pageTwo = "EDUCATION\nExample University — BS Computer Science.\n\nPROJECTS\nIndependent project: Example Vision App built with Python and OpenCV.";
+    const task = pdf([pageOne, pageTwo]);
+    const result = await extractResumeText(fakeFile("synthetic-two-page.pdf"));
+
+    expect(task.getPage).toHaveBeenCalledTimes(2);
+    expect(result.text).toContain("LSTM,\n\nEDUCATION");
+    expect(result.text).toContain("Example University — BS Computer Science.");
+    expect(result.text).toContain("Independent project: Example Vision App built with Python and OpenCV.");
+    expect(result.text).toBe(`${pageOne}\n\n${pageTwo}`);
+  });
+
   it("identifies scanned PDFs with no text instead of saving empty searchable content", async () => {
     const task = pdf([""]);
     await expect(extractResumeText(fakeFile("scan.pdf"))).rejects.toMatchObject({ code: "empty", message: expect.stringContaining("scanned") });

@@ -254,13 +254,13 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
   return (
     <div className="space-y-3">
       <div className="border border-border rounded-md bg-secondary/30 overflow-hidden">
-        <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border">
           <span className="flex items-center gap-1.5 font-mono text-xs font-medium text-primary uppercase tracking-wider">
             <FileText className="h-3.5 w-3.5" />
             Tailored Resume
           </span>
 
-          <div className="flex items-center gap-1 flex-wrap justify-end">
+          <div className="flex max-w-full flex-wrap items-center gap-1 justify-end">
             <Button variant="ghost" size="sm" onClick={downloadResumeDocx} className="h-6 px-2">
               <Download className="h-3 w-3" />
               <span className="text-xs ml-1">Word</span>
@@ -283,19 +283,19 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
           </div>
         </div>
 
-        <div className="p-3 text-sm text-foreground/80 prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-mono prose-strong:text-foreground prose-p:text-foreground/80 prose-li:text-foreground/80">
+        <div className="break-words p-3 text-sm text-foreground/80 prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-mono prose-strong:text-foreground prose-p:text-foreground/80 prose-li:text-foreground/80">
           <ReactMarkdown disallowedElements={["img"]}>{data.resume}</ReactMarkdown>
         </div>
       </div>
 
       <div className="border border-border rounded-md bg-secondary/30 overflow-hidden">
-        <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border">
           <span className="flex items-center gap-1.5 font-mono text-xs font-medium text-primary uppercase tracking-wider">
             <Mail className="h-3.5 w-3.5" />
             Cover Letter
           </span>
 
-          <div className="flex items-center gap-1 flex-wrap justify-end">
+          <div className="flex max-w-full flex-wrap items-center gap-1 justify-end">
             <Button variant="ghost" size="sm" onClick={downloadCoverDocx} className="h-6 px-2">
               <Download className="h-3 w-3" />
               <span className="text-xs ml-1">Word</span>
@@ -318,7 +318,7 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
           </div>
         </div>
 
-        <div className="p-3 text-sm text-foreground/80 whitespace-pre-wrap font-body">
+        <div className="break-words p-3 text-sm text-foreground/80 whitespace-pre-wrap font-body">
           {data.cover_letter}
         </div>
       </div>

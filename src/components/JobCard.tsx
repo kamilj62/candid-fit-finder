@@ -137,7 +137,7 @@ const JobCard = ({
             </h3>
           </div>
 
-          <p className="mt-0.5 text-sm text-muted-foreground">{job.company}</p>
+          <p className="mt-0.5 break-words text-sm text-muted-foreground">{job.company}</p>
 
           <div className="mt-1">
             <span
@@ -176,7 +176,7 @@ const JobCard = ({
       {expanded && (
         <div className="space-y-4 border-t border-border px-4 pb-5 pt-4 sm:px-5">
           {job.description && (
-            <p className="whitespace-pre-line text-sm leading-6 text-foreground/80">
+            <p className="whitespace-pre-line break-words text-sm leading-6 text-foreground/80">
               {job.description}
             </p>
           )}
@@ -211,7 +211,7 @@ const JobCard = ({
               href={jobLink}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-primary/20 bg-accent px-3 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:bg-primary/10"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-primary/20 bg-accent px-3 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:bg-primary/10"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               {linkLabel}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -37,7 +37,7 @@ const pages = [
 
 function Brand({ compact = false, inverse = false }: { compact?: boolean; inverse?: boolean }) {
   return (
-    <Link to="/" className="flex min-w-0 items-center gap-3" aria-label="Candidate Fit Finder overview">
+    <Link to="/" className="flex min-h-11 min-w-0 items-center gap-3" aria-label="Candidate Fit Finder overview">
       <img src="/compass-logo.svg" alt="" aria-hidden="true" className="size-10 shrink-0 rounded-xl shadow-sm" />
       {!compact && <span className="min-w-0"><span className={`block truncate text-sm font-semibold tracking-tight ${inverse ? "text-white" : "text-foreground"}`}>Candidate Fit Finder</span><span className={`block text-xs ${inverse ? "text-sky-200" : "text-muted-foreground"}`}>Your AI career navigator</span></span>}
     </Link>
@@ -137,6 +137,45 @@ function Workspace({ session }: { session: Session }) {
   const [signingOut, setSigningOut] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const mobileNavigation = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    const trigger = menuButton.current;
+    document.body.style.overflow = "hidden";
+    closeButton.current?.focus();
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobileOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...(mobileNavigation.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])]
+        .filter((element) => !element.closest(".hidden"));
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      trigger?.focus();
+    };
+  }, [mobileOpen]);
 
   async function signOut() {
     setSigningOut(true);
@@ -152,19 +191,19 @@ function Workspace({ session }: { session: Session }) {
 
   return (
     <div className="min-h-screen bg-background md:flex">
-      {mobileOpen && <button type="button" aria-label="Close navigation" className="fixed inset-0 z-40 bg-slate-950/30 md:hidden" onClick={() => setMobileOpen(false)} />}
-      <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-[transform,width] duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${collapsed ? "md:w-[84px]" : "md:w-[232px]"} ${mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
+      {mobileOpen && <button type="button" aria-label="Close workspace navigation" aria-hidden="true" tabIndex={-1} className="fixed inset-0 z-40 bg-slate-950/30 md:hidden" onClick={() => setMobileOpen(false)} />}
+      <aside ref={mobileNavigation} id="workspace-navigation" aria-label="Workspace navigation" aria-modal={mobileOpen || undefined} role={mobileOpen ? "dialog" : undefined} className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-[transform,width] duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${collapsed ? "md:w-[84px]" : "md:w-[232px]"} ${mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
         <div className={`flex h-[76px] items-center border-b border-sidebar-border px-4 ${collapsed ? "md:justify-center md:px-2" : ""}`}>
           <Brand compact />
           <span className={`${collapsed ? "md:hidden" : ""} ml-3 min-w-0 flex-1`}><span className="block truncate text-sm font-semibold tracking-tight text-foreground">Candidate Fit Finder</span><span className="block text-xs text-muted-foreground">Your AI career navigator</span></span>
-          <Button type="button" variant="ghost" size="icon" aria-label="Close navigation" className="ml-auto md:hidden" onClick={() => setMobileOpen(false)}><X className="size-4" /></Button>
+          <Button ref={closeButton} type="button" variant="ghost" size="icon" aria-label="Close navigation" className="ml-auto md:hidden" onClick={() => setMobileOpen(false)}><X className="size-4" /></Button>
         </div>
 
-        <nav aria-label="Workspace" className="flex-1 space-y-1 px-3 py-5">
+        <nav id="workspace-links" aria-label="Workspace" className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
           <p className={`${collapsed ? "md:sr-only" : ""} mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground`}>Workspace</p>
           {pages.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} end={end} to={to} title={collapsed ? label : undefined} onClick={() => setMobileOpen(false)}
-              className={({ isActive }) => `group flex min-h-10 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${collapsed ? "md:justify-center md:px-0" : ""} ${isActive ? "bg-primary text-primary-foreground shadow-sm" : "text-sidebar-foreground hover:bg-muted"}`}>
+              className={({ isActive }) => `group flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${collapsed ? "md:justify-center md:px-0" : ""} ${isActive ? "bg-primary text-primary-foreground shadow-sm" : "text-sidebar-foreground hover:bg-muted"}`}>
               <Icon className={`size-[18px] shrink-0 ${to === "/agent" ? "text-sky-700 group-aria-[current=page]:text-primary-foreground" : ""}`} aria-hidden="true" />
               <span className={collapsed ? "md:hidden" : ""}>{label}</span>
             </NavLink>
@@ -173,7 +212,7 @@ function Workspace({ session }: { session: Session }) {
 
         <div className="border-t border-sidebar-border p-3">
           <NavLink to="/settings" onClick={() => setMobileOpen(false)} title={collapsed ? "Settings" : undefined}
-            className={({ isActive }) => `mb-2 flex min-h-10 items-center gap-3 rounded-xl px-3 text-sm font-medium ${collapsed ? "md:justify-center md:px-0" : ""} ${isActive ? "bg-primary text-primary-foreground shadow-sm" : "text-sidebar-foreground hover:bg-muted"}`}>
+            className={({ isActive }) => `mb-2 flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${collapsed ? "md:justify-center md:px-0" : ""} ${isActive ? "bg-primary text-primary-foreground shadow-sm" : "text-sidebar-foreground hover:bg-muted"}`}>
             <Settings2 className="size-[18px] shrink-0" aria-hidden="true" /><span className={collapsed ? "md:hidden" : ""}>Settings</span>
           </NavLink>
           <div className={`flex items-center gap-3 rounded-xl bg-muted/70 p-2.5 ${collapsed ? "md:justify-center md:p-1.5" : ""}`}>
@@ -192,10 +231,10 @@ function Workspace({ session }: { session: Session }) {
         </div>
       </aside>
 
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" aria-hidden={mobileOpen || undefined}>
         <header className="sticky top-0 z-30 flex h-[68px] items-center justify-between border-b border-border/80 bg-background/95 px-4 backdrop-blur sm:px-6 md:px-8">
           <div className="flex min-w-0 items-center gap-3">
-            <Button type="button" variant="outline" size="icon" aria-label="Open navigation" className="md:hidden" onClick={() => setMobileOpen(true)}><Menu className="size-4" /></Button>
+            <Button ref={menuButton} type="button" variant="outline" size="icon" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-navigation" aria-expanded={mobileOpen} className="md:hidden" onClick={() => setMobileOpen(true)}><Menu className="size-4" /></Button>
             <div className="flex min-w-0 items-center gap-2 md:hidden">
               <Brand compact />
               <span className="truncate text-xs font-semibold text-foreground">Candidate Fit Finder</span>
@@ -206,7 +245,7 @@ function Workspace({ session }: { session: Session }) {
             <span className="hidden max-w-48 truncate text-xs text-muted-foreground sm:block">{session.user.email}</span>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-7 sm:px-6 sm:py-9 lg:px-10">
+        <main className="mx-auto w-full min-w-0 max-w-[1440px] px-3 py-5 sm:px-6 sm:py-9 lg:px-10">
           <Outlet context={session} />
         </main>
       </div>

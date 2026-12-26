@@ -35,7 +35,7 @@ export function Dashboard() {
           : matches.data && <EmptyState link="/agent" action="Find opportunities with AI">Your recommendations will appear here after your first job search.</EmptyState>}
         {matches.data && matches.data.length > 4 && <Button asChild variant="outline" size="sm"><Link to="/saved">View saved jobs</Link></Button>}
       </Panel>
-      <div className="my-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="my-4 grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
         <MetricCard label="Applications" value={applications.data?.length ?? "—"} icon={BriefcaseBusiness} hint="Tracked in your workspace" />
         <MetricCard label="Saved jobs" value={matches.data?.filter((job) => job.status === "saved").length ?? "—"} icon={Bookmark} hint="Roles to revisit" />
         <MetricCard label="Résumé series" value={resumes.data ? new Set(resumes.data.map((resume) => resume.series_id)).size : "—"} icon={FileText} hint="Original versions stay preserved" />
@@ -49,7 +49,7 @@ export function Dashboard() {
             <ul className="space-y-2 text-sm">
               {applications.data.slice(0, 4).map((application) => (
                 <li key={application.id} className="flex flex-wrap justify-between gap-x-2">
-                  <Link className="text-primary hover:underline" to={`/applications?id=${application.id}`}>{application.jobs?.title}</Link>
+                  <Link className="inline-flex min-h-11 min-w-0 items-center break-words text-primary hover:underline" to={`/applications?id=${application.id}`}>{application.jobs?.title}</Link>
                   <span className="text-muted-foreground">{statusLabel[application.status]}</span>
                 </li>
               ))}

@@ -55,12 +55,26 @@
 
   html {
     @apply antialiased;
+    min-width: 320px;
+    width: 100%;
   }
 
   body {
     @apply min-h-screen bg-background text-foreground;
+    width: 100%;
+    overflow-x: hidden;
+    overflow-wrap: anywhere;
     font-family: var(--font-body);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  #root {
+    min-height: 100vh;
+    width: 100%;
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -82,5 +96,43 @@
   }
   .prose-assessment strong {
     @apply font-semibold text-foreground;
+  }
+}
+
+@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
+  #workspace-navigation {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  button,
+  a.inline-flex,
+  summary {
+    min-height: 44px;
+  }
+
+  button[aria-label] {
+    min-width: 44px;
+  }
+
+  input[type="file"] {
+    min-height: 44px;
+    max-width: 100%;
+  }
+
+  input[type="file"]::file-selector-button {
+    min-height: 40px;
+    margin-right: 0.5rem;
+  }
+
+  label:has(input[type="checkbox"]) {
+    min-height: 44px;
+    align-items: center;
   }
 }

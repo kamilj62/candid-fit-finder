@@ -237,7 +237,7 @@ function TransferDraft({ result, job, alreadyTracked, onTransferred }: {
   }
 
   if (!hasDraft) return <p className="mt-3 text-sm text-muted-foreground">No suggested application draft for this job.</p>;
-  if (alreadyTracked) return <p className="mt-3 text-sm">Already in Applications: <Link className="text-primary hover:underline" to={`/applications?id=${alreadyTracked.id}`}>open existing application</Link>. Its materials were left unchanged.</p>;
+  if (alreadyTracked) return <p className="mt-3 text-sm">Already in Applications: <Link className="inline-flex min-h-11 items-center text-primary hover:underline" to={`/applications?id=${alreadyTracked.id}`}>open existing application</Link>. Its materials were left unchanged.</p>;
 
   return (
       <div className="mt-3 space-y-2">
