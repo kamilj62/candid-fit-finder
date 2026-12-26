@@ -120,16 +120,13 @@ jobs:
           fi
           echo "Running database container matches the digest-pinned image."
 
-      - name: Verify the loaded supautils fix
+      - name: Verify supautils provenance, loading, and permission-denied behavior
         shell: bash
         run: |
           set -euo pipefail
-          version="$(docker exec --user postgres "supabase_db_${SUPABASE_CI_PROJECT_ID}" psql -X -U postgres -d postgres -Atqc 'show supautils.version')"
-          echo "Loaded supautils version: ${version}"
-          if [[ "$version" != "3.4.0" ]]; then
-            echo "Expected the patched image's supautils 3.4.0; refusing to run permission-denial tests."
-            exit 1
-          fi
+          python3 scripts/ci/verify-supautils.py \
+            --expected-image-id "$(cat "$RUNNER_TEMP/pinned-postgres-image-id")" \
+            --container "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
       - name: Apply and verify all five application migrations
         shell: bash
