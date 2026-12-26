@@ -1,0 +1,221 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import { AgentHistory, AgentRunForm } from "@/features/agent/agent-dashboard";
+import type { AgentResult } from "@/features/agent/data";
+import type { Tables } from "@/integrations/supabase/types";
+
+const { invoke, rpc, toast } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  rpc: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    functions: { invoke },
+    rpc,
+  },
+}));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
+
+const resume = {
+  id: "resume-id",
+  user_id: "owner-id",
+  series_id: "series-id",
+  version: 1,
+  label: "Engineering",
+  category: "Software Engineer",
+  resume_text: "Verified Python experience",
+  object_path: null,
+  original_filename: null,
+  created_at: "2026-12-26T12:00:00Z",
+} satisfies Tables<"resumes">;
+
+const profile = {
+  preferred_titles: ["AI Engineer"],
+  preferred_location: "Los Angeles",
+  search_mode: "both",
+  experience_level: "mid",
+} as Tables<"candidate_profiles">;
+
+const result: AgentResult = {
+  run_id: "run-id",
+  user_id: "owner-id",
+  resume_id: resume.id,
+  status: "awaiting_approval",
+  request: {},
+  usage: {},
+  events: [],
+  created_at: "2026-12-26T12:00:00Z",
+  jobs: [{
+    user_id: "owner-id",
+    run_id: "run-id",
+    job_id: "job-id",
+    rank: 1,
+    fit_score: 88,
+    recommendation: "apply",
+    reasons: ["Python aligns"],
+    gaps: [],
+    uncertainties: ["Remote schedule is not listed"],
+    assessment: "The stored résumé supports the required experience.",
+    verdict: "proceed",
+    draft_resume: "Verified Python experience",
+    draft_cover_letter: "Dear Hiring Team",
+    created_at: "2026-12-26T12:00:00Z",
+    listing: {
+      id: "job-id",
+      source: "Adzuna",
+      external_id: "adzuna-1",
+      title: "AI Engineer",
+      company: "Example Co",
+      location: "Los Angeles",
+      description: "Python required",
+      url: "https://example.test/job",
+      workplace: "remote",
+      posted_at: null,
+      salary_min: null,
+      salary_max: null,
+      category: null,
+      created_at: "2026-12-26T12:00:00Z",
+      updated_at: "2026-12-26T12:00:00Z",
+    },
+  }],
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  invoke.mockResolvedValue({
+    data: {
+      state: { status: "completed" },
+      quota: { perMinute: 1, remainingMinute: 0, perDay: 5, remainingDay: 3, observedAt: "2026-12-26T12:00:00Z" },
+    },
+    error: null,
+  });
+  rpc.mockImplementation((name: string) => ({
+    single: async () => name === "create_application"
+      ? { data: { id: "application-id", revision: 1 }, error: null }
+      : { data: { id: "application-id" }, error: null },
+  }));
+});
+
+it("starts a run with candidate profile preferences and a selected original résumé", async () => {
+  render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
+
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("run-agent", {
+    body: {
+      resumeId: resume.id,
+      targetTitles: ["AI Engineer"],
+      location: "Los Angeles",
+      searchMode: "both",
+      seniority: "mid",
+    },
+  }));
+  expect(screen.getByRole("status")).toHaveTextContent("0 of 1 minute runs remaining; 3 of 5 daily runs remaining");
+  expect(screen.getByText(/Per-run cap: 1 search, 20 jobs, 4 assessments, 3 drafts, 8 tool calls, and 90 seconds/)).toBeInTheDocument();
+});
+
+it("uses the server retry-after value when the quota is reached", async () => {
+  const response = new Response(JSON.stringify({
+    error: "An agent run is already active or your account quota is reached. Try again later.",
+    quota: { perMinute: 1, remainingMinute: 0, perDay: 5, remainingDay: 0, observedAt: "2026-12-26T12:00:00Z" },
+  }), { status: 429, headers: { "Retry-After": "47", "Content-Type": "application/json" } });
+  invoke.mockResolvedValue({ data: null, error: { context: response, message: "FunctionsHttpError" } });
+  render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
+
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+    description: expect.stringContaining("retry in 47 seconds"),
+  })));
+  expect(screen.getByRole("status")).toHaveTextContent("0 of 1 minute runs remaining; 0 of 5 daily runs remaining");
+});
+
+it("refreshes history after an ambiguous failed agent response", async () => {
+  const onComplete = vi.fn().mockResolvedValue(undefined);
+  invoke.mockResolvedValue({ data: null, error: new Error("Network interrupted") });
+  render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={onComplete} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
+
+  await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+    description: expect.stringMatching(/check Agent history for the completed result/i),
+  }));
+});
+
+it("copies a suggested draft only after user action into a new preparing application", async () => {
+  const onTransferred = vi.fn();
+  render(<MemoryRouter><AgentHistory results={[result]} applications={[]} onTransferred={onTransferred} onRefresh={vi.fn()} /></MemoryRouter>);
+
+  expect(screen.getByText("The stored résumé supports the required experience.")).toBeInTheDocument();
+  expect(screen.getByText("Remote schedule is not listed")).toBeInTheDocument();
+  expect(rpc).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Copy draft to Applications" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copying…" }));
+  await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+  expect(rpc).toHaveBeenNthCalledWith(1, "create_application", {
+    p_job_id: "job-id",
+    p_resume_id: resume.id,
+  });
+  expect(rpc).toHaveBeenNthCalledWith(2, "save_application_draft", {
+    p_id: "application-id",
+    p_revision: 1,
+    p_resume_id: resume.id,
+    p_draft_resume: "Verified Python experience",
+    p_draft_cover_letter: "Dear Hiring Team",
+  });
+  expect(onTransferred).toHaveBeenCalledTimes(1);
+});
+
+it("renders job and AI generated text as text rather than executable markup", () => {
+  const unsafeResult: AgentResult = {
+    ...result,
+    jobs: result.jobs.map((job) => ({
+      ...job,
+      listing: job.listing ? { ...job.listing, title: "<img src=x onerror=alert(1)>" } : null,
+      assessment: "<script>window.compromised = true</script>",
+      draft_cover_letter: "<svg onload=alert(2)>",
+    })),
+  };
+  render(<MemoryRouter><AgentHistory results={[unsafeResult]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+
+  expect(screen.getByText("<img src=x onerror=alert(1)> · Example Co")).toBeInTheDocument();
+  expect(screen.getByText("<script>window.compromised = true</script>")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Review suggested materials"));
+  expect(screen.getByText("<svg onload=alert(2)>")).toBeInTheDocument();
+  expect(document.querySelector("script, svg, img")).toBeNull();
+});
+
+it("leaves an existing application and its materials untouched", () => {
+  const existing = {
+    id: "existing-id",
+    job_id: "job-id",
+    status: "approved",
+    approved_at: "2026-12-26T12:00:00Z",
+    approved_resume_id: resume.id,
+    approved_draft_version: 1,
+  } as Tables<"applications">;
+  render(<MemoryRouter><AgentHistory results={[result]} applications={[existing]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+
+  expect(screen.getByRole("link", { name: "open existing application" })).toHaveAttribute("href", "/applications?id=existing-id");
+  expect(screen.queryByRole("button", { name: "Copy draft to Applications" })).not.toBeInTheDocument();
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it("shows empty, partial, completed, and failed historical states", () => {
+  const { rerender } = render(<MemoryRouter><AgentHistory results={[]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText("Your saved agent runs, assessments, and suggested drafts will appear here.")).toBeInTheDocument();
+
+  const historical = [
+    { ...result, status: "partial", run_id: "partial", jobs: [] },
+    { ...result, status: "completed", run_id: "completed", jobs: [] },
+    { ...result, status: "failed", run_id: "failed", jobs: [] },
+  ];
+  rerender(<MemoryRouter><AgentHistory results={historical} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText(/Partial results/)).toBeInTheDocument();
+  expect(screen.getByText(/Completed/)).toBeInTheDocument();
+  expect(screen.getByText(/Failed/)).toBeInTheDocument();
+});

@@ -36,6 +36,120 @@ export type Database = {
         }
         Relationships: []
       }
+      agent_run_results: {
+        Row: {
+          created_at: string
+          events: Json
+          request: Json
+          resume_id: string
+          run_id: string
+          status: string
+          usage: Json
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          events: Json
+          request: Json
+          resume_id: string
+          run_id: string
+          status: string
+          usage: Json
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          events?: Json
+          request?: Json
+          resume_id?: string
+          run_id?: string
+          status?: string
+          usage?: Json
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_run_results_user_id_resume_id_fkey"
+            columns: ["user_id", "resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+          {
+            foreignKeyName: "agent_run_results_user_id_run_id_fkey"
+            columns: ["user_id", "run_id"]
+            isOneToOne: true
+            referencedRelation: "agent_runs"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
+      agent_run_jobs: {
+        Row: {
+          assessment: string | null
+          created_at: string
+          draft_cover_letter: string | null
+          draft_resume: string | null
+          fit_score: number
+          gaps: string[]
+          job_id: string
+          rank: number
+          reasons: string[]
+          recommendation: string
+          run_id: string
+          uncertainties: string[]
+          user_id: string
+          verdict: string | null
+        }
+        Insert: {
+          assessment?: string | null
+          created_at?: string
+          draft_cover_letter?: string | null
+          draft_resume?: string | null
+          fit_score: number
+          gaps?: string[]
+          job_id: string
+          rank: number
+          reasons?: string[]
+          recommendation: string
+          run_id: string
+          uncertainties?: string[]
+          user_id: string
+          verdict?: string | null
+        }
+        Update: {
+          assessment?: string | null
+          created_at?: string
+          draft_cover_letter?: string | null
+          draft_resume?: string | null
+          fit_score?: number
+          gaps?: string[]
+          job_id?: string
+          rank?: number
+          reasons?: string[]
+          recommendation?: string
+          run_id?: string
+          uncertainties?: string[]
+          user_id?: string
+          verdict?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_run_jobs_user_id_job_id_fkey"
+            columns: ["user_id", "job_id"]
+            isOneToOne: false
+            referencedRelation: "job_matches"
+            referencedColumns: ["user_id", "job_id"]
+          },
+          {
+            foreignKeyName: "agent_run_jobs_user_id_run_id_fkey"
+            columns: ["user_id", "run_id"]
+            isOneToOne: false
+            referencedRelation: "agent_run_results"
+            referencedColumns: ["user_id", "run_id"]
+          },
+        ]
+      }
       application_events: {
         Row: {
           application_id: string
@@ -412,6 +526,19 @@ export type Database = {
           p_user_id: string
         }
         Returns: undefined
+      }
+      persist_agent_result: {
+        Args: {
+          p_events: Json
+          p_jobs: Json
+          p_request: Json
+          p_resume_id: string
+          p_run_id: string
+          p_status: string
+          p_usage: Json
+          p_user_id: string
+        }
+        Returns: Json
       }
       record_job_search: {
         Args: {

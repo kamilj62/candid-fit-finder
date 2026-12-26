@@ -9,8 +9,16 @@ const limits = {
 
 type Operation = keyof typeof limits;
 type RunStatus = "completed" | "partial" | "failed";
+type AgentQuota = {
+  perMinute: number;
+  remainingMinute: number | null;
+  perDay: number;
+  remainingDay: number | null;
+  observedAt: string;
+};
 type AgentContext = {
   runId: string;
+  quota: AgentQuota;
   createToolSession: () => {
     supabaseUrl: string;
     anonKey: string;
@@ -83,6 +91,65 @@ function positiveLimit(name: string, fallback: number, max: number): number {
   return number;
 }
 
+async function countRuns(
+  url: string,
+  userId: string,
+  operation: Operation,
+  secretKey: string,
+  legacyServiceKey: string | undefined,
+  since: Date,
+): Promise<number | null> {
+  const query = new URLSearchParams({
+    select: "id",
+    user_id: `eq.${userId}`,
+    operation: `eq.${operation}`,
+    created_at: `gt.${since.toISOString()}`,
+  });
+  const headers: Record<string, string> = {
+    apikey: secretKey,
+    Prefer: "count=exact",
+    Range: "0-0",
+  };
+  if (secretKey === legacyServiceKey) headers.authorization = `Bearer ${legacyServiceKey}`;
+
+  try {
+    const response = await fetch(`${url}/rest/v1/agent_runs?${query}`, {
+      method: "HEAD",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return null;
+    const total = response.headers.get("content-range")?.match(/\/(\d+|\*)$/)?.[1];
+    return total && total !== "*" ? Number(total) : total === "*" ? 0 : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readQuota(
+  url: string,
+  userId: string,
+  operation: Operation,
+  secretKey: string,
+  legacyServiceKey: string | undefined,
+  perMinute: number,
+  perDay: number,
+): Promise<AgentQuota> {
+  const now = Date.now();
+  const [minuteCount, dayCount] = await Promise.all([
+    countRuns(url, userId, operation, secretKey, legacyServiceKey, new Date(now - 60_000)),
+    countRuns(url, userId, operation, secretKey, legacyServiceKey, new Date(now - 86_400_000)),
+  ]);
+  return {
+    perMinute,
+    remainingMinute: minuteCount === null ? null : Math.max(0, perMinute - minuteCount),
+    perDay,
+    remainingDay: dayCount === null ? null : Math.max(0, perDay - dayCount),
+    observedAt: new Date(now).toISOString(),
+  };
+}
+
 export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
   return async (req: Request): Promise<Response> => {
     const headers = cors(req.headers.get("origin"));
@@ -139,14 +206,19 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       };
 
       const prefix = operation.replaceAll("-", "_").toUpperCase();
+      const perMinute = positiveLimit(`${prefix}_PER_MINUTE`, limits[operation].minute, 1000);
+      const perDay = positiveLimit(`${prefix}_PER_DAY`, limits[operation].day, 100000);
       const reservation = await rpc("reserve_agent_run", {
         p_operation: operation,
-        p_per_minute: positiveLimit(`${prefix}_PER_MINUTE`, limits[operation].minute, 1000),
-        p_per_day: positiveLimit(`${prefix}_PER_DAY`, limits[operation].day, 100000),
+        p_per_minute: perMinute,
+        p_per_day: perDay,
       });
+      const quota = operation === "run-agent"
+        ? await readQuota(url, userId, operation, secretKey, legacyServiceKey, perMinute, perDay)
+        : { perMinute, remainingMinute: null, perDay, remainingDay: null, observedAt: new Date().toISOString() };
       if (isRecord(reservation) && typeof reservation.retry_after === "number" && reservation.retry_after > 0) {
         headers.set("Retry-After", String(Math.ceil(reservation.retry_after)));
-        return jsonResponse({ error: "Search or AI quota reached. Try again later." }, 429, headers);
+        return jsonResponse({ error: "An agent run is already active or your account quota is reached. Try again later.", quota }, 429, headers);
       }
       if (!isRecord(reservation) || !isUuid(reservation.run_id)) throw new Error("Invalid quota response");
 
@@ -170,6 +242,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
           rpc,
           readResume,
           runId: reservation.run_id,
+          quota,
           createToolSession: () => ({
             supabaseUrl: url,
             anonKey: publicKey,

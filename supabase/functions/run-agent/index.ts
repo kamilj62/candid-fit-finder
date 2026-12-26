@@ -129,9 +129,9 @@ Deno.serve(
     }
 
     if (result.state.status === "failed") {
-      return jsonResponse(result, 502);
+      return jsonResponse({ ...result, quota: context.quota }, 502);
     }
 
-    return jsonResponse(result);
+    return jsonResponse({ ...result, quota: context.quota });
   }),
 );

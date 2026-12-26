@@ -38,6 +38,7 @@ let storedResume: string | null;
 let quotaResponse: unknown;
 let persistenceResponse: unknown;
 let persistenceFailure: boolean;
+let quotaReadFailure: boolean;
 
 beforeAll(async () => {
   vi.stubGlobal("Deno", {
@@ -70,6 +71,7 @@ beforeEach(() => {
   quotaResponse = { run_id: runId };
   persistenceResponse = undefined;
   persistenceFailure = false;
+  quotaReadFailure = false;
 
   fetchMock.mockReset().mockImplementation(
     async (input, init) => {
@@ -85,6 +87,18 @@ beforeEach(() => {
 
         return Response.json(authUser, {
           status: authStatus,
+        });
+      }
+
+      if (url.pathname === "/rest/v1/agent_runs") {
+        expect(init?.method).toBe("HEAD");
+        expect(headers.get("apikey")).toBe("fixture-server-key");
+        if (quotaReadFailure) return new Response(null, { status: 503 });
+        const cutoff = new Date(url.searchParams.get("created_at")?.slice(3) ?? "");
+        const isMinuteWindow = Date.now() - cutoff.getTime() < 120_000;
+        return new Response(null, {
+          status: 206,
+          headers: { "Content-Range": `0-0/${isMinuteWindow ? 1 : 3}` },
         });
       }
 
@@ -268,6 +282,14 @@ describe("Authenticated agent endpoint", () => {
 
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBe("60");
+    expect(await response.json()).toMatchObject({
+      quota: {
+        perMinute: 1,
+        remainingMinute: 0,
+        perDay: 5,
+        remainingDay: 2,
+      },
+    });
     expect(toolCalls()).toHaveLength(0);
     expect(callsTo("/rest/v1/resumes")).toHaveLength(0);
   });
@@ -330,6 +352,12 @@ describe("Authenticated agent endpoint", () => {
         },
       },
       jobs: [],
+      quota: {
+        perMinute: 1,
+        remainingMinute: 0,
+        perDay: 5,
+        remainingDay: 2,
+      },
     });
 
     const [, options] =
@@ -340,6 +368,22 @@ describe("Authenticated agent endpoint", () => {
       p_run_id: runId,
       p_status: "completed",
     });
+  });
+
+  it("does not invent remaining quota when the counter query is unavailable", async () => {
+    quotaReadFailure = true;
+
+    const response = await post(request);
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(data.quota).toMatchObject({
+      perMinute: 1,
+      remainingMinute: null,
+      perDay: 5,
+      remainingDay: null,
+    });
+    expect(Date.parse(data.quota.observedAt)).not.toBeNaN();
   });
 
   it("persists a successful result and validates its acknowledgment", async () => {

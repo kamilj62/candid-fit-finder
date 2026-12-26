@@ -2,16 +2,19 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import JobResultsList from "@/components/JobResultsList";
-import { useAccount, useApplications, useMatches, useProfile, useResumes } from "./data";
+import { useAccount, useAgentResults, useApplications, useMatches, useProfile, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, LoadState, PageHeading, Panel } from "./presentation";
 import { JobActions } from "./job-actions";
 import { statusLabel } from "./labels";
+import { AgentHistory, AgentRunForm } from "./agent-dashboard";
 
 export function Dashboard() {
   const profile = useProfile();
   const resumes = useResumes();
   const matches = useMatches();
   const applications = useApplications();
+  const agentResults = useAgentResults();
+  const refresh = useRefreshWorkspace();
   return (
     <>
       <PageHeading title="Dashboard" description={profile.data?.full_name
@@ -40,6 +43,20 @@ export function Dashboard() {
           </div>
         </Panel>
       </div>
+      <section className="mt-6">
+        <LoadState loading={profile.isPending || resumes.isPending} error={profile.error || resumes.error} />
+        {profile.data !== undefined && resumes.data && (
+          <AgentRunForm key={profile.data?.updated_at ?? "new"} profile={profile.data} resumes={resumes.data} onComplete={refresh} />
+        )}
+      </section>
+      <section className="mt-6 space-y-4">
+        <div>
+          <h2 className="font-mono text-xl font-semibold">Agent history</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Review past matches and assessments. Copy a suggested draft into Applications only when you choose.</p>
+        </div>
+        <LoadState loading={agentResults.isPending || applications.isPending} error={agentResults.error || applications.error} />
+        {agentResults.data && applications.data && <AgentHistory results={agentResults.data} applications={applications.data} onTransferred={refresh} onRefresh={() => agentResults.refetch()} />}
+      </section>
       <section className="mt-6">
         <LoadState loading={matches.isPending} error={matches.error} />
         {matches.data?.length ? <JobResultsList jobs={matches.data} actions={(job) => <JobActions job={job} />} />

@@ -6,6 +6,10 @@ import type { Tables } from "@/integrations/supabase/types";
 import type { Job } from "@/components/JobCard";
 import { isRecord } from "@/lib/function-responses";
 
+export type AgentResult = Tables<"agent_run_results"> & {
+  jobs: (Tables<"agent_run_jobs"> & { listing: Tables<"jobs"> | null })[];
+};
+
 export function useAccount() {
   return useOutletContext<Session>().user;
 }
@@ -78,6 +82,40 @@ export function useApplications() {
         .eq("user_id", id).order("updated_at", { ascending: false });
       if (error) throw error;
       return data.map(({ job_matches, ...application }) => ({ ...application, jobs: job_matches?.jobs ?? null }));
+    },
+  });
+}
+
+export function useAgentResults() {
+  const { id } = useAccount();
+  return useQuery({
+    queryKey: ["workspace", id, "agent-results"],
+    queryFn: async () => {
+      const { data: results, error } = await supabase.from("agent_run_results")
+        .select("*").eq("user_id", id).order("created_at", { ascending: false }).limit(20);
+      if (error) throw error;
+      if (!results.length) return [];
+
+      const runIds = results.map((result) => result.run_id);
+      const { data: runJobs, error: jobsError } = await supabase.from("agent_run_jobs")
+        .select("*").eq("user_id", id).in("run_id", runIds).order("rank");
+      if (jobsError) throw jobsError;
+
+      const jobIds = [...new Set(runJobs.map((job) => job.job_id))];
+      let jobs: Tables<"jobs">[] = [];
+      if (jobIds.length) {
+        const { data, error: listingsError } = await supabase.from("jobs").select("*").in("id", jobIds);
+        if (listingsError) throw listingsError;
+        jobs = data;
+      }
+      const byId = new Map(jobs.map((job) => [job.id, job]));
+      return results.map((result) => ({
+        ...result,
+        jobs: runJobs.filter((job) => job.run_id === result.run_id).map((job) => ({
+          ...job,
+          listing: byId.get(job.job_id) ?? null,
+        })),
+      }));
     },
   });
 }

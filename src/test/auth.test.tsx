@@ -95,7 +95,9 @@ it("restores a persisted session and removes private cache entries on sign-out",
   });
   const cache = new QueryClient();
   const key = ["workspace", session.user.id, "applications"];
+  const agentKey = ["workspace", session.user.id, "agent-results"];
   cache.setQueryData(key, ["private fixture"]);
+  cache.setQueryData(agentKey, ["private agent result"]);
   workspace(cache);
 
   expect(await screen.findByRole("heading", { name: "Private applications" })).toBeInTheDocument();
@@ -103,4 +105,5 @@ it("restores a persisted session and removes private cache entries on sign-out",
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
   expect(sdk.signOut).toHaveBeenCalledWith({ scope: "local" });
   expect(cache.getQueryData(key)).toBeUndefined();
+  expect(cache.getQueryData(agentKey)).toBeUndefined();
 });
