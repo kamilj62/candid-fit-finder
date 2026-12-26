@@ -30,8 +30,8 @@ const Section = ({
   return (
     <div className="space-y-3">
       <div>
-        <h3 className="font-mono text-base font-semibold text-foreground">{title}</h3>
-        <p className="text-xs text-muted-foreground">{subtitle}</p>
+        <h3 className="text-base font-semibold tracking-tight text-foreground">{title}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
       </div>
 
       <div className="space-y-3">
@@ -62,19 +62,19 @@ const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps
 
   return (
     <div className="mt-8 space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="font-mono text-lg font-semibold text-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold tracking-tight text-foreground">
           Found {jobs.length} Jobs
         </h2>
 
-        <span className="font-mono text-xs text-muted-foreground">
-          Avg fit: <span className="text-primary font-semibold">{avgScore}%</span>
+        <span className="text-sm text-muted-foreground">
+          Average estimated fit: <span className="font-semibold text-primary">{avgScore}/100</span>
         </span>
       </div>
 
       <Section
         title="Apply First"
-        subtitle="Best matches worth your time first."
+        subtitle="Score 74+ with no missing required skills and no clearance mention."
         jobs={applyJobs}
         resume={resume}
         resumeId={resumeId}
@@ -83,8 +83,8 @@ const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps
       />
 
       <Section
-        title="Maybe"
-        subtitle="Decent options if you want a wider net."
+        title="Review Fit"
+        subtitle="The score or available requirements need a closer look."
         jobs={maybeJobs}
         resume={resume}
         resumeId={resumeId}
@@ -93,8 +93,8 @@ const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps
       />
 
       <Section
-        title="Skip"
-        subtitle="Probably not worth spending time on right now."
+        title="Not Recommended"
+        subtitle="Below 43, or a confirmed disqualifier was identified."
         jobs={skipJobs}
         resume={resume}
         resumeId={resumeId}

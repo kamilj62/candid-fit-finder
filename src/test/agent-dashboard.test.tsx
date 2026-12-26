@@ -101,12 +101,15 @@ beforeEach(() => {
 
 it("starts a run with candidate profile preferences and a selected original résumé", async () => {
   render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+  expect(screen.getByText(/Selected original: Engineering · v1 · Software Engineer/)).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Add target job title" }), { target: { value: "Applied AI Engineer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("run-agent", {
     body: {
       resumeId: resume.id,
-      targetTitles: ["AI Engineer"],
+      targetTitles: ["AI Engineer", "Applied AI Engineer"],
       location: "Los Angeles",
       searchMode: "both",
       seniority: "mid",
@@ -153,6 +156,7 @@ it("copies a suggested draft only after user action into a new preparing applica
   expect(screen.getByText("Remote schedule is not listed")).toBeInTheDocument();
   expect(rpc).not.toHaveBeenCalled();
 
+  fireEvent.click(screen.getByText("Review drafts"));
   fireEvent.click(screen.getByRole("button", { name: "Copy draft to Applications" }));
   fireEvent.click(screen.getByRole("button", { name: "Copying…" }));
   await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
@@ -183,10 +187,11 @@ it("renders job and AI generated text as text rather than executable markup", ()
   render(<MemoryRouter><AgentHistory results={[unsafeResult]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
 
   expect(screen.getByText("<img src=x onerror=alert(1)> · Example Co")).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/AI assessment/));
   expect(screen.getByText("<script>window.compromised = true</script>")).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Review suggested materials"));
+  fireEvent.click(screen.getByText("Review drafts"));
   expect(screen.getByText("<svg onload=alert(2)>")).toBeInTheDocument();
-  expect(document.querySelector("script, svg, img")).toBeNull();
+  expect(document.querySelector("script, img, svg[onload]")).toBeNull();
 });
 
 it("leaves an existing application and its materials untouched", () => {
@@ -216,6 +221,6 @@ it("shows empty, partial, completed, and failed historical states", () => {
   ];
   rerender(<MemoryRouter><AgentHistory results={historical} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
   expect(screen.getByText(/Partial results/)).toBeInTheDocument();
-  expect(screen.getByText(/Completed/)).toBeInTheDocument();
-  expect(screen.getByText(/Failed/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Completed/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Failed/).length).toBeGreaterThan(0);
 });

@@ -1,4 +1,6 @@
-# Candid Fit Finder
+# Candidate Fit Finder
+
+Your AI career navigator.
 
 Search real US Adzuna listings, manage a private candidate profile and versioned résumés, and track application drafts from discovery through interview or offer.
 

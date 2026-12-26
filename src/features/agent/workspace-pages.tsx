@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Bookmark, BriefcaseBusiness, FileText, Sparkles, Search, ClipboardCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import JobResultsList from "@/components/JobResultsList";
 import { useAccount, useAgentResults, useApplications, useMatches, useProfile, useRefreshWorkspace, useResumes } from "./data";
@@ -14,13 +15,34 @@ export function Dashboard() {
   const matches = useMatches();
   const applications = useApplications();
   const agentResults = useAgentResults();
-  const refresh = useRefreshWorkspace();
+  const trackedJobIds = new Set(applications.data?.map((application) => application.job_id) ?? []);
+  const draftJobIds = new Set(agentResults.data?.flatMap((result) => result.jobs)
+    .filter((job) => job.draft_resume && job.draft_cover_letter && !trackedJobIds.has(job.job_id))
+    .map((job) => job.job_id) ?? []);
+  for (const application of applications.data ?? []) {
+    if (application.status === "ready_for_review") draftJobIds.add(application.job_id);
+  }
   return (
     <>
-      <PageHeading title="Dashboard" description={profile.data?.full_name
-        ? `Welcome, ${profile.data.full_name}.` : "Manage your candidate profile, job matches, and application drafts."} />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Panel title="Applications">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <PageHeading title={profile.data?.full_name ? `Welcome back, ${profile.data.full_name}` : "Your career overview"} description="A clear view of your job search, applications, and next steps." />
+        <Button asChild className="rounded-xl"><Link to="/agent"><Sparkles className="size-4" />Open AI Agent</Link></Button>
+      </div>
+      <Panel title="Recommended opportunities">
+        <LoadState loading={matches.isPending} error={matches.error} />
+        {matches.data?.length ? <JobResultsList jobs={matches.data.slice(0, 4)} actions={(job) => <JobActions job={job} />} />
+          : matches.data && <EmptyState link="/agent" action="Find opportunities with AI">Your recommendations will appear here after your first job search.</EmptyState>}
+        {matches.data && matches.data.length > 4 && <Button asChild variant="outline" size="sm"><Link to="/saved">View saved jobs</Link></Button>}
+      </Panel>
+      <div className="my-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard label="Applications" value={applications.data?.length ?? "—"} icon={BriefcaseBusiness} hint="Tracked in your workspace" />
+        <MetricCard label="Saved jobs" value={matches.data?.filter((job) => job.status === "saved").length ?? "—"} icon={Bookmark} hint="Roles to revisit" />
+        <MetricCard label="Résumé series" value={resumes.data ? new Set(resumes.data.map((resume) => resume.series_id)).size : "—"} icon={FileText} hint="Original versions stay preserved" />
+        <MetricCard label="Drafts to review" value={agentResults.data && applications.data ? draftJobIds.size : "—"} icon={Sparkles} hint="Waiting for your review" />
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <div>
+          <Panel title="Application progress">
           <LoadState loading={applications.isPending} error={applications.error} />
           {applications.data && (applications.data.length ? (
             <ul className="space-y-2 text-sm">
@@ -33,37 +55,54 @@ export function Dashboard() {
             </ul>
           ) : <p className="text-sm text-muted-foreground">Track a job from search or your saved jobs to start an application.</p>)}
           <Button asChild variant="outline" size="sm"><Link to="/applications">View applications</Link></Button>
-        </Panel>
-        <Panel title="Candidate details">
+          </Panel>
+          <Panel title="Candidate profile">
           <LoadState loading={resumes.isPending || profile.isPending} error={resumes.error || profile.error} />
-          {resumes.data && <p className="text-sm">{new Set(resumes.data.map((resume) => resume.series_id)).size} résumé series</p>}
+          <p className="text-sm leading-6 text-muted-foreground">Keep your work history and preferences current so the agent can start from information you have verified.</p>
           <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline" size="sm"><Link to="/resumes">Manage résumés</Link></Button>
-            <Button asChild variant="outline" size="sm"><Link to="/profile">Edit profile</Link></Button>
+            <Button asChild variant="outline" size="sm"><Link to="/profile">Review profile</Link></Button>
+            <Button asChild variant="ghost" size="sm"><Link to="/resumes">Manage résumés</Link></Button>
           </div>
-        </Panel>
+          </Panel>
+        </div>
       </div>
-      <section className="mt-6">
+    </>
+  );
+}
+
+export function AgentWorkspace() {
+  const profile = useProfile();
+  const resumes = useResumes();
+  const applications = useApplications();
+  const agentResults = useAgentResults();
+  const refresh = useRefreshWorkspace();
+  return (
+    <>
+      <PageHeading title="AI Agent" description="Find relevant roles, compare fit, and prepare application drafts for your review." />
+      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-muted-foreground" aria-label="Agent workflow">
+        <span className="inline-flex items-center gap-1.5"><Search className="size-3.5 text-primary" />Discover</span><span aria-hidden="true">→</span><span className="inline-flex items-center gap-1.5"><Sparkles className="size-3.5 text-primary" />Evaluate</span><span aria-hidden="true">→</span><span className="inline-flex items-center gap-1.5"><ClipboardCheck className="size-3.5 text-primary" />Prepare</span>
+      </div>
+      <section className="space-y-5">
         <LoadState loading={profile.isPending || resumes.isPending} error={profile.error || resumes.error} />
-        {profile.data !== undefined && resumes.data && (
-          <AgentRunForm key={profile.data?.updated_at ?? "new"} profile={profile.data} resumes={resumes.data} onComplete={refresh} />
-        )}
+        {profile.data !== undefined && resumes.data && <AgentRunForm key={profile.data?.updated_at ?? "new"} profile={profile.data} resumes={resumes.data} onComplete={refresh} />}
       </section>
-      <section className="mt-6 space-y-4">
-        <div>
-          <h2 className="font-mono text-xl font-semibold">Agent history</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Review past matches and assessments. Copy a suggested draft into Applications only when you choose.</p>
+      <section className="mt-6 space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div><h2 className="text-xl font-semibold tracking-tight">Agent history</h2><p className="mt-1 text-sm text-muted-foreground">Review previous results and choose whether to move a suggested draft into Applications.</p></div>
+          <span className="text-xs text-muted-foreground">Your applications are never submitted automatically.</span>
         </div>
         <LoadState loading={agentResults.isPending || applications.isPending} error={agentResults.error || applications.error} />
         {agentResults.data && applications.data && <AgentHistory results={agentResults.data} applications={applications.data} onTransferred={refresh} onRefresh={() => agentResults.refetch()} />}
       </section>
-      <section className="mt-6">
-        <LoadState loading={matches.isPending} error={matches.error} />
-        {matches.data?.length ? <JobResultsList jobs={matches.data} actions={(job) => <JobActions job={job} />} />
-          : matches.data && <EmptyState link="/find" action="Find Jobs">Your recent matches will appear here.</EmptyState>}
-      </section>
     </>
   );
+}
+
+function MetricCard({ label, value, hint, icon: Icon }: { label: string; value: number | string; hint: string; icon: typeof Sparkles }) {
+  return <div className="rounded-xl border border-border bg-card p-3.5">
+    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-1 text-lg font-semibold tracking-tight text-foreground">{value}</p></div><span className="flex size-8 items-center justify-center rounded-lg bg-accent text-primary"><Icon className="size-4" aria-hidden="true" /></span></div>
+    <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+  </div>;
 }
 
 export function SavedJobs() {

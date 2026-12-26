@@ -8,6 +8,7 @@ import AuthGate from "@/features/agent/auth";
 import NotFound from "./pages/NotFound";
 
 const Dashboard = lazy(() => import("@/features/agent/workspace-pages").then((module) => ({ default: module.Dashboard })));
+const AgentWorkspace = lazy(() => import("@/features/agent/workspace-pages").then((module) => ({ default: module.AgentWorkspace })));
 const SavedJobs = lazy(() => import("@/features/agent/workspace-pages").then((module) => ({ default: module.SavedJobs })));
 const Settings = lazy(() => import("@/features/agent/workspace-pages").then((module) => ({ default: module.Settings })));
 const FindJobs = lazy(() => import("./pages/Index"));
@@ -28,6 +29,7 @@ export default function App() {
             <Routes>
               <Route element={<AuthGate />}>
                 <Route index element={<Dashboard />} />
+                <Route path="agent" element={<AgentWorkspace />} />
                 <Route path="find" element={<FindJobs />} />
                 <Route path="saved" element={<SavedJobs />} />
                 <Route path="applications" element={<Applications />} />
