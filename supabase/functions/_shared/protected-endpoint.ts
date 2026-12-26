@@ -4,11 +4,18 @@ const limits = {
   "search-jobs": { bytes: 96 * 1024, minute: 5, day: 40 },
   "assess-fit": { bytes: 128 * 1024, minute: 4, day: 30 },
   "tailor-application": { bytes: 128 * 1024, minute: 3, day: 20 },
+  "run-agent": { bytes: 16 * 1024, minute: 1, day: 5 },
 };
 
 type Operation = keyof typeof limits;
 type RunStatus = "completed" | "partial" | "failed";
 type AgentContext = {
+  runId: string;
+  createToolSession: () => {
+    supabaseUrl: string;
+    anonKey: string;
+    accessToken: string;
+  };
   rpc: (name: "record_job_search", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
   markPartial: () => void;
@@ -159,7 +166,17 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       let finalStatus: RunStatus = "failed";
       let partial = false;
       try {
-        const response = await endpoint(body, { rpc, readResume, markPartial: () => { partial = true; } });
+        const response = await endpoint(body, {
+          rpc,
+          readResume,
+          runId: reservation.run_id,
+          createToolSession: () => ({
+            supabaseUrl: url,
+            anonKey: publicKey,
+            accessToken: authorization.slice(7),
+          }),
+          markPartial: () => { partial = true; },
+        });
         finalStatus = response.ok ? (partial ? "partial" : "completed") : "failed";
         headers.forEach((value, name) => response.headers.set(name, value));
         return response;
