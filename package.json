@@ -14,7 +14,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "benchmark:ollama": "deno run --allow-env=AI_PROVIDER,OLLAMA_BASE_URL,OLLAMA_MODEL,OLLAMA_NUM_CTX,AI_REQUEST_TIMEOUT_MS,AI_MAX_OUTPUT_TOKENS --allow-net=127.0.0.1:11434 scripts/local-ai/benchmark.ts"
   },
   "overrides": {
     "@tailwindcss/typography": {

@@ -4,7 +4,12 @@ export type ResumeEducation = {
   start: string | null;
   end: string | null;
   evidence: string;
+  dateText?: string | null;
+  credentialType?: "degree" | "certificate" | "professional_training" | "coursework" | "unknown";
+  completionStatus?: "completed" | "in_progress" | "not_stated";
 };
+
+export type ResumeExperienceType = "employee" | "self_employed" | "volunteer" | "independent_project" | "internship" | "contract" | "unknown";
 
 export type ResumeEmployment = {
   employer: string;
@@ -13,6 +18,8 @@ export type ResumeEmployment = {
   end: string | null;
   summary: string | null;
   evidence: string;
+  experienceType?: ResumeExperienceType;
+  technologies?: string[];
 };
 
 export type ResumeCertification = {
@@ -48,6 +55,36 @@ export type ResumeProfileProposal = {
   experienceLevelEvidence: string | null;
 };
 
+const nullableString = { type: ["string", "null"] } as const;
+const evidenceString = { type: "string", minLength: 1, maxLength: 500 } as const;
+
+/** Strict JSON Schema sent to structured-output providers. The validator below remains authoritative. */
+export const RESUME_PROFILE_JSON_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "fullName", "contactEmail", "phone", "portfolioUrl", "githubUrl", "linkedinUrl",
+    "education", "employment", "certifications", "projects", "technicalSkills",
+    "suggestedJobTitles", "experienceLevel", "experienceLevelEvidence",
+  ],
+  properties: {
+    fullName: nullableString,
+    contactEmail: nullableString,
+    phone: nullableString,
+    portfolioUrl: nullableString,
+    githubUrl: nullableString,
+    linkedinUrl: nullableString,
+    education: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["institution", "program", "start", "end", "evidence"], properties: { institution: { type: "string" }, program: { type: "string" }, start: nullableString, end: nullableString, evidence: evidenceString, dateText: nullableString, credentialType: { type: "string", enum: ["degree", "certificate", "professional_training", "coursework", "unknown"] }, completionStatus: { type: "string", enum: ["completed", "in_progress", "not_stated"] } } } },
+    employment: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["employer", "title", "start", "end", "summary", "evidence"], properties: { employer: { type: "string" }, title: { type: "string" }, start: nullableString, end: nullableString, summary: nullableString, evidence: evidenceString, experienceType: { type: "string", enum: ["employee", "self_employed", "volunteer", "independent_project", "internship", "contract", "unknown"] }, technologies: { type: "array", maxItems: 30, items: { type: "string", maxLength: 80 } } } } },
+    certifications: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["name", "issuer", "date", "evidence"], properties: { name: { type: "string" }, issuer: nullableString, date: nullableString, evidence: evidenceString } } },
+    projects: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["name", "description", "technologies", "url", "kind", "evidence"], properties: { name: { type: "string" }, description: { type: "string" }, technologies: { type: "array", maxItems: 30, items: { type: "string" } }, url: nullableString, kind: { type: "string", enum: ["independent", "coursework", "unknown"] }, evidence: evidenceString } } },
+    technicalSkills: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["name", "evidence"], properties: { name: { type: "string" }, evidence: evidenceString } } },
+    suggestedJobTitles: { type: "array", maxItems: 10, items: { type: "string", maxLength: 120 } },
+    experienceLevel: { type: ["string", "null"], enum: ["entry", "mid", "senior", null] },
+    experienceLevelEvidence: nullableString,
+  },
+};
+
 const keys = {
   proposal: [
     "fullName", "contactEmail", "phone", "portfolioUrl", "githubUrl", "linkedinUrl",
@@ -60,6 +97,12 @@ const keys = {
   project: ["name", "description", "technologies", "url", "kind", "evidence"],
   skill: ["name", "evidence"],
 } as const;
+
+function recordWithOptional(value: unknown, requiredKeys: readonly string[], optionalKeys: readonly string[]): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const actual = Object.keys(value);
+  return requiredKeys.every((key) => actual.includes(key)) && actual.every((key) => requiredKeys.includes(key) || optionalKeys.includes(key));
+}
 
 function record(value: unknown, expectedKeys: readonly string[]): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -91,6 +134,12 @@ function strings(value: unknown, maxItems: number, maxLength: number): value is 
   return Array.isArray(value) && value.length <= maxItems && value.every((item) => string(item, maxLength));
 }
 
+function educationDate(value: unknown): value is string | null {
+  if (value === null) return true;
+  if (!string(value, 80)) return false;
+  return /^(?:(?:19|20)\d{2}(?:[-–—](?:(?:19|20)?\d{2}))?|(?:19|20)\d{2}-(?:0[1-9]|1[0-2])|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:19|20)\d{2}|present|current)$/i.test(value.trim());
+}
+
 function safeUrl(value: unknown, nullable: true): value is string | null;
 function safeUrl(value: unknown, nullable: false): value is string;
 function safeUrl(value: unknown, nullable: boolean): value is string | null {
@@ -119,16 +168,33 @@ export function validateResumeProfileProposal(value: unknown, resumeText: string
     !string(value.experienceLevelEvidence, 500, true)
   ) return null;
 
-  if (!value.education.every((item) => record(item, keys.education) &&
+  if (!value.education.every((item) => recordWithOptional(item, keys.education, ["dateText", "credentialType", "completionStatus"]) &&
     string(item.institution, 180) && string(item.program, 180) &&
-    string(item.start, 80, true) && string(item.end, 80, true) && sourceEvidence(item.evidence, resumeText) &&
+    educationDate(item.start) && educationDate(item.end) && sourceEvidence(item.evidence, resumeText) &&
+    (item.dateText === undefined || item.dateText === null || educationDate(item.dateText) && evidenceIncludes(item.evidence, item.dateText)) &&
+    (item.credentialType === undefined || ["degree", "certificate", "professional_training", "coursework", "unknown"].includes(String(item.credentialType))) &&
+    (item.completionStatus === undefined || ["completed", "in_progress", "not_stated"].includes(String(item.completionStatus))) &&
+    (item.credentialType === undefined || item.credentialType === "unknown" || item.credentialType === "degree" && /\b(?:b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|a\.?a\.?|ph\.?d\.?|bachelor|master|associate|doctorate|degree)\b/i.test(item.evidence) || item.credentialType === "certificate" && /\bcertificate\b/i.test(item.evidence) || item.credentialType === "professional_training" && /\b(?:training|bootcamp|course|program)\b/i.test(item.evidence) || item.credentialType === "coursework" && /\b(?:coursework|class)\b/i.test(item.evidence)) &&
+    (item.completionStatus === undefined || item.completionStatus === "not_stated" || item.completionStatus === "completed" && /\b(?:completed|graduated|earned|awarded)\b/i.test(item.evidence) || item.completionStatus === "in_progress" && /\b(?:in progress|currently enrolled|ongoing|expected to complete)\b/i.test(item.evidence)) &&
     evidenceIncludes(item.evidence, item.institution) && evidenceIncludes(item.evidence, item.program) &&
     evidenceIncludes(item.evidence, item.start) && evidenceIncludes(item.evidence, item.end) &&
     resumeText.toLocaleLowerCase().includes(item.institution.toLocaleLowerCase()) && resumeText.toLocaleLowerCase().includes(item.program.toLocaleLowerCase()))) return null;
 
-  if (!value.employment.every((item) => record(item, keys.employment) &&
+  const experienceTypes = ["employee", "self_employed", "volunteer", "independent_project", "internship", "contract", "unknown"];
+  const explicitExperienceEvidence: Record<string, RegExp> = {
+    employee: /\b(?:employee|employed|staff member|paid employee|paid position)\b/i,
+    self_employed: /\b(?:self[- ]employed|freelance|sole proprietor)\b/i,
+    volunteer: /\bvolunteer(?:ed|ing)?\b/i,
+    independent_project: /\b(?:independent|personal) project\b/i,
+    internship: /\bintern(?:ship|ed|ing)?\b/i,
+    contract: /\bcontract(?:or|ual)?\b/i,
+  };
+  if (!value.employment.every((item) => recordWithOptional(item, keys.employment, ["experienceType", "technologies"]) &&
     string(item.employer, 180) && string(item.title, 180) && string(item.start, 80, true) &&
     string(item.end, 80, true) && string(item.summary, 500, true) && sourceEvidence(item.evidence, resumeText) &&
+    (item.experienceType === undefined || experienceTypes.includes(String(item.experienceType))) &&
+    (item.technologies === undefined || strings(item.technologies, 30, 80) && evidenceCoversTechnologies(item.evidence, item.technologies)) &&
+    (typeof item.experienceType !== "string" || item.experienceType === "unknown" || explicitExperienceEvidence[item.experienceType]?.test(item.evidence) === true) &&
     evidenceIncludes(item.evidence, item.employer) && evidenceIncludes(item.evidence, item.title) &&
     evidenceIncludes(item.evidence, item.start) && evidenceIncludes(item.evidence, item.end) &&
     evidenceIncludes(item.evidence, item.summary) &&
@@ -172,7 +238,7 @@ export function validateResumeProfileProposal(value: unknown, resumeText: string
 export function extractContactHints(text: string): Pick<ResumeProfileProposal,
   "contactEmail" | "phone" | "portfolioUrl" | "githubUrl" | "linkedinUrl"> {
   const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ?? null;
-  const phone = text.match(/\b(?:phone|mobile|tel(?:ephone)?)\s*[:-]?\s*(\+?[\d().-\s]{7,24})/i)?.[1]?.trim() ?? null;
+  const phone = text.match(/\b(?:phone|mobile|tel(?:ephone)?)\s*[:-]?\s*(\+?[\d().-\s]{7,24})/i)?.[1]?.trim().replace(/[.,;]+$/, "") ?? null;
   const urls = [...text.matchAll(/https?:\/\/[^\s<>(){}"']+/gi)].flatMap((match) => {
     const url = match[0].replace(/[.,;]+$/, "");
     try {
@@ -186,4 +252,24 @@ export function extractContactHints(text: string): Pick<ResumeProfileProposal,
   const linkedinUrl = urls.find(({ host }) => host === "linkedin.com" || host.endsWith(".linkedin.com"))?.url ?? null;
   const portfolioUrl = urls.find(({ url }) => url !== githubUrl && url !== linkedinUrl)?.url ?? null;
   return { contactEmail: email, phone, portfolioUrl, githubUrl, linkedinUrl };
+}
+
+/** Extract only compact, explicitly labeled skill lists; each retained skill carries its exact source fragment. */
+export function extractExplicitTechnicalSkills(text: string): { name: string; evidence: string }[] {
+  const skills = new Map<string, { name: string; evidence: string }>();
+  const heading = /^\s*(?:technical\s+skills?|skills?|tech(?:nology)?\s+stack|technologies|programming\s+languages|frameworks)\s*[:-]\s*(.{1,600})$/i;
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(heading);
+    if (!match) continue;
+    for (const raw of match[1].split(/[,;|•]/)) {
+      for (const separated of raw.split(/\s+(?:and|&)\s+/i)) {
+        const name = separated.trim().replace(/^[\s*•-]+|[\s.,;]+$/g, "");
+        if (!name || name.length > 80) continue;
+        const key = name.toLocaleLowerCase();
+        if (!skills.has(key)) skills.set(key, { name, evidence: name });
+        if (skills.size >= 100) return [...skills.values()];
+      }
+    }
+  }
+  return [...skills.values()];
 }

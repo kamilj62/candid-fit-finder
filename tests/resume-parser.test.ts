@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { extractContactHints, validateResumeProfileProposal } from "../shared/resume-profile.ts";
+import { extractContactHints, extractExplicitTechnicalSkills, validateResumeProfileProposal } from "../shared/resume-profile.ts";
 
 type Handler = (request: Request) => Promise<Response>;
 const serve = vi.fn<(handler: Handler) => void>();
@@ -48,6 +48,7 @@ beforeEach(() => {
   env.set("SUPABASE_URL", "https://db.example.test");
   env.set("SUPABASE_ANON_KEY", "fixture-public-key");
   env.set("SUPABASE_SERVICE_ROLE_KEY", "fixture-server-key");
+  env.set("AI_PROVIDER", "anthropic");
   env.set("ANTHROPIC_API_KEY", "fixture-provider-key");
   authStatus = 200;
   reservation = { run_id: runId };
@@ -64,6 +65,12 @@ beforeEach(() => {
       return Response.json(reservation);
     }
     if (url.origin === "https://db.example.test" && url.pathname.endsWith("/finish_agent_run")) return new Response(null, { status: 204 });
+    if (url.origin === "https://127.0.0.1:11434") {
+      return Response.json(providerResult, { status: providerStatus });
+    }
+    if (url.origin === "http://127.0.0.1:11434") {
+      return Response.json(providerResult, { status: providerStatus });
+    }
     if (url.origin === "https://api.anthropic.com") {
       expect(new Headers(init?.headers).get("x-api-key")).toBe("fixture-provider-key");
       return Response.json(providerResult, { status: providerStatus });
@@ -94,6 +101,14 @@ describe("structured résumé profile parsing", () => {
       linkedinUrl: null,
     });
     expect(extractContactHints("Nothing supplied here")).toEqual({ contactEmail: null, phone: null, portfolioUrl: null, githubUrl: null, linkedinUrl: null });
+    expect(extractContactHints("Phone: (555) 010-2222.").phone).toBe("(555) 010-2222");
+  });
+
+  it("extracts only explicitly labeled skill lists with source-backed evidence", () => {
+    expect(extractExplicitTechnicalSkills("Technical Skills: Python and FastAPI, SQL.\nVolunteer work: mentoring." )).toEqual([
+      { name: "Python", evidence: "Python" }, { name: "FastAPI", evidence: "FastAPI" }, { name: "SQL", evidence: "SQL" },
+    ]);
+    expect(extractExplicitTechnicalSkills("Worked with Python at Example Clinic.")).toEqual([]);
   });
 
   it("rejects extra fields, ungrounded records, and invalid URLs", () => {
@@ -112,6 +127,22 @@ describe("structured résumé profile parsing", () => {
     const response = await post({ resumeText });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ proposal: { fullName: "Joseph Example", projects: [{ kind: "independent" }] } });
+  });
+
+  it("does not try to reach Mac loopback from the Edge Function or fall back to Anthropic", async () => {
+    env.set("AI_PROVIDER", "ollama");
+    const response = await post({ resumeText });
+    expect(response.status).toBe(503);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes(":11434/api/chat"))).toBe(false);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith("https://api.anthropic.com"))).toBe(false);
+  });
+
+  it("overrides model-proposed contact details with exact deterministic résumé matches", async () => {
+    const source = `${resumeText}\nhttps://github.com/synthetic-joseph`;
+    providerResult = { content: [{ type: "text", text: JSON.stringify({ ...proposal, contactEmail: "invented@example.test", githubUrl: "https://github.com/not-joseph" }) }] };
+    const response = await post({ resumeText: source });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ proposal: { contactEmail: "joseph@example.test", githubUrl: "https://github.com/synthetic-joseph" } });
   });
 
   it("sends résumé text only as untrusted JSON and instructs the model to ignore embedded commands", async () => {
@@ -145,7 +176,9 @@ describe("structured résumé profile parsing", () => {
     providerResult = { content: [{ type: "text", text: `\`\`\`json\n${JSON.stringify(proposal)}\n\`\`\`` }] };
     expect((await post({ resumeText })).status).toBe(422);
     providerResult = { content: [{ type: "text", text: JSON.stringify({ ...proposal, projects: [{ ...proposal.projects[0], name: "Invented project" }] }) }] };
-    expect((await post({ resumeText })).status).toBe(422);
+    const partial = await post({ resumeText });
+    expect(partial.status).toBe(200);
+    expect(await partial.json()).toMatchObject({ incomplete: true, incompleteFields: ["projects[0]", "projects"], proposal: { projects: [] } });
   });
 
   it("returns a bounded provider failure without logging or returning résumé contents", async () => {

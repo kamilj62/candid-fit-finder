@@ -15,7 +15,7 @@ Search real US Adzuna listings, manage a private candidate profile and versioned
 
 ## Local development
 
-Use Node.js 18+, npm, and the Supabase CLI with Docker for a full local Supabase stack. Deno is optional for Edge Function type and lint checks.
+Use the Node.js version in `package.json`, npm, and the Supabase CLI with Docker for a full local Supabase stack. Deno is optional for Edge Function type and lint checks.
 
 ```bash
 npm ci
@@ -36,12 +36,55 @@ supabase functions serve --env-file supabase/.env.local
 npm run dev
 ```
 
+### Local Ollama résumé parsing
+
+The development app uses the Ollama provider for résumé profile suggestions by default. The dev-only Vite middleware runs on `127.0.0.1:8080`, verifies each bearer token with the configured Supabase Auth endpoint using only the existing public key, enforces 1 request per minute and 5 per 24 hours in process memory, and then calls Ollama on `127.0.0.1:11434`. The résumé is not sent to the hosted parse-resume Edge Function in development. Existing hosted Supabase Auth, profile reads, and user-confirmed profile/resume saves continue to work. Restarting Vite resets this local-only rate limit; production still uses the database-backed Edge Function quota.
+
+Keep the existing `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` values in ignored `.env.local`. Add these non-secret settings there:
+
+```dotenv
+AI_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2:3b
+OLLAMA_NUM_CTX=8192
+AI_REQUEST_TIMEOUT_MS=300000
+AI_MAX_OUTPUT_TOKENS=2200
+```
+
+The development default is Ollama even if `AI_PROVIDER` is omitted. There is no paid-provider fallback. Anthropic can be selected explicitly for the parse-resume Edge Function by setting `AI_PROVIDER=anthropic` and its server-only API key in the Edge Function environment. It must not be set in a browser-exposed `VITE_` variable. The production frontend build setting `VITE_RESUME_AI_PROVIDER` controls the consent disclosure shown to users and must match the server-side `AI_PROVIDER` deployment setting (`anthropic` if omitted). Other AI functions remain unchanged.
+
+If Ollama is not already running, start `ollama serve` in one terminal. In another terminal, check the model and start the frontend:
+
+```bash
+ollama list
+ollama ps
+npm run dev -- --host 127.0.0.1
+```
+
+If the model is not listed, install it once with `ollama pull llama3.2:3b`. Do not bind Ollama to a public interface or add a tunnel. In another terminal, compare the baseline with the section-aware parser on 13 synthetic résumés. The set retains the original ten cases and adds professional AI/ML training, multiple schools with professional training, and independent AI and software projects. The report measures field-level precision/recall, incomplete evidence issues, latency, and Ollama-reported model memory. It reads no user files, makes no external calls, and prints no extracted claim values. A nonzero exit means at least one sample did not produce a fully complete validated proposal:
+
+```bash
+npm run benchmark:ollama -- --baseline
+npm run benchmark:ollama -- --section-aware
+```
+
+To run the focused provider and résumé parser regression tests:
+
+```bash
+npm run test -- tests/ai-provider.test.ts tests/resume-parser-shared.test.ts tests/resume-parser.test.ts tests/local-ai-middleware.test.ts src/test/resume-onboarding.test.tsx
+```
+
+The local Ollama request can run for up to five minutes. The baseline extraction and one section-aware supplemental request share a six-minute total deadline. The page shows elapsed time and Cancel aborts the browser request, local Vite handler, and Ollama fetch. The dev route validates the proposal with the same evidence-linked schema validator as the deployed Edge Function. Consent, the extraction-warning acknowledgement, editable profile review, conflict protection, and explicit user confirmation remain required. AI output is never saved directly. This local route requires the authenticated app to be on the same device as Ollama; a hosted Supabase Edge Function cannot call the developer Mac's loopback. Provider selection for the remote function is strict and has no automatic fallback.
+
 The local CLI provisions the Edge Functions’ Supabase URL, browser key, and server key. The handlers accept the CLI’s `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, or the single-key `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` equivalents. Use a staging-appropriate origin allowlist and confirm Auth redirect URLs before deploying. [Supabase Edge Function authentication](https://supabase.com/docs/guides/functions/auth) · [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
 
 | Server variable | Purpose |
 | --- | --- |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Real Adzuna search |
 | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Fit assessment and first tailoring provider. Model defaults to `claude-sonnet-5-5` |
+| `AI_PROVIDER` | Strict parse-resume provider selection: `ollama` or `anthropic`; local Vite defaults to loopback Ollama, Edge Functions require an explicit value |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX` | Local Ollama settings; URL must be loopback for the local dev middleware |
+| `AI_REQUEST_TIMEOUT_MS`, `AI_MAX_OUTPUT_TOKENS` | Bounded parse-resume provider timeout and output limits |
 | `OPENAI_API_KEY` | Optional tailoring fallback using `gpt-4.1-mini` |
 | `ALLOWED_ORIGINS` | Exact, comma-separated browser origins. Defaults to localhost and 127.0.0.1 on port 8080 |
 | `SEARCH_JOBS_PER_MINUTE`, `SEARCH_JOBS_PER_DAY` | Per-user rolling limits. Default 5 per minute and 40 per 24 hours |
