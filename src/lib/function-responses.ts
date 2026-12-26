@@ -13,15 +13,20 @@ function isJob(value: unknown): value is Job {
 
   const { title, company, location, description, url, source, postedDate, category,
     salaryMin, salaryMax, score, fitScore, reasons, gaps, recommendation,
-    id, externalId, status, workplace, requiredSkills, preferredSkills, uncertainties } = value;
+    id, externalId, status, workplace, requiredSkills, preferredSkills, uncertainties,
+    descriptionIncomplete, descriptionTruncated, descriptionCompleteness, sourceAttribution } = value;
   return (
     (id === undefined || typeof id === "string") &&
     (externalId === undefined || typeof externalId === "string") &&
     (status === undefined || status === "discovered" || status === "saved" || status === "dismissed") &&
     (workplace === undefined || workplace === "remote" || workplace === "hybrid" || workplace === "onsite" || workplace === "unknown") &&
+    [descriptionIncomplete, descriptionTruncated].every((flag) => flag === undefined || typeof flag === "boolean") &&
+    (descriptionCompleteness === undefined || descriptionCompleteness === "full" || descriptionCompleteness === "excerpt" || descriptionCompleteness === "unknown") &&
+    (sourceAttribution === undefined || typeof sourceAttribution === "string") &&
     [requiredSkills, preferredSkills, uncertainties].every((list) => list === undefined || isStringArray(list)) &&
     [title, company, location].every((field) => typeof field === "string") &&
-    [description, url, source].every((field) => field === undefined || typeof field === "string") &&
+    [description, source].every((field) => field === undefined || typeof field === "string") &&
+    (url === undefined || url === null || typeof url === "string") &&
     [postedDate, category].every((field) => field == null || typeof field === "string") &&
     [salaryMin, salaryMax].every((salary) => salary == null || typeof salary === "number") &&
     (score === undefined || typeof score === "number") &&

@@ -16,6 +16,8 @@ let storedIds: Map<string, string>;
 let authStatus: number;
 let storedResume: string | null;
 let authUser: unknown;
+let providerBudgetDecision: unknown;
+let providerBudgetRpcFails: boolean;
 
 const env = new Map<string, string>();
 
@@ -48,6 +50,8 @@ beforeEach(() => {
   matchStatus = "discovered";
   authStatus = 200;
   authUser = { id: userId, role: "authenticated" };
+  providerBudgetDecision = { allowed: true, retry_after: 0 };
+  providerBudgetRpcFails = false;
   storedResume = null;
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
@@ -68,6 +72,11 @@ beforeEach(() => {
     expect(body.p_user_id).toBe(userId);
     if (url.pathname.endsWith("/reserve_agent_run")) return Response.json(quotaResponse);
     if (url.pathname.endsWith("/finish_agent_run")) return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/reserve_job_provider_request")) {
+      if (providerBudgetRpcFails) return Response.json({ message: "synthetic database unavailable" }, { status: 503 });
+      return Response.json(providerBudgetDecision);
+    }
+    if (url.pathname.endsWith("/set_job_provider_cooldown")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/record_job_search")) {
       return Response.json(body.p_matches.map(({ externalId }: { externalId: string }) => {
         let id = storedIds.get(externalId);
@@ -145,6 +154,8 @@ describe("search-jobs", () => {
         salaryMin: 100000,
         salaryMax: 130000,
         source: "Adzuna",
+        sourceAttribution: "Adzuna",
+        descriptionCompleteness: "excerpt",
         category: "IT Jobs",
       }],
       meta: {
@@ -153,6 +164,11 @@ describe("search-jobs", () => {
         resumeSkills: ["python", "c++", "react", "sql", "machine learning"],
         totalFetched: 3,
         totalDeduped: 1,
+        totalQueries: 3,
+        providerRequests: 3,
+        failedQueries: 0,
+        rateLimitedQueries: 0,
+        rateLimitRetries: 0,
       },
     });
   });
@@ -174,9 +190,10 @@ describe("search-jobs", () => {
       ["Data Analyst", "Los Angeles, CA"], ["Data Analyst", "remote"],
       ["Analytics Engineer", "Los Angeles, CA"], ["Analytics Engineer", "remote"],
     ]);
+    expect(providerFetch).toHaveBeenCalledTimes(6);
     expect(await response.json()).toMatchObject({
       jobs: [],
-      meta: { resumeSkills: ["docker"], seniority: "entry" },
+      meta: { resumeSkills: ["docker"], seniority: "entry", totalQueries: 6, providerRequests: 6 },
     });
   });
 
@@ -221,14 +238,17 @@ describe("search-jobs", () => {
 
     const options = { targetTitles: ["Software Engineer"], searchMode: "remote" };
     const response = await post(searchJobs, { ...options, resumeText: "Junior software engineer. Python, React and SQL." });
-    expect(await response.json()).toMatchObject({ jobs: [
-      { externalId: "adzuna-example-1", fitScore: 94, recommendation: "apply",
-        requiredSkills: ["python", "react", "sql"], preferredSkills: ["docker"], gaps: [] },
-      { externalId: "adzuna-clearance", fitScore: 72, recommendation: "maybe",
-        uncertainties: ["Verify clearance requirements and eligibility directly"] },
-      { externalId: "adzuna-missing", fitScore: 33, recommendation: "skip",
-        gaps: ["Required skills not evidenced in the résumé: aws, kubernetes"] },
-    ] });
+    const scored = await response.json();
+    expect(scored.jobs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ externalId: "adzuna-example-1", fitScore: 72, recommendation: "maybe",
+        requiredSkills: ["python", "react", "sql"], preferredSkills: ["docker"], gaps: [],
+        uncertainties: ["Adzuna returned a job-description excerpt; additional qualifications may not be shown"] }),
+      expect.objectContaining({ externalId: "adzuna-clearance", fitScore: 72, recommendation: "maybe",
+        uncertainties: ["Adzuna returned a job-description excerpt; additional qualifications may not be shown",
+          "Verify clearance requirements and eligibility directly"] }),
+      expect.objectContaining({ externalId: "adzuna-missing", fitScore: 33, recommendation: "skip",
+        gaps: ["Required skills not evidenced in the résumé: aws, kubernetes"] }),
+    ]));
 
     const confirmed = await post(searchJobs, { ...options,
       resumeText: "Junior software engineer. Python, React and SQL. I do not have a security clearance." });
@@ -253,8 +273,9 @@ describe("search-jobs", () => {
   });
 
   it("does not call Adzuna without credentials", async () => {
-    const response = await post(searchJobs, { resumeText: "Python" });
-    expect(response.status).toBe(500);
+    const response = await post(searchJobs, { resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "provider_failure" });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -262,14 +283,15 @@ describe("search-jobs", () => {
     mockAdzunaCredentials();
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     providerFetch
-      .mockResolvedValueOnce(new Response("private provider detail", { status: 429 }))
+      .mockResolvedValueOnce(new Response("private provider detail", { status: 429, headers: { "Retry-After": "5" } }))
       .mockRejectedValueOnce(new Error("https://provider.example.test?app_key=fixture-app-key"))
       .mockImplementation(async () => Response.json({ results: [sampleListing] }));
 
     const response = await post(searchJobs, { resumeText: "Python" });
     expect(response.status).toBe(200);
+    expect(response.headers.get("Retry-After")).toBe("60");
     expect(await response.json()).toMatchObject({ jobs: [{ externalId: sampleListing.id }], meta: { failedQueries: 2 } });
-    expect(warning.mock.calls).toEqual([["Adzuna search failed:", 429]]);
+    expect(warning).not.toHaveBeenCalled();
     const finished = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/finish_agent_run"));
     expect(JSON.parse(String(finished?.[1]?.body))).toMatchObject({ p_status: "partial" });
   });
@@ -277,9 +299,148 @@ describe("search-jobs", () => {
   it("returns an explicit error when every Adzuna query fails", async () => {
     mockAdzunaCredentials();
     providerFetch.mockRejectedValue(new Error("private upstream detail"));
-    const response = await post(searchJobs, { resumeText: "Python" });
+    const response = await post(searchJobs, { resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote" });
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ error: "Adzuna search is temporarily unavailable" });
+    expect(await response.json()).toMatchObject({
+      error: "Adzuna is temporarily unavailable. Please try again later.", provider: "Adzuna", code: "provider_failure",
+      meta: { failedQueries: 1, totalQueries: 1 },
+    });
+  });
+
+  it("normalizes encoded C++ and recognizes CI/CD without inventing an alternative gap", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [{
+      ...sampleListing,
+      description: "Required: C%2B%2B or Python. Must have CI/CD experience.",
+    }] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python and CI/CD", targetTitles: ["Data Analyst"], searchMode: "remote",
+    });
+    const data = await response.json();
+    expect(data.jobs[0]).toMatchObject({
+      description: "Required: C++ or Python. Must have CI/CD experience.",
+      requiredSkills: ["one of: c++, python", "ci/cd"],
+      gaps: [],
+      recommendation: "maybe",
+    });
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps malformed percent text safe and marks locally truncated provider excerpts", async () => {
+    mockAdzunaCredentials();
+    const originalDescription = `${"x".repeat(12_005)} C%2B%2B and malformed%ZZ`;
+    providerFetch.mockImplementation(async () => Response.json({ results: [{
+      ...sampleListing, description: originalDescription,
+    }] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote",
+    });
+    const data = await response.json();
+    expect(data.jobs[0].description).toHaveLength(12_000);
+    expect(data.jobs[0].descriptionTruncated).toBe(true);
+    expect(data.jobs[0].descriptionIncomplete).toBe(true);
+    expect(data.jobs[0].uncertainties).toContain("Adzuna returned a job-description excerpt; additional qualifications may not be shown");
+  });
+
+  it("does not immediately retry a 429 and sets a shared provider cooldown", async () => {
+    mockAdzunaCredentials();
+    providerFetch
+      .mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(Response.json({ results: [sampleListing] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote",
+    });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({
+      code: "rate_limited", meta: { failedQueries: 1, totalQueries: 1, providerRequests: 1, rateLimitedQueries: 1, rateLimitRetries: 0 },
+    });
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/set_job_provider_cooldown"))).toBe(true);
+  });
+
+  it("counts one rate-limited logical query and returns the cooldown status", async () => {
+    mockAdzunaCredentials();
+    providerFetch
+      .mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(new Response("still limited", { status: 429, headers: { "Retry-After": "0" } }));
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote",
+    });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({
+      meta: { totalQueries: 1, providerRequests: 1, failedQueries: 1, rateLimitedQueries: 1, rateLimitRetries: 0 },
+    });
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a sanitized shared cooldown after an upstream Retry-After value", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "5" } }));
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote",
+    });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(await response.json()).toMatchObject({ code: "rate_limited", meta: { failedQueries: 1, rateLimitedQueries: 1, retryAfterSeconds: 60 } });
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("distinguishes a genuine empty search from provider failure", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ jobs: [], meta: { failedQueries: 0, totalQueries: 1 } });
+  });
+
+  it("enforces the shared provider budget before making any external request", async () => {
+    mockAdzunaCredentials();
+    providerBudgetDecision = { allowed: false, reason: "rate_limited", retry_after: 31 };
+    const response = await post(searchJobs, { resumeText: "Synthetic Python experience", targetTitles: ["Data Analyst"], searchMode: "remote" });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("31");
+    expect(await response.json()).toMatchObject({ code: "rate_limited", meta: { providerStatus: "rate_limited", providerRequests: 0 } });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the database provider-budget reservation is unavailable", async () => {
+    mockAdzunaCredentials();
+    providerBudgetRpcFails = true;
+    const response = await post(searchJobs, { resumeText: "Synthetic Python experience", targetTitles: ["Data Analyst"], searchMode: "remote" });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ code: "provider_failure", meta: { providerRequests: 0, failedQueries: 1 } });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("assesses a user-pasted job without calling any external job provider and persists attribution", async () => {
+    const response = await post(searchJobs, {
+      assessmentMode: "manual",
+      resumeText: "Synthetic candidate with Python, React, SQL, and verified independent software projects.",
+      targetTitles: ["Software Engineer"],
+      job: {
+        title: "Software Engineer", company: "Synthetic Co", location: "Los Angeles, CA",
+        url: "https://jobs.example.test/software", description: "Required: Python and React. Preferred: Docker. Build reliable products with a collaborative team.",
+      },
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).toMatchObject({ meta: { providerStatus: "not_used", externalProvidersUsed: 0 }, jobs: [{ source: "User provided", sourceAttribution: "User-provided job description", descriptionCompleteness: "unknown" }] });
+    expect(providerFetch).not.toHaveBeenCalled();
+    const persistedCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/record_job_search"));
+    const persistedBody = JSON.parse(String(persistedCall?.[1]?.body));
+    expect(persistedBody.p_matches[0]).toMatchObject({ source: "User provided", sourceAttribution: "User-provided job description", descriptionCompleteness: "unknown" });
+  });
+
+  it("rejects invalid manual listing URLs and undersized job descriptions", async () => {
+    const response = await post(searchJobs, {
+      assessmentMode: "manual", resumeText: "Synthetic verified Python background",
+      job: { title: "Engineer", company: "Example", description: "A sufficiently long synthetic job description that reaches URL validation.", url: "javascript:alert(1)" },
+    });
+    expect(response.status).toBe(400);
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/record_job_search"))).toBe(false);
   });
 
   it.each([
@@ -331,6 +492,21 @@ describe("search-jobs", () => {
     expect(await response.json()).toMatchObject({ meta: { resumeSkills: ["java", "aws"] } });
     const persistence = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/record_job_search"));
     expect(JSON.parse(String(persistence?.[1]?.body))).toMatchObject({ p_resume_id: resumeId, p_user_id: userId });
+  });
+
+  it("sends only the provider query, never raw résumé or candidate details to Adzuna", async () => {
+    mockAdzunaCredentials();
+    const privateMarker = "SYNTHETIC-PRIVATE-RESUME-MARKER";
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    const response = await post(searchJobs, {
+      resumeText: `${privateMarker}. Python, React, and SQL. 3 years of experience.`,
+      location: "Los Angeles, CA", targetTitles: ["Software Engineer"], searchMode: "remote",
+    });
+    expect(response.status).toBe(200);
+    const requestUrls = providerFetch.mock.calls.map(([input]) => String(input));
+    expect(requestUrls.length).toBeGreaterThan(0);
+    expect(requestUrls.every((url) => !url.includes(privateMarker) && !url.includes("3 years of experience"))).toBe(true);
+    expect(requestUrls.every((url) => ["Software Engineer", "Full Stack Engineer", "Backend Engineer"].includes(new URL(url).searchParams.get("what") ?? ""))).toBe(true);
   });
 });
 

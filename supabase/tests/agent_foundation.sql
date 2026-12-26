@@ -90,6 +90,7 @@ declare
   input constant jsonb := '[{
     "externalId":"adzuna-123","title":"Backend Engineer","company":"Example Labs","location":"Remote",
     "description":"Python required","url":"https://example.test/123","workplace":"remote","fitScore":80,
+    "source":"Adzuna","sourceAttribution":"Adzuna","descriptionCompleteness":"excerpt",
     "recommendation":"apply","reasons":["Python"],"gaps":[],"requiredSkills":["python"],
     "preferredSkills":[],"uncertainties":[]
   }]';
@@ -120,6 +121,8 @@ reset role;
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
 select pg_temp.check_true((select count(*) from public.jobs) = 1, 'provider jobs deduplicated');
+select pg_temp.check_true((select source_attribution = 'Adzuna' and description_completeness = 'excerpt'
+  from public.jobs where id = current_setting('test.job')::uuid), 'provider attribution and completeness persist');
 select pg_temp.check_true((select count(*) from public.job_matches) = 1, 'match upsert deduplicated');
 select pg_temp.check_true((select count(*) from public.agent_runs) = 2, 'only own agent runs are visible');
 select pg_temp.check_true(exists(select 1 from public.agent_runs where status = 'partial'), 'finish records the outcome');
@@ -131,10 +134,19 @@ reset role;
 set local role service_role;
 select pg_temp.check_true((public.record_job_search('00000000-0000-4000-8000-000000000001', null,
   current_setting('test.job_fixture')::jsonb)->0->>'status') = 'saved', 'research preserves the saved state');
+select public.record_job_search('00000000-0000-4000-8000-000000000001', null, '[{
+  "externalId":"manual-synthetic-1","source":"User provided","sourceAttribution":"User-provided job description",
+  "title":"Synthetic Engineer","company":"Synthetic Co","location":"Remote","description":"Synthetic description",
+  "url":null,"workplace":"unknown","descriptionCompleteness":"unknown","fitScore":60,
+  "recommendation":"maybe","reasons":[],"gaps":[],"requiredSkills":[],"preferredSkills":[],"uncertainties":[]
+}]'::jsonb);
 reset role;
 
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
+select pg_temp.check_true(exists(select 1 from public.jobs where source = 'User provided'
+  and source_attribution = 'User-provided job description' and description_completeness = 'unknown' and url is null),
+  'manual pasted descriptions persist without an invented listing URL');
 do $$
 declare
   job uuid := current_setting('test.job')::uuid;

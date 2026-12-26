@@ -22,6 +22,7 @@ JOB_ID = str(uuid.uuid4())
 EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
+PROVIDER_BARRIER_ID = str(uuid.uuid4())
 
 
 def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
@@ -206,6 +207,61 @@ def main() -> int:
 
         code, output = psql(
             """
+            update public.job_provider_controls
+            set enabled = true, permission_status = 'verified', requests_per_minute = 1,
+              requests_per_day = 10, cooldown_until = null
+            where provider = 'adzuna';
+            delete from public.job_provider_request_budget where provider = 'adzuna';
+            """
+        )
+        if code:
+            print("Could not prepare synthetic provider budget fixtures:")
+            print(output[-4000:])
+            return code
+
+        provider_sql = """
+        set role service_role;
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker)
+        values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        do $$
+        declare
+          reservation jsonb;
+          deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then
+              raise exception 'Concurrent provider budget barrier timed out';
+            end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform pg_sleep(0.05);
+          reservation := public.reserve_job_provider_request(
+            current_setting('candid_ci.owner_id')::uuid, 'adzuna'
+          );
+          if (reservation->>'allowed')::boolean then
+            raise notice 'CI_PROVIDER=reserved';
+          elsif reservation->>'reason' = 'budget_exhausted' then
+            raise notice 'CI_PROVIDER=blocked';
+          else
+            raise exception 'Unexpected shared provider budget response';
+          end if;
+        end;
+        $$;
+        """
+        provider_outputs = run_pair(provider_sql, {"owner_id": OWNER_ID}, PROVIDER_BARRIER_ID)
+        if marker_count(provider_outputs, "CI_PROVIDER=reserved") != 1 or marker_count(
+            provider_outputs, "CI_PROVIDER=blocked"
+        ) != 1:
+            print("Concurrent provider reservations did not yield exactly one reservation and one rejection.")
+            for output in provider_outputs:
+                print(output[-2000:])
+            return 1
+
+        code, output = psql(
+            """
             select (select count(*) from public.agent_runs
               where user_id = :'owner_id' and operation = 'run-agent') as runs,
               (select count(*) from public.applications
@@ -220,11 +276,12 @@ def main() -> int:
 
         print("PASS: two simultaneous PostgreSQL sessions produced one quota reservation and one blocked run.")
         print("PASS: two simultaneous authenticated sessions produced one application and one duplicate rejection.")
+        print("PASS: two simultaneous service sessions produced one shared provider budget reservation and one rejection.")
         print("PASS: persistent rows confirm exactly one run and one application.")
         return 0
     finally:
         psql(
-            "delete from auth.users where id = :'owner_id'; delete from public.jobs where id = :'job_id'; drop table if exists public.ci_concurrency_barrier;",
+            "delete from auth.users where id = :'owner_id'; delete from public.jobs where id = :'job_id'; delete from public.job_provider_request_budget where provider = 'adzuna'; update public.job_provider_controls set enabled = true, permission_status = 'legacy_active', requests_per_minute = 12, requests_per_day = 400, cooldown_until = null where provider = 'adzuna'; drop table if exists public.ci_concurrency_barrier;",
             {"owner_id": OWNER_ID, "job_id": JOB_ID},
         )
 

@@ -1,9 +1,11 @@
 import { isRecord, isStringArray, isUuid, jsonResponse } from "../_shared/http.ts";
-import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
+import { protectedEndpoint, type ProviderBudgetContext } from "../_shared/protected-endpoint.ts";
 import {
-  expandTitles, extractSkills, inferSeniority, inferTitles, matchesLocation, matchesSearchMode, scoreFit, workplaceFor,
+  expandTitles, extractSkills, inferSeniority, inferTitles, matchesLocation, matchesSearchMode, scoreFit,
   type SearchMode,
 } from "./fit.ts";
+import { AdzunaProvider } from "./providers/adzuna.ts";
+import { JobProviderError, type NormalizedJobRecord } from "./providers/types.ts";
 
 const recommendationOrder = { apply: 0, maybe: 1, skip: 2 };
 
@@ -11,14 +13,16 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   if (!isRecord(body)) return jsonResponse({ error: "Expected a JSON object" }, 400);
   const { resumeId } = body;
   if (resumeId != null && !isUuid(resumeId)) return jsonResponse({ error: "Invalid résumé version" }, 400);
-
-  const paste = typeof body.resumeText === "string" ? body.resumeText : "";
-  const legacy = typeof body.resume === "string" ? body.resume : "";
-  const original = isUuid(resumeId) ? await context.readResume(resumeId) : (paste || legacy);
+  const suppliedResume = typeof body.resumeText === "string" ? body.resumeText : typeof body.resume === "string" ? body.resume : "";
+  const original = isUuid(resumeId) ? await context.readResume(resumeId) : suppliedResume;
   if (original === null) return jsonResponse({ error: "Résumé version is unavailable" }, 404);
   const resume = original.trim();
-  if (!resume || resume.length > 20000) {
-    return jsonResponse({ error: "Provide résumé text between 1 and 20,000 characters" }, 400);
+  if (!resume || resume.length > 20_000) return jsonResponse({ error: "Provide résumé text between 1 and 20,000 characters" }, 400);
+
+  if (body.assessmentMode === "manual") return assessPastedJob(body, context, resume, resumeId ?? null);
+
+  if (body.seniority != null && body.seniority !== "" && !isSeniority(body.seniority)) {
+    return jsonResponse({ error: "Choose a supported experience level" }, 400);
   }
 
   const mode = body.searchMode ?? (body.remoteOnly === true ? "remote" : "both");
@@ -28,72 +32,202 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const preferredLocation = typeof body.location === "string" ? body.location.trim().slice(0, 160) : "";
   if (!preferredLocation && mode === "nearby") return jsonResponse({ error: "Enter a city or region for nearby search" }, 400);
   const location = preferredLocation || "United States";
-  const selectedSeniority = body.seniority;
-  if (selectedSeniority != null && selectedSeniority !== "" &&
-      selectedSeniority !== "entry" && selectedSeniority !== "mid" && selectedSeniority !== "senior") {
-    return jsonResponse({ error: "Choose a supported experience level" }, 400);
-  }
-
-  const appId = Deno.env.get("ADZUNA_APP_ID");
-  const appKey = Deno.env.get("ADZUNA_APP_KEY");
-  if (!appId || !appKey) return jsonResponse({ error: "Job discovery is not configured" }, 500);
-
-  const seniority = selectedSeniority === "entry" || selectedSeniority === "mid" || selectedSeniority === "senior"
-    ? selectedSeniority
-    : inferSeniority(resume);
+  const seniority = body.seniority === "entry" || body.seniority === "mid" || body.seniority === "senior"
+    ? body.seniority : inferSeniority(resume);
   const resumeSkills = extractSkills(resume);
   const explicitTitles = parseTargetTitles(body.targetTitles, body.targetJobTitles);
   const inferredTitles = explicitTitles.length ? explicitTitles : inferTitles(resumeSkills);
   const expandedTitles = expandTitles(inferredTitles);
   const locations = getSearchLocations(location, mode);
-  const batches = await Promise.allSettled(expandedTitles.flatMap((title) =>
-    locations.map((where) => fetchListings(title, where, appId, appKey))
-  ));
+  const appId = Deno.env.get("ADZUNA_APP_ID");
+  const appKey = Deno.env.get("ADZUNA_APP_KEY");
+  if (!appId || !appKey) {
+    return jsonResponse({ error: "Job discovery is not configured", code: "provider_failure", provider: "Adzuna" }, 503);
+  }
+
+  const provider = new AdzunaProvider(appId, appKey);
+  const queries = expandedTitles.flatMap((title) => locations.map((where) => ({ title, location: where })));
+  const batches = await Promise.allSettled(queries.map((query) => provider.search(query, providerBudget(context))));
   const allJobs = batches.flatMap((batch) => batch.status === "fulfilled" ? batch.value : []);
-  const failedQueries = batches.filter((batch) => batch.status === "rejected").length;
+  const failedBatches = batches.flatMap((batch, index) => batch.status === "rejected"
+    ? [{ reason: providerFailure(batch.reason), queryIndex: index }] : []);
+  const failedQueries = failedBatches.length;
+  const rateLimitedQueries = failedBatches.filter((failure) => failure.reason === "rate_limited").length;
+  const providerDiagnostics = provider.diagnostics();
+  const retryAfterSeconds = Math.max(0, ...batches.flatMap((batch) => batch.status === "rejected" && batch.reason instanceof JobProviderError
+    ? [batch.reason.retryAfterSeconds] : []));
+  const providerStatus = failedQueries === 0 ? "success" : allJobs.length ? "partial" : rateLimitedQueries ? "rate_limited" : "failed";
 
   if (failedQueries === batches.length) {
-    return jsonResponse({ error: "Adzuna search is temporarily unavailable" }, 502);
+    const headers = retryAfterSeconds ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) } : undefined;
+    const permissionBlocked = failedBatches.some((failure) => failure.reason === "permission_required");
+    return jsonResponse({
+      error: rateLimitedQueries
+        ? "Adzuna is rate-limited or its shared request budget is exhausted. Wait before trying again."
+        : permissionBlocked ? "Adzuna is disabled by provider permission controls." : "Adzuna is temporarily unavailable. Please try again later.",
+      code: rateLimitedQueries ? "rate_limited" : permissionBlocked ? "provider_disabled" : "provider_failure",
+      provider: "Adzuna",
+      meta: { providerStatus, failedQueries, totalQueries: batches.length, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds },
+    }, rateLimitedQueries ? 429 : permissionBlocked ? 503 : 502, headers);
   }
   if (failedQueries) context.markPartial();
 
-  const modeMatches = allJobs.filter((job) =>
+  const searchJobs = allJobs.map((job) => toSearchRecord(job, []));
+  const modeMatches = searchJobs.filter((job) =>
     matchesSearchMode(mode, job.workplace, matchesLocation(job.location, job.area, location))
   );
   const uniqueJobs = dedupeListings(modeMatches);
-  const ranked = uniqueJobs.map(({ area, ...job }) => ({
-    ...job,
-    ...scoreFit({
-      title: job.title, description: job.description, resume, resumeSkills, targets: inferredTitles, seniority,
-      workplace: job.workplace, nearby: mode !== "remote" && matchesLocation(job.location, area, location),
-    }),
-  })).sort((a, b) =>
-    recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore
-  ).slice(0, 20);
+  const ranked = rankAndScore(uniqueJobs, { resume, resumeSkills, targets: inferredTitles, seniority, nearby: mode !== "remote", preferredLocation: location });
+  const saved = ranked.length ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: ranked }) : [];
+  const persisted = parsePersistedMatches(saved, ranked.length);
+  if (!persisted) throw new Error("Search results could not be fully persisted");
 
-  const saved = ranked.length
-    ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: ranked })
-    : [];
-  if (!Array.isArray(saved)) throw new Error("Invalid persistent matches");
-  const persisted = new Map(saved.flatMap((row: unknown) =>
-    isRecord(row) && typeof row.externalId === "string" && isUuid(row.id) &&
-      (row.status === "discovered" || row.status === "saved" || row.status === "dismissed")
-      ? [[row.externalId, { id: row.id, status: row.status }] as const]
-      : []
-  ));
-  if (persisted.size !== ranked.length) throw new Error("Search results could not be fully persisted");
-
+  const retryHeaders = failedQueries && retryAfterSeconds ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) } : undefined;
   return jsonResponse({
     jobs: ranked.flatMap((job) => {
       const match = persisted.get(job.externalId);
-      return match && match.status !== "dismissed" ? [{ ...job, ...match }] : [];
+      return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
     }),
     meta: {
-      inferredTitles, expandedTitles, seniority, resumeSkills, totalFetched: allJobs.length,
-      totalDeduped: uniqueJobs.length, failedQueries, totalQueries: batches.length,
+      providerStatus, provider: "Adzuna", inferredTitles, expandedTitles, seniority, resumeSkills,
+      totalFetched: allJobs.length, totalDeduped: uniqueJobs.length,
+      failedQueries, totalQueries: batches.length, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds,
     },
-  });
+  }, 200, retryHeaders);
 }));
+
+async function assessPastedJob(body: Record<string, unknown>, context: ProviderBudgetContext, resume: string, resumeId: string | null) {
+  if (body.seniority != null && body.seniority !== "" && !isSeniority(body.seniority)) {
+    return jsonResponse({ error: "Choose a supported experience level" }, 400);
+  }
+  const input = isRecord(body.job) ? body.job : null;
+  if (!input) return jsonResponse({ error: "Provide a job title, company, location, and description" }, 400);
+  const title = textField(input.title, 300);
+  const company = textField(input.company, 300);
+  const location = textField(input.location, 300) || "Location not provided";
+  const description = typeof input.description === "string" ? input.description.trim() : "";
+  const url = safeApplicationUrl(input.url);
+  if (!title || !company || description.length < 40 || description.length > 20_000) {
+    return jsonResponse({ error: "Enter a title, company, and job description between 40 and 20,000 characters" }, 400);
+  }
+  if (input.url && !url) return jsonResponse({ error: "The listing URL must be a valid HTTP or HTTPS link" }, 400);
+
+  const record: SearchRecord = {
+    externalId: `manual-${crypto.randomUUID()}`, title, company, location, description,
+    descriptionIncomplete: true, descriptionTruncated: false, descriptionCompleteness: "unknown",
+    url, source: "User provided", sourceAttribution: "User-provided job description", postedDate: null,
+    category: null, workplace: "unknown", salaryMin: null, salaryMax: null, area: [],
+  };
+  const seniority = body.seniority === "entry" || body.seniority === "mid" || body.seniority === "senior"
+    ? body.seniority : inferSeniority(resume);
+  const resumeSkills = extractSkills(resume);
+  const targets = parseTargetTitles(body.targetTitles, body.targetJobTitles);
+  const ranked = rankAndScore([record], { resume, resumeSkills, targets: targets.length ? targets : inferTitles(resumeSkills), seniority, nearby: false, preferredLocation: "" });
+  const saved = await context.rpc("record_job_search", { p_resume_id: resumeId, p_matches: ranked });
+  const persisted = parsePersistedMatches(saved, 1);
+  if (!persisted) throw new Error("Manual assessment could not be saved");
+  const match = persisted.get(record.externalId);
+  if (!match || match.status === "dismissed") throw new Error("Manual assessment was not available after saving");
+  return jsonResponse({
+    jobs: [{ ...ranked[0], ...match, url: record.url ?? undefined }],
+    meta: { providerStatus: "not_used", provider: "User provided", externalProvidersUsed: 0, totalFetched: 1, totalDeduped: 1 },
+  });
+}
+
+type SearchRecord = {
+  externalId: string;
+  title: string;
+  company: string;
+  location: string;
+  description: string;
+  descriptionIncomplete: boolean;
+  descriptionTruncated: boolean;
+  descriptionCompleteness: NormalizedJobRecord["descriptionCompleteness"];
+  url: string | null;
+  source: string;
+  sourceAttribution: string;
+  postedDate: string | null;
+  category: string | null;
+  workplace: NormalizedJobRecord["workplace"];
+  salaryMin: number | null;
+  salaryMax: number | null;
+  area: string[];
+};
+
+function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord {
+  return {
+    externalId: job.providerJobId,
+    title: job.title,
+    company: job.company,
+    location: job.location,
+    description: job.description,
+    descriptionIncomplete: job.descriptionCompleteness !== "full",
+    descriptionTruncated: job.descriptionTruncated ?? false,
+    descriptionCompleteness: job.descriptionCompleteness,
+    url: job.applicationUrl ?? job.originalUrl,
+    source: job.provider === "adzuna" ? "Adzuna" : job.provider,
+    sourceAttribution: job.sourceAttribution,
+    postedDate: job.publishedAt,
+    category: job.category,
+    workplace: job.workplace,
+    salaryMin: job.salaryMin,
+    salaryMax: job.salaryMax,
+    area: job.locationAreas ?? area,
+  };
+}
+
+function rankAndScore(
+  listings: SearchRecord[],
+  input: { resume: string; resumeSkills: string[]; targets: string[]; seniority: "entry" | "mid" | "senior" | null; nearby: boolean; preferredLocation: string },
+) {
+  return listings.map(({ area, ...job }) => ({
+    ...job,
+    ...scoreFit({
+      title: job.title, description: job.description, resume: input.resume, resumeSkills: input.resumeSkills,
+      targets: input.targets, seniority: input.seniority, workplace: job.workplace,
+      nearby: input.nearby && matchesLocation(job.location, area, input.preferredLocation),
+      descriptionIncomplete: job.descriptionIncomplete,
+    }),
+  })).sort((a, b) => recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore).slice(0, 20);
+}
+
+function providerBudget(context: ProviderBudgetContext) {
+  return {
+    reserve: async (provider: "adzuna" | "greenhouse" | "lever" | "ashby") => {
+      const response = await context.rpc("reserve_job_provider_request", { p_provider: provider });
+      if (!isRecord(response) || typeof response.allowed !== "boolean") {
+        return { allowed: false, reason: "budget_exhausted" as const, retryAfterSeconds: 5 };
+      }
+      return {
+        allowed: response.allowed,
+        reason: isProviderBlockReason(response.reason) ? response.reason : undefined,
+        retryAfterSeconds: typeof response.retry_after === "number" ? response.retry_after : 0,
+      };
+    },
+    cooldown: async (provider: "adzuna" | "greenhouse" | "lever" | "ashby", seconds: number) => {
+      await context.rpc("set_job_provider_cooldown", { p_provider: provider, p_seconds: Math.min(3600, Math.max(1, seconds)) });
+    },
+  };
+}
+
+function isProviderBlockReason(value: unknown): value is "disabled" | "permission_required" | "rate_limited" | "budget_exhausted" {
+  return value === "disabled" || value === "permission_required" || value === "rate_limited" || value === "budget_exhausted";
+}
+
+function providerFailure(error: unknown): "rate_limited" | "permission_required" | "provider_failure" {
+  if (!(error instanceof JobProviderError)) return "provider_failure";
+  if (error.reason === "rate_limited" || error.reason === "budget_exhausted") return "rate_limited";
+  if (error.reason === "permission_required" || error.reason === "disabled") return "permission_required";
+  return "provider_failure";
+}
+
+function parsePersistedMatches(value: unknown, expected: number): Map<string, { id: string; status: "discovered" | "saved" | "dismissed" }> | null {
+  if (!Array.isArray(value)) return null;
+  const persisted = new Map(value.flatMap((row: unknown) => isRecord(row) && typeof row.externalId === "string" && isUuid(row.id) &&
+      (row.status === "discovered" || row.status === "saved" || row.status === "dismissed")
+    ? [[row.externalId, { id: row.id, status: row.status }] as const] : []));
+  return persisted.size === expected ? persisted : null;
+}
 
 function parseTargetTitles(titles: unknown, legacy: unknown): string[] {
   const array = isStringArray(titles) ? titles : [];
@@ -107,53 +241,6 @@ function getSearchLocations(location: string, mode: SearchMode): string[] {
   return [...new Set([location, location.split(",")[0].trim()])];
 }
 
-async function fetchListings(title: string, where: string, appId: string, appKey: string) {
-  const url = new URL("https://api.adzuna.com/v1/api/jobs/us/search/1");
-  url.search = new URLSearchParams({
-    app_id: appId, app_key: appKey, what: title, where, results_per_page: "10",
-    "content-type": "application/json",
-  }).toString();
-
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(8_000) });
-  if (!response.ok) {
-    console.warn("Adzuna search failed:", response.status);
-    throw new Error("Adzuna request failed");
-  }
-
-  const data: unknown = await response.json();
-  if (!isRecord(data) || !Array.isArray(data.results)) throw new Error("Invalid Adzuna response");
-  return data.results.flatMap((row: unknown) => {
-    const listing = normalizeListing(row);
-    return listing ? [listing] : [];
-  });
-}
-
-function normalizeListing(value: unknown) {
-  if (!isRecord(value)) return null;
-  const id = typeof value.id === "number" && Number.isSafeInteger(value.id) ? String(value.id) : value.id;
-  if (typeof id !== "string" || !id.trim() || id.length > 200) return null;
-
-  const title = stringField(value.title, 300) || "Untitled Role";
-  const company = isRecord(value.company) ? stringField(value.company.display_name, 300) : "";
-  const location = isRecord(value.location) ? stringField(value.location.display_name, 300) : "";
-  const area = isRecord(value.location) && isStringArray(value.location.area) ? value.location.area.slice(0, 10) : [];
-  const description = stringField(value.description, 12000);
-  const created = typeof value.created === "string" ? Date.parse(value.created) : NaN;
-  const numeric = (field: unknown) => typeof field === "number" && Number.isFinite(field) ? field : null;
-  return {
-    externalId: id, title, company: company || "Unknown Company", location: location || "Unknown Location", area,
-    description, url: stringField(value.redirect_url, 2000),
-    salaryMin: numeric(value.salary_min), salaryMax: numeric(value.salary_max), source: "Adzuna",
-    postedDate: Number.isFinite(created) ? new Date(created).toISOString() : null,
-    category: isRecord(value.category) ? stringField(value.category.label, 200) || null : null,
-    workplace: workplaceFor(title, location, description),
-  };
-}
-
-function stringField(value: unknown, size: number) {
-  return typeof value === "string" ? value.trim().slice(0, size) : "";
-}
-
 function dedupeListings<T extends { externalId: string }>(listings: T[]): T[] {
   const seen = new Set<string>();
   return listings.filter(({ externalId }) => {
@@ -161,4 +248,23 @@ function dedupeListings<T extends { externalId: string }>(listings: T[]): T[] {
     seen.add(externalId);
     return true;
   });
+}
+
+function textField(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function isSeniority(value: unknown): value is "entry" | "mid" | "senior" {
+  return value === "entry" || value === "mid" || value === "senior";
+}
+
+function safeApplicationUrl(value: unknown): string | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || value.length > 2_000) return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }

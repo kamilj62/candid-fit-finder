@@ -71,6 +71,8 @@ const result: AgentResult = {
       company: "Example Co",
       location: "Los Angeles",
       description: "Python required",
+      description_completeness: "excerpt",
+      source_attribution: "Adzuna",
       url: "https://example.test/job",
       workplace: "remote",
       posted_at: null,

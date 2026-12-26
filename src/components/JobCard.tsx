@@ -19,13 +19,17 @@ export interface Job {
   workplace?: string;
   status?: "discovered" | "saved" | "dismissed";
   uncertainties?: string[];
+  descriptionIncomplete?: boolean;
+  descriptionTruncated?: boolean;
+  descriptionCompleteness?: "full" | "excerpt" | "unknown";
+  sourceAttribution?: string;
   requiredSkills?: string[];
   preferredSkills?: string[];
   title: string;
   company: string;
   location: string;
   description?: string;
-  url?: string;
+  url?: string | null;
   source?: string;
   postedDate?: string | null;
   category?: string | null;
@@ -165,6 +169,7 @@ const JobCard = ({
             </span>
 
             <span className="font-medium text-foreground">Estimated fit · {getFitLabel(job.fitScore)}</span>
+            {job.sourceAttribution && <span>Source · {job.sourceAttribution}</span>}
           </div>
         </div>
 
@@ -180,6 +185,9 @@ const JobCard = ({
               {job.description}
             </p>
           )}
+          {job.descriptionCompleteness !== "full" && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+            {job.descriptionCompleteness === "excerpt" ? "This provider supplied an excerpt, so requirements may be missing." : "The completeness of this description is unknown. Requirements not shown cannot be assumed satisfied."}
+          </p>}
 
           <div>
             <h4 className="flex items-center gap-1.5 text-sm font-semibold"><CheckCircle2 className="size-4 text-emerald-700" />Matching qualifications</h4>

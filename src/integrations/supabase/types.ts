@@ -348,6 +348,71 @@ export type Database = {
         }
         Relationships: []
       }
+      job_provider_controls: {
+        Row: {
+          cooldown_until: string | null
+          enabled: boolean
+          permission_status: string
+          provider: string
+          requests_per_day: number
+          requests_per_minute: number
+          updated_at: string
+        }
+        Insert: {
+          cooldown_until?: string | null
+          enabled?: boolean
+          permission_status: string
+          provider: string
+          requests_per_day: number
+          requests_per_minute: number
+          updated_at?: string
+        }
+        Update: {
+          cooldown_until?: string | null
+          enabled?: boolean
+          permission_status?: string
+          provider?: string
+          requests_per_day?: number
+          requests_per_minute?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      job_provider_request_budget: {
+        Row: {
+          day_count: number
+          day_window: string
+          minute_count: number
+          minute_window: string
+          provider: string
+          updated_at: string
+        }
+        Insert: {
+          day_count?: number
+          day_window: string
+          minute_count?: number
+          minute_window: string
+          provider: string
+          updated_at?: string
+        }
+        Update: {
+          day_count?: number
+          day_window?: string
+          minute_count?: number
+          minute_window?: string
+          provider?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_provider_request_budget_provider_fkey"
+            columns: ["provider"]
+            isOneToOne: true
+            referencedRelation: "job_provider_controls"
+            referencedColumns: ["provider"]
+          },
+        ]
+      }
       job_matches: {
         Row: {
           created_at: string
@@ -416,6 +481,8 @@ export type Database = {
           category: string | null
           company: string
           created_at: string
+          description_completeness: string
+          source_attribution: string
           description: string
           external_id: string
           id: string
@@ -426,13 +493,15 @@ export type Database = {
           source: string
           title: string
           updated_at: string
-          url: string
+          url: string | null
           workplace: string
         }
         Insert: {
           category?: string | null
           company: string
           created_at?: string
+          description_completeness?: string
+          source_attribution?: string
           description: string
           external_id: string
           id?: string
@@ -443,13 +512,15 @@ export type Database = {
           source: string
           title: string
           updated_at?: string
-          url: string
+          url?: string | null
           workplace: string
         }
         Update: {
           category?: string | null
           company?: string
           created_at?: string
+          description_completeness?: string
+          source_attribution?: string
           description?: string
           external_id?: string
           id?: string
@@ -460,7 +531,7 @@ export type Database = {
           source?: string
           title?: string
           updated_at?: string
-          url?: string
+          url?: string | null
           workplace?: string
         }
         Relationships: []
@@ -507,6 +578,14 @@ export type Database = {
     }
     Views: { [_ in never]: never }
     Functions: {
+      reserve_job_provider_request: {
+        Args: { p_provider: string; p_user_id: string }
+        Returns: Json
+      }
+      set_job_provider_cooldown: {
+        Args: { p_provider: string; p_seconds: number; p_user_id: string }
+        Returns: undefined
+      }
       create_application: {
         Args: {
           p_job_id: string

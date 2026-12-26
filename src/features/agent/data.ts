@@ -65,7 +65,10 @@ function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
     ? match.recommendation : "maybe";
   return {
     id: job.id, externalId: job.external_id, title: job.title, company: job.company, location: job.location,
-    description: job.description, source: job.source, url: job.url, workplace: job.workplace,
+    description: job.description, source: job.source, sourceAttribution: job.source_attribution,
+    descriptionCompleteness: job.description_completeness as Job["descriptionCompleteness"],
+    descriptionIncomplete: job.description_completeness !== "full",
+    url: job.url, workplace: job.workplace,
     postedDate: job.posted_at, salaryMin: job.salary_min, salaryMax: job.salary_max, category: job.category,
     fitScore: match.fit_score, reasons: match.reasons, gaps: match.gaps, status: match.status,
     uncertainties: match.uncertainties, requiredSkills: match.required_skills, preferredSkills: match.preferred_skills,
