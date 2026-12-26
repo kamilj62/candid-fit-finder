@@ -7,6 +7,7 @@ import argparse
 import re
 import subprocess
 import sys
+from pathlib import PurePosixPath
 
 
 EXPECTED_SUPAUTILS_VERSION = "3.4.0"
@@ -61,6 +62,40 @@ def fail(message: str, detail: str | None = None) -> int:
     return 1
 
 
+def is_supautils_library_path(path: str) -> bool:
+    """Accept the installed library independent of its Nix store directory name."""
+    candidate = PurePosixPath(path.strip())
+    return candidate.is_absolute() and candidate.name == "supautils.so"
+
+
+def verify_permission_probe_output(output: str) -> tuple[str, str]:
+    function_denial = re.search(
+        r"ERROR:\s+42501:\s+permission denied for function " + PROBE_FUNCTION,
+        output,
+    )
+    table_denial = re.search(
+        r"ERROR:\s+42501:\s+permission denied for table " + PROBE_TABLE,
+        output,
+    )
+    hint = re.search(
+        r"HINT:\s+Grant the required privileges to the current role with:",
+        output,
+    )
+    if not function_denial:
+        raise ValueError("Function denial did not return SQLSTATE 42501.")
+    if not table_denial or not hint:
+        raise ValueError("Table denial did not return SQLSTATE 42501 with Supautils' enhanced hint.")
+    if SURVIVED_MARKER not in output:
+        raise ValueError("The psql session did not continue after permission denial.")
+
+    # The probe runs psql with unaligned, tuples-only output, so backend PIDs
+    # are standalone numeric rows without depending on psql's table borders.
+    backend_pids = [line.strip() for line in output.splitlines() if line.strip().isdigit()]
+    if len(backend_pids) != 2 or backend_pids[0] != backend_pids[1]:
+        raise ValueError("The same PostgreSQL backend did not survive the denied calls.")
+    return backend_pids[0], backend_pids[1]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--container", required=True)
@@ -74,9 +109,10 @@ def main() -> int:
         return fail("Running PostgreSQL container does not match the digest-pinned image ID.")
     print("Runtime provenance: container image ID matches the previously pulled immutable digest.")
 
-    # v3.4.0 does not expose supautils.version (upstream added that GUC in
-    # v4.0.0). The Nix store path is tied to the pinned image build; a
-    # Supautils-only enhanced permission hint below proves the module is loaded.
+    # Upstream's pinned image build source selects supautils 3.4.0. That
+    # release has no supautils.version GUC, and its bundled Nix store path does
+    # not include the extension version. The immutable image digest establishes
+    # the build; a Supautils-only permission hint below proves the module loads.
     library = run(
         [
             "docker",
@@ -87,15 +123,19 @@ def main() -> int:
             "sh",
             "-ec",
             'path="$(find /nix/store -name supautils.so -print -quit)"; '
-            'test -n "$path" && test -r "$path" && printf "%s" "$path"',
+            'test -f "$path" && test -r "$path" && printf "%s" "$path"',
         ]
     )
     library_path = library.stdout.strip()
     if library.returncode != 0 or not library_path:
         return fail("The pinned image does not contain a readable supautils shared library.", library.stdout)
-    if not re.search(r"supautils-3\.4\.0(?:/|$)", library_path) or not library_path.endswith("/supautils.so"):
-        return fail("The installed supautils library path does not identify version 3.4.0.", library_path)
-    print("Library installation: the image contains the supautils 3.4.0 shared library.")
+    if not is_supautils_library_path(library_path):
+        return fail("The image does not contain a readable path ending in supautils.so.", library_path)
+    print(
+        "Library installation: supautils "
+        f"{EXPECTED_SUPAUTILS_VERSION} is pinned by the upstream image build source; "
+        "readable supautils.so is present in the digest-pinned image."
+    )
 
     loaded = docker_psql(
         args.container,
@@ -109,12 +149,13 @@ def main() -> int:
             loaded.stdout,
         )
     loaded_setting = loaded.stdout.strip().splitlines()[-1] if loaded.stdout.strip() else ""
-    if not loaded_setting or loaded_setting.lower() == "null":
+    configured_hint_roles = {role.strip().lower() for role in loaded_setting.split(",")}
+    if "authenticated" not in configured_hint_roles:
         return fail(
             "Supautils did not load for the authenticator session (runtime setting unavailable).",
             loaded.stdout,
         )
-    print("Authenticator session has the expected Supautils hook configuration.")
+    print("Authenticator session has Supautils hinting configured for authenticated.")
 
     setup = docker_psql(
         args.container,
@@ -146,34 +187,15 @@ SELECT pg_backend_pid() AS ci_backend_pid_after;
 SELECT '{SURVIVED_MARKER}' AS result;
 """,
         stop_on_error=False,
+        tuples_only=True,
     )
     if probe.returncode != 0:
         return fail("The unprivileged permission-denied probe process failed.", probe.stdout)
 
-    state = re.search(r"ERROR:\s+42501:\s+permission denied for function " + PROBE_FUNCTION, probe.stdout)
-    if not state:
-        return fail("The denied call did not return the expected SQLSTATE 42501.", probe.stdout)
-    table_denial = re.search(
-        r"ERROR:\s+42501:\s+permission denied for table " + PROBE_TABLE,
-        probe.stdout,
-    )
-    hint = re.search(
-        r"HINT:\s+Grant the required privileges to the current role with:",
-        probe.stdout,
-    )
-    if not table_denial or not hint:
-        return fail(
-            "The unprivileged table denial did not produce Supautils' enhanced permission hint; "
-            "the library may not be loaded for authenticator.",
-            probe.stdout,
-        )
-    if SURVIVED_MARKER not in probe.stdout:
-        return fail("The probe did not continue in the same psql session after permission denial.", probe.stdout)
-
-    before = re.search(r"ci_backend_pid_before\s*\n[-\s]*\n(\d+)", probe.stdout)
-    after = re.search(r"ci_backend_pid_after\s*\n[-\s]*\n(\d+)", probe.stdout)
-    if not before or not after or before.group(1) != after.group(1):
-        return fail("The PostgreSQL backend did not survive the denied call in the same session.", probe.stdout)
+    try:
+        verify_permission_probe_output(probe.stdout)
+    except ValueError as error:
+        return fail(str(error), probe.stdout)
     print("Behavior: unprivileged call returned SQLSTATE 42501 and the same backend session continued.")
 
     cleanup = docker_psql(
@@ -187,8 +209,8 @@ SELECT '{SURVIVED_MARKER}' AS result;
     healthy = run(["docker", "exec", args.container, "pg_isready", "-U", "postgres", "-d", "postgres"])
     if healthy.returncode != 0:
         return fail("PostgreSQL did not remain healthy after the permission-denied test.", healthy.stdout)
-    final_query = docker_psql(args.container, "postgres", "SELECT 1;\n")
-    if final_query.returncode != 0 or not re.search(r"(?m)^1\s*$", final_query.stdout):
+    final_query = docker_psql(args.container, "postgres", "SELECT 1;\n", tuples_only=True)
+    if final_query.returncode != 0 or final_query.stdout.strip() != "1":
         return fail("A fresh PostgreSQL session failed after the permission-denied test.", final_query.stdout)
     print("Health: pg_isready and a fresh SQL query both passed after the probe.")
     return 0

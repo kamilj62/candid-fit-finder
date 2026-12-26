@@ -83,7 +83,8 @@ jobs:
         run: |
           set -euo pipefail
           image="ghcr.io/supabase/postgres"
-          # Tag 17.6.1.155 builds supautils 3.4.0; this is the OCI index digest.
+          # Upstream supabase/postgres 17.6.1.155 nix/ext/supautils.nix pins v3.4.0.
+          # v3.4.0 has no runtime version GUC; the OCI index digest pins the image contents.
           digest="sha256:3866d94d8426927e8db3f1c5d790752292bfbe27b5f1f46e199ae1b7d3c1710b"
           attempt=1
           while ! docker pull --platform linux/amd64 "${image}@${digest}"; do
@@ -119,6 +120,10 @@ jobs:
             exit 1
           fi
           echo "Running database container matches the digest-pinned image."
+
+      - name: Test Supautils verifier logic
+        shell: bash
+        run: python3 -m unittest discover -s scripts/ci -p 'test_verify_supautils.py'
 
       - name: Verify supautils provenance, loading, and permission-denied behavior
         shell: bash
