@@ -29,5 +29,6 @@ dist
 .env.*
 !.env.example
 .supabase
+src/dev-preview/local-fixture.ts
 output.log
 search_out.json

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:visual": "vite --config vite.visual-preview.config.ts",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
