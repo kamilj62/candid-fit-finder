@@ -12,8 +12,14 @@ function isJob(value: unknown): value is Job {
   if (!isRecord(value)) return false;
 
   const { title, company, location, description, url, source, postedDate, category,
-    salaryMin, salaryMax, score, fitScore, reasons, gaps, recommendation } = value;
+    salaryMin, salaryMax, score, fitScore, reasons, gaps, recommendation,
+    id, externalId, status, workplace, requiredSkills, preferredSkills, uncertainties } = value;
   return (
+    (id === undefined || typeof id === "string") &&
+    (externalId === undefined || typeof externalId === "string") &&
+    (status === undefined || status === "discovered" || status === "saved" || status === "dismissed") &&
+    (workplace === undefined || workplace === "remote" || workplace === "hybrid" || workplace === "onsite" || workplace === "unknown") &&
+    [requiredSkills, preferredSkills, uncertainties].every((list) => list === undefined || isStringArray(list)) &&
     [title, company, location].every((field) => typeof field === "string") &&
     [description, url, source].every((field) => field === undefined || typeof field === "string") &&
     [postedDate, category].every((field) => field == null || typeof field === "string") &&

@@ -18,6 +18,7 @@ import { isRecord } from "@/lib/function-responses";
 interface Props {
   job: Job;
   resume: string;
+  resumeId?: string;
 }
 
 interface TailoredApplicationResponse {
@@ -25,7 +26,7 @@ interface TailoredApplicationResponse {
   cover_letter: string;
 }
 
-const TailoredApplication = ({ job, resume }: Props) => {
+const TailoredApplication = ({ job, resume, resumeId }: Props) => {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<TailoredApplicationResponse | null>(null);
@@ -46,7 +47,7 @@ const TailoredApplication = ({ job, resume }: Props) => {
     try {
       const { data: res, error } = await supabase.functions.invoke<unknown>("tailor-application", {
         body: {
-          resume,
+          ...(resumeId ? { resumeId } : { resume }),
           job,
         },
       });
@@ -101,6 +102,7 @@ const TailoredApplication = ({ job, resume }: Props) => {
   const markdownToPlainLines = (text: string) => {
     return text
       .replace(/^#{1,6}\s+/gm, "")
+      .replace(/^> ?/gm, "")
       .replace(/\*\*(.*?)\*\*/g, "$1")
       .replace(/\*(.*?)\*/g, "$1")
       .replace(/`(.*?)`/g, "$1")
@@ -282,7 +284,7 @@ const TailoredApplication = ({ job, resume }: Props) => {
         </div>
 
         <div className="p-3 text-sm text-foreground/80 prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-mono prose-strong:text-foreground prose-p:text-foreground/80 prose-li:text-foreground/80">
-          <ReactMarkdown>{data.resume}</ReactMarkdown>
+          <ReactMarkdown disallowedElements={["img"]}>{data.resume}</ReactMarkdown>
         </div>
       </div>
 

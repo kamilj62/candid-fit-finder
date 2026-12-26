@@ -1,161 +1,148 @@
 import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
-import { corsHeaders, isRecord, isStringArray, jsonResponse } from "../_shared/http.ts";
+import { candidateFactsOnly } from "../_shared/application-safety.ts";
+import { isRecord, isUuid, jsonResponse } from "../_shared/http.ts";
+import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 
-type TailorResponse = {
-  resume: string;
-  cover_letter: string;
-};
+const tailorInstructions = `${candidateFactsOnly}
+Select up to five of the numbered résumé lines that best support this role.
+Choose self-contained evidence. Skip contact information, headers, and legally sensitive details.
+The only allowed response is a JSON object with an "evidence_lines" array of supplied integer line numbers,
+ordered by relevance. Return an empty array if the candidate supplied no relevant evidence.`;
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
+Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
+  if (!isRecord(body)) return jsonResponse({ error: "Missing resume" }, 400);
+  if (body.resumeId != null && !isUuid(body.resumeId)) return jsonResponse({ error: "Invalid résumé version" }, 400);
+
+  const resume = isUuid(body.resumeId) ? await context.readResume(body.resumeId) : body.resume;
+  if (resume === null) return jsonResponse({ error: "Résumé version is unavailable" }, 404);
+  if (typeof resume !== "string" || !resume.trim()) return jsonResponse({ error: "Missing resume" }, 400);
+  if (resume.length > 20000) return jsonResponse({ error: "Résumé text may contain up to 20,000 characters" }, 400);
+
+  const { job } = body;
+  if (!isRecord(job) || typeof job.title !== "string" || !job.title.trim()) {
+    return jsonResponse({ error: "Missing job data" }, 400);
   }
 
-  try {
-    const body: unknown = await req.json().catch(() => null);
-    if (!isRecord(body) || typeof body.resume !== "string" || !body.resume.trim()) {
-      return jsonResponse({ error: "Missing resume" }, 400);
-    }
+  const title = singleLine(job.title);
+  const employer = singleLine(job.company);
+  const sourceLines = eligibleLines(resume);
+  const input = JSON.stringify({
+    resume_lines: [...sourceLines].map(([line, text]) => ({ line, text })),
+    job: {
+      title, company: employer, location: singleLine(job.location),
+      description: typeof job.description === "string" ? job.description.slice(0, 12000) : "",
+    },
+  });
 
-    const { resume, job } = body;
-    if (!isRecord(job) || typeof job.title !== "string" || !job.title.trim()) {
-      return jsonResponse({ error: "Missing job data" }, 400);
-    }
+  const anthropicKey = Deno.env.get("ANTHROPIC_API_KEY");
+  const openAIKey = Deno.env.get("OPENAI_API_KEY");
+  let excerpts: string[] | null = null;
+  if (anthropicKey && sourceLines.size) {
+    excerpts = readSelection(await callAnthropic(anthropicKey, input), sourceLines);
+  }
+  if (!excerpts && openAIKey && sourceLines.size) {
+    excerpts = readSelection(await callOpenAI(openAIKey, input), sourceLines);
+  }
 
-    const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
-    const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
+  return jsonResponse(buildDraft(resume, title, employer, excerpts ?? []));
+}));
 
-    const employer = typeof job.company === "string" ? job.company : "";
-    const company = employer || "the employer";
-    const location = typeof job.location === "string" ? job.location : "";
-    const description = typeof job.description === "string" ? job.description : "";
-    const reasons = isStringArray(job.reasons) ? job.reasons : [];
-    const gaps = isStringArray(job.gaps) ? job.gaps : [];
-
-    const greeting =
-      company.toLowerCase() === "unknown company"
-        ? "Dear Hiring Team,"
-        : `Dear ${company} Hiring Team,`;
-
-    const prompt = `
-Return ONLY valid JSON:
-
-{
-  "resume": "...",
-  "cover_letter": "..."
+function singleLine(value: unknown): string {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 250) : "";
 }
 
-Candidate resume:
-${resume.slice(0, 12000)}
+function eligibleLines(resume: string): Map<number, string> {
+  const sensitive = /@|sponsor|visa|citizen|work authori[sz]ation|work permit|security clearance|disability|disab(?:led|ilities)|ethnic|race:|gender|criminal|date of birth|marital|\bssn\b/i;
+  const hasPhone = /(?:\d[\s().+-]*){9}/;
+  return new Map(resume.split(/\r?\n/).flatMap((line, index) => {
+    const text = line.trim();
+    if (text.length < 12 || text.length > 350 || sensitive.test(text) || hasPhone.test(text)) return [];
+    return [[index + 1, text] as const];
+  }).slice(0, 180));
+}
 
-Job:
-Title: ${job.title}
-Company: ${company}
-Location: ${location}
-
-Strengths:
-${reasons.map((r) => `- ${r}`).join("\n")}
-
-Gaps:
-${gaps.map((g) => `- ${g}`).join("\n")}
-
-Job description:
-${description.slice(0, 8000)}
-`;
-
-    // 🔹 1. Try Anthropic
-    if (ANTHROPIC_API_KEY) {
-      const result = await callAnthropic(ANTHROPIC_API_KEY, prompt);
-      if (result) return jsonResponse(result);
-    }
-
-    // 🔹 2. Try OpenAI
-    if (OPENAI_API_KEY) {
-      const result = await callOpenAI(OPENAI_API_KEY, prompt);
-      if (result) return jsonResponse(result);
-    }
-
-    // 🔹 3. Final fallback
-    return jsonResponse(
-      buildFallbackTailoring(resume, job.title, employer, greeting, reasons)
-    );
-  } catch {
-    console.error("Application tailoring could not complete");
-    return jsonResponse({ error: "Server error" }, 500);
-  }
-});
-
-
-// =======================
-// Anthropic
-// =======================
-
-async function callAnthropic(
-  key: string,
-  prompt: string
-): Promise<TailorResponse | null> {
+function readSelection(text: string, sourceLines: Map<number, string>): string[] | null {
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed) || !Array.isArray(parsed.evidence_lines) || parsed.evidence_lines.length > 5) return null;
+    const evidence = new Set<string>();
+    for (const item of parsed.evidence_lines as unknown[]) {
+      if (typeof item !== "number" || !Number.isInteger(item)) return null;
+      const line = sourceLines.get(item);
+      if (line === undefined) return null;
+      evidence.add(line);
+    }
+    return [...evidence];
+  } catch {
+    return null;
+  }
+}
+
+function buildDraft(resume: string, title: string, employer: string, excerpts: string[]) {
+  const knownEmployer = employer && employer.toLowerCase() !== "unknown company" ? employer : "";
+  const greeting = knownEmployer ? `Dear ${knownEmployer} Hiring Team,` : "Dear Hiring Team,";
+  const highlights = excerpts.map((line) => `> ${line}`).join("\n>\n");
+  const letterEvidence = excerpts.length
+    ? `\n\nRelevant details from my résumé:\n\n${excerpts.map((line) => `• ${line}`).join("\n")}`
+    : "";
+  const nameLine = resume.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const name = nameLine.length < 60 && /^(?:\p{Lu}[\p{L}'’-]+\s+){1,3}\p{Lu}[\p{L}'’-]+$/u.test(nameLine) &&
+    !/\b(engineer|developer|experience|resume|r[ée]sum[ée])\b/i.test(nameLine) ? nameLine : "Your Name";
+
+  return {
+    resume: excerpts.length
+      ? `# Tailored for ${title}\n\n## Selected details from the original résumé\n\n${highlights}\n\n## Original résumé\n\n${resume}`
+      : `${resume}\n\n---\n\nTailored for ${title}\nReview your original experience for this role.\n`,
+    cover_letter: `${greeting}\n\nI am applying for the ${title} role${knownEmployer ? ` at ${knownEmployer}` : ""}.${letterEvidence}\n\nThank you for considering my application. I would welcome the opportunity to discuss my experience.\n\nSincerely,\n${name}`,
+  };
+}
+
+async function callAnthropic(key: string, input: string): Promise<string> {
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
       headers: {
         "content-type": "application/json",
         "x-api-key": key,
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: anthropicModel(),
-        max_tokens: 1800,
-        messages: [{ role: "user", content: prompt }],
+        model: anthropicModel(), system: tailorInstructions, max_tokens: 1800,
+        messages: [{ role: "user", content: input }],
       }),
     });
-
-    if (!res.ok) {
-      console.error("Anthropic tailoring failed:", res.status);
-      return null;
+    if (!response.ok) {
+      console.error("Anthropic tailoring failed:", response.status);
+      return "";
     }
-
-    const data: unknown = await res.json();
-    const text = anthropicTextBlocks(data).join("\n");
-
-    return safeParse(text);
+    return anthropicTextBlocks(await response.json()).join("");
   } catch {
     console.error("Anthropic tailoring response could not be read");
-    return null;
+    return "";
   }
 }
 
-
-// =======================
-// OpenAI fallback
-// =======================
-
-async function callOpenAI(
-  key: string,
-  prompt: string
-): Promise<TailorResponse | null> {
+async function callOpenAI(key: string, input: string): Promise<string> {
   try {
-    const res = await fetch("https://api.openai.com/v1/responses", {
+    const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${key}`,
-      },
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        input: prompt,
+        model: "gpt-4.1-mini", instructions: tailorInstructions, input, store: false, max_output_tokens: 1000,
       }),
     });
-
-    if (!res.ok) {
-      console.error("OpenAI tailoring failed:", res.status);
-      return null;
+    if (!response.ok) {
+      console.error("OpenAI tailoring failed:", response.status);
+      return "";
     }
-
-    const data: unknown = await res.json();
-    return safeParse(openAIText(data));
+    return openAIText(await response.json());
   } catch {
     console.error("OpenAI tailoring response could not be read");
-    return null;
+    return "";
   }
 }
 
@@ -170,87 +157,5 @@ function openAIText(data: unknown): string {
     return item.content.flatMap((part: unknown) =>
       isRecord(part) && part.type === "output_text" && typeof part.text === "string" ? [part.text] : []
     );
-  }).join("\n");
-}
-
-
-// =======================
-// Safe JSON parse
-// =======================
-
-function safeParse(text: string): TailorResponse | null {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (
-      isRecord(parsed) &&
-      typeof parsed.resume === "string" && parsed.resume.trim() &&
-      typeof parsed.cover_letter === "string" && parsed.cover_letter.trim()
-    ) {
-      return { resume: parsed.resume, cover_letter: parsed.cover_letter };
-    }
-  } catch {
-    // Invalid provider output falls through to the next tailoring option.
-  }
-  return null;
-}
-
-
-// =======================
-// Fallback (no AI)
-// =======================
-
-function buildFallbackTailoring(
-  resume: string,
-  title: string,
-  company: string,
-  greeting: string,
-  reasons: string[]
-): TailorResponse {
-  const name = extractNameFromResume(resume);
-
-  const fallbackResume = `${resume}
-
----
-
-Tailored for ${title}
-Focus on: ${reasons.join(", ") || "relevant experience"}
-`;
-
-  const fallbackCoverLetter = `${greeting}
-
-I am excited to apply for the ${title}${company ? ` at ${company}` : ""}.
-
-My experience aligns well with this role, especially in ${reasons.join(", ") || "software engineering"}.
-
-I am confident I can ramp quickly and contribute effectively.
-
-Thank you for your consideration.
-
-Sincerely,
-${name}`;
-
-  return {
-    resume: fallbackResume,
-    cover_letter: fallbackCoverLetter,
-  };
-}
-
-
-// =======================
-// Name extraction
-// =======================
-
-function extractNameFromResume(resume: string): string {
-  const firstLine = resume.split("\n").map((l) => l.trim()).find(Boolean) || "";
-
-  if (
-    firstLine &&
-    firstLine.length < 60 &&
-    !firstLine.includes("@") &&
-    !firstLine.toLowerCase().includes("engineer")
-  ) {
-    return firstLine;
-  }
-
-  return "Your Name";
+  }).join("");
 }

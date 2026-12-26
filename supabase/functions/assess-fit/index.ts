@@ -1,5 +1,7 @@
 import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
-import { corsHeaders, isRecord, jsonResponse } from "../_shared/http.ts";
+import { isRecord, jsonResponse } from "../_shared/http.ts";
+import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
+import { candidateFactsOnly } from "../_shared/application-safety.ts";
 
 const SYSTEM_PROMPT = `You are an AI assistant representing a job candidate. You speak in FIRST PERSON as the candidate.
 
@@ -17,7 +19,8 @@ You must be BRUTALLY HONEST:
 
 ## HARD RULES
 - If there are 3 or more major requirement gaps → verdict MUST be "Probably Not Your Person"
-- If a required skill is completely missing → explicitly state "I don't have this"
+- If the candidate explicitly says they lack a required skill, state "I don't have this"
+- If the résumé lacks evidence for a requirement, state "My résumé doesn't establish this" and leave the qualification unconfirmed
 - Never use vague phrases like "I believe", "I think", "I could potentially"
 - Use direct language:
   - "I don't have experience with this"
@@ -61,13 +64,8 @@ MY RECOMMENDATION
 Honesty > likability.
 Rejecting bad fits builds trust.`;
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
+Deno.serve(protectedEndpoint("assess-fit", async (body) => {
   try {
-    const body: unknown = await req.json().catch(() => null);
     if (
       !isRecord(body) ||
       typeof body.jobDescription !== "string" || !body.jobDescription.trim() ||
@@ -84,6 +82,8 @@ Deno.serve(async (req) => {
 
     const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
       headers: {
         "x-api-key": anthropicApiKey,
         "anthropic-version": "2023-06-01",
@@ -91,10 +91,10 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         model: anthropicModel(),
-        system: SYSTEM_PROMPT,
+        system: `${candidateFactsOnly}\n\n${SYSTEM_PROMPT}`,
         messages: [{
           role: "user",
-          content: `Here is the job description:\n\n${jobDescription}\n\nHere is my resume/background:\n\n${resume}\n\nPlease provide your honest assessment.`,
+          content: JSON.stringify({ jobDescription, resume }),
         }],
         max_tokens: 2000,
       }),
@@ -117,4 +117,4 @@ Deno.serve(async (req) => {
     console.error("Fit assessment could not complete");
     return jsonResponse({ error: "Fit assessment could not complete" }, 500);
   }
-});
+}));

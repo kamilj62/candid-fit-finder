@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -12,6 +12,13 @@ import { cn } from "@/lib/utils";
 import TailoredApplication from "@/components/TailoredApplication";
 
 export interface Job {
+  id?: string;
+  externalId?: string;
+  workplace?: string;
+  status?: "discovered" | "saved" | "dismissed";
+  uncertainties?: string[];
+  requiredSkills?: string[];
+  preferredSkills?: string[];
   title: string;
   company: string;
   location: string;
@@ -108,10 +115,14 @@ const JobCard = ({
   job,
   rank,
   resume,
+  resumeId,
+  actions,
 }: {
   job: Job;
   rank: number;
-  resume: string;
+  resume?: string;
+  resumeId?: string;
+  actions?: ReactNode;
 }) => {
   const [expanded, setExpanded] = useState(false);
   const jobLink = getJobLink(job);
@@ -121,6 +132,8 @@ const JobCard = ({
   return (
     <div className="border border-border rounded-md bg-card overflow-hidden transition-all duration-200 hover:border-primary/30">
       <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
         className="w-full text-left px-4 py-4 flex items-start gap-4"
       >
@@ -160,6 +173,9 @@ const JobCard = ({
               <MapPin className="h-3 w-3" />
               {job.location}
             </span>
+            {job.workplace && job.workplace !== "unknown" && (
+              <span className="capitalize">{job.workplace === "onsite" ? "On-site" : job.workplace}</span>
+            )}
 
             <span className="flex items-center gap-1">
               <DollarSign className="h-3 w-3" />
@@ -227,6 +243,17 @@ const JobCard = ({
             </div>
           )}
 
+          {!!job.uncertainties?.length && (
+            <div className="space-y-1 rounded-md border p-3 text-sm">
+              <h4 className="font-mono text-xs font-medium text-muted-foreground">Information to verify</h4>
+              <ul className="list-disc space-y-1 pl-5">
+                {job.uncertainties.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+          {!!job.requiredSkills?.length && <p className="text-xs text-muted-foreground">Required skills · {job.requiredSkills.join(", ")}</p>}
+          {!!job.preferredSkills?.length && <p className="text-xs text-muted-foreground">Preferred skills · {job.preferredSkills.join(", ")}</p>}
+
           <div className="bg-secondary/50 rounded-md p-3 border border-border">
             <span className="font-mono text-xs font-medium text-primary uppercase tracking-wider block mb-1.5">
               Fit Summary
@@ -254,9 +281,12 @@ const JobCard = ({
             </div>
           )}
 
-          <div className="pt-2 border-t border-border">
-            <TailoredApplication job={job} resume={resume} />
-          </div>
+          {actions}
+          {resume && (
+            <div className="pt-2 border-t border-border">
+              <TailoredApplication job={job} resume={resume} resumeId={resumeId} />
+            </div>
+          )}
         </div>
       )}
     </div>

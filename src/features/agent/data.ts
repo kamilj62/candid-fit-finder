@@ -1,0 +1,103 @@
+import type { Session } from "@supabase/supabase-js";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOutletContext } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import type { Job } from "@/components/JobCard";
+import { isRecord } from "@/lib/function-responses";
+
+export function useAccount() {
+  return useOutletContext<Session>().user;
+}
+
+export function useRefreshWorkspace() {
+  const { id } = useAccount();
+  const client = useQueryClient();
+  return () => client.invalidateQueries({ queryKey: ["workspace", id] });
+}
+
+export function useProfile() {
+  const { id } = useAccount();
+  return useQuery({
+    queryKey: ["workspace", id, "profile"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("candidate_profiles").select("*").eq("user_id", id).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+export function useResumes() {
+  const { id } = useAccount();
+  return useQuery({
+    queryKey: ["workspace", id, "resumes"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("resumes").select("*").eq("user_id", id).order("created_at", { ascending: false });
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+export function useMatches(scope: "recent" | "saved" | "dismissed" = "recent") {
+  const { id } = useAccount();
+  return useQuery({
+    queryKey: ["workspace", id, "matches", scope],
+    queryFn: async () => {
+      let query = supabase.from("job_matches").select("*, jobs(*)").eq("user_id", id)
+        .order("updated_at", { ascending: false });
+      if (scope === "recent") query = query.neq("status", "dismissed").limit(10);
+      else query = query.eq("status", scope);
+      const { data, error } = await query;
+      if (error) throw error;
+      return data.flatMap((match) => match.jobs ? [toJob(match.jobs, match)] : []);
+    },
+  });
+}
+
+function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
+  const recommendation = match.recommendation === "apply" || match.recommendation === "skip"
+    ? match.recommendation : "maybe";
+  return {
+    id: job.id, externalId: job.external_id, title: job.title, company: job.company, location: job.location,
+    description: job.description, source: job.source, url: job.url, workplace: job.workplace,
+    postedDate: job.posted_at, salaryMin: job.salary_min, salaryMax: job.salary_max, category: job.category,
+    fitScore: match.fit_score, reasons: match.reasons, gaps: match.gaps, status: match.status,
+    uncertainties: match.uncertainties, requiredSkills: match.required_skills, preferredSkills: match.preferred_skills,
+    recommendation,
+  };
+}
+
+export function useApplications() {
+  const { id } = useAccount();
+  return useQuery({
+    queryKey: ["workspace", id, "applications"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("applications").select("*, job_matches(jobs(*))")
+        .eq("user_id", id).order("updated_at", { ascending: false });
+      if (error) throw error;
+      return data.map(({ job_matches, ...application }) => ({ ...application, jobs: job_matches?.jobs ?? null }));
+    },
+  });
+}
+
+export function messageFor(error: unknown, fallback: string) {
+  return isRecord(error) && typeof error.message === "string" && error.message ? error.message : fallback;
+}
+
+export async function invokeMessage(error: unknown, fallback: string) {
+  if (isRecord(error) && error.context instanceof Response) {
+    try {
+      const payload: unknown = await error.context.json();
+      if (isRecord(payload) && typeof payload.error === "string") return payload.error;
+    } catch {
+      // Use the SDK error when no JSON response is available.
+    }
+  }
+  return messageFor(error, fallback);
+}
+
+export function resumeLabel(resume: Tables<"resumes">) {
+  return `${resume.label} · v${resume.version} · ${resume.category}`;
+}

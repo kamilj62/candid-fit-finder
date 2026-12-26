@@ -7,27 +7,456 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.5"
-  }
   public: {
     Tables: {
-      [_ in never]: never
+      agent_runs: {
+        Row: {
+          completed_at: string | null
+          created_at: string
+          id: string
+          operation: string
+          status: string
+          user_id: string
+        }
+        Insert: {
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          operation: string
+          status?: string
+          user_id: string
+        }
+        Update: {
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          operation?: string
+          status?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      application_events: {
+        Row: {
+          application_id: string
+          created_at: string
+          details: Json
+          from_status: Database["public"]["Enums"]["application_status"] | null
+          id: string
+          kind: string
+          revision: number
+          to_status: Database["public"]["Enums"]["application_status"]
+          user_id: string
+        }
+        Insert: {
+          application_id: string
+          created_at?: string
+          details?: Json
+          from_status?: Database["public"]["Enums"]["application_status"] | null
+          id?: string
+          kind: string
+          revision: number
+          to_status: Database["public"]["Enums"]["application_status"]
+          user_id: string
+        }
+        Update: {
+          application_id?: string
+          created_at?: string
+          details?: Json
+          from_status?: Database["public"]["Enums"]["application_status"] | null
+          id?: string
+          kind?: string
+          revision?: number
+          to_status?: Database["public"]["Enums"]["application_status"]
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "application_events_user_id_application_id_fkey"
+            columns: ["user_id", "application_id"]
+            isOneToOne: false
+            referencedRelation: "applications"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
+      applications: {
+        Row: {
+          approved_at: string | null
+          approved_draft_version: number | null
+          approved_resume_id: string | null
+          created_at: string
+          draft_cover_letter: string
+          draft_resume: string
+          draft_version: number
+          id: string
+          job_id: string
+          resume_id: string
+          revision: number
+          status: Database["public"]["Enums"]["application_status"]
+          submitted_at: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          approved_at?: string | null
+          approved_draft_version?: number | null
+          approved_resume_id?: string | null
+          created_at?: string
+          draft_cover_letter?: string
+          draft_resume?: string
+          draft_version?: number
+          id?: string
+          job_id: string
+          resume_id: string
+          revision?: number
+          status?: Database["public"]["Enums"]["application_status"]
+          submitted_at?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_draft_version?: number | null
+          approved_resume_id?: string | null
+          created_at?: string
+          draft_cover_letter?: string
+          draft_resume?: string
+          draft_version?: number
+          id?: string
+          job_id?: string
+          resume_id?: string
+          revision?: number
+          status?: Database["public"]["Enums"]["application_status"]
+          submitted_at?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "applications_user_id_approved_resume_id_fkey"
+            columns: ["user_id", "approved_resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+          {
+            foreignKeyName: "applications_user_id_job_id_fkey"
+            columns: ["user_id", "job_id"]
+            isOneToOne: true
+            referencedRelation: "job_matches"
+            referencedColumns: ["user_id", "job_id"]
+          },
+          {
+            foreignKeyName: "applications_user_id_resume_id_fkey"
+            columns: ["user_id", "resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
+      candidate_profiles: {
+        Row: {
+          contact_email: string
+          created_at: string
+          education: Json
+          employment: Json
+          experience_level: Database["public"]["Enums"]["experience_level"] | null
+          full_name: string
+          github_url: string
+          linkedin_url: string
+          max_commute_minutes: number | null
+          maximum_salary: number | null
+          minimum_salary: number | null
+          phone: string
+          portfolio_url: string
+          preferred_location: string
+          preferred_titles: string[]
+          salary_currency: string
+          search_mode: Database["public"]["Enums"]["search_mode"]
+          technical_skills: string[]
+          updated_at: string
+          user_id: string
+          work_authorization: string
+        }
+        Insert: {
+          contact_email?: string
+          created_at?: string
+          education?: Json
+          employment?: Json
+          experience_level?: Database["public"]["Enums"]["experience_level"] | null
+          full_name?: string
+          github_url?: string
+          linkedin_url?: string
+          max_commute_minutes?: number | null
+          maximum_salary?: number | null
+          minimum_salary?: number | null
+          phone?: string
+          portfolio_url?: string
+          preferred_location?: string
+          preferred_titles?: string[]
+          salary_currency?: string
+          search_mode?: Database["public"]["Enums"]["search_mode"]
+          technical_skills?: string[]
+          updated_at?: string
+          user_id: string
+          work_authorization?: string
+        }
+        Update: {
+          contact_email?: string
+          created_at?: string
+          education?: Json
+          employment?: Json
+          experience_level?: Database["public"]["Enums"]["experience_level"] | null
+          full_name?: string
+          github_url?: string
+          linkedin_url?: string
+          max_commute_minutes?: number | null
+          maximum_salary?: number | null
+          minimum_salary?: number | null
+          phone?: string
+          portfolio_url?: string
+          preferred_location?: string
+          preferred_titles?: string[]
+          salary_currency?: string
+          search_mode?: Database["public"]["Enums"]["search_mode"]
+          technical_skills?: string[]
+          updated_at?: string
+          user_id?: string
+          work_authorization?: string
+        }
+        Relationships: []
+      }
+      job_matches: {
+        Row: {
+          created_at: string
+          fit_score: number
+          gaps: string[]
+          job_id: string
+          preferred_skills: string[]
+          reasons: string[]
+          recommendation: string
+          required_skills: string[]
+          resume_id: string | null
+          status: Database["public"]["Enums"]["job_match_status"]
+          uncertainties: string[]
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          fit_score: number
+          gaps: string[]
+          job_id: string
+          preferred_skills?: string[]
+          reasons: string[]
+          recommendation: string
+          required_skills?: string[]
+          resume_id?: string | null
+          status?: Database["public"]["Enums"]["job_match_status"]
+          uncertainties?: string[]
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          fit_score?: number
+          gaps?: string[]
+          job_id?: string
+          preferred_skills?: string[]
+          reasons?: string[]
+          recommendation?: string
+          required_skills?: string[]
+          resume_id?: string | null
+          status?: Database["public"]["Enums"]["job_match_status"]
+          uncertainties?: string[]
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_matches_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "job_matches_user_id_resume_id_fkey"
+            columns: ["user_id", "resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
+      jobs: {
+        Row: {
+          category: string | null
+          company: string
+          created_at: string
+          description: string
+          external_id: string
+          id: string
+          location: string
+          posted_at: string | null
+          salary_max: number | null
+          salary_min: number | null
+          source: string
+          title: string
+          updated_at: string
+          url: string
+          workplace: string
+        }
+        Insert: {
+          category?: string | null
+          company: string
+          created_at?: string
+          description: string
+          external_id: string
+          id?: string
+          location: string
+          posted_at?: string | null
+          salary_max?: number | null
+          salary_min?: number | null
+          source: string
+          title: string
+          updated_at?: string
+          url: string
+          workplace: string
+        }
+        Update: {
+          category?: string | null
+          company?: string
+          created_at?: string
+          description?: string
+          external_id?: string
+          id?: string
+          location?: string
+          posted_at?: string | null
+          salary_max?: number | null
+          salary_min?: number | null
+          source?: string
+          title?: string
+          updated_at?: string
+          url?: string
+          workplace?: string
+        }
+        Relationships: []
+      }
+      resumes: {
+        Row: {
+          category: string
+          created_at: string
+          id: string
+          label: string
+          object_path: string | null
+          original_filename: string | null
+          resume_text: string
+          series_id: string
+          user_id: string
+          version: number
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          id?: string
+          label: string
+          object_path?: string | null
+          original_filename?: string | null
+          resume_text?: string
+          series_id?: string
+          user_id: string
+          version: number
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          id?: string
+          label?: string
+          object_path?: string | null
+          original_filename?: string | null
+          resume_text?: string
+          series_id?: string
+          user_id?: string
+          version?: number
+        }
+        Relationships: []
+      }
     }
-    Views: {
-      [_ in never]: never
-    }
+    Views: { [_ in never]: never }
     Functions: {
-      [_ in never]: never
+      create_application: {
+        Args: {
+          p_job_id: string
+          p_resume_id: string
+        }
+        Returns: Database["public"]["Tables"]["applications"]["Row"]
+      }
+      create_resume_version: {
+        Args: {
+          p_category: string
+          p_label: string
+          p_object_path?: string
+          p_original_filename?: string
+          p_previous_id?: string
+          p_resume_text: string
+        }
+        Returns: Database["public"]["Tables"]["resumes"]["Row"]
+      }
+      finish_agent_run: {
+        Args: {
+          p_run_id: string
+          p_status: string
+          p_user_id: string
+        }
+        Returns: undefined
+      }
+      record_job_search: {
+        Args: {
+          p_matches: Json
+          p_resume_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      reserve_agent_run: {
+        Args: {
+          p_operation: string
+          p_per_day: number
+          p_per_minute: number
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      save_application_draft: {
+        Args: {
+          p_draft_cover_letter: string
+          p_draft_resume: string
+          p_id: string
+          p_resume_id: string
+          p_revision: number
+        }
+        Returns: Database["public"]["Tables"]["applications"]["Row"]
+      }
+      transition_application: {
+        Args: {
+          p_confirm_submission?: boolean
+          p_id: string
+          p_revision: number
+          p_status: Database["public"]["Enums"]["application_status"]
+        }
+        Returns: Database["public"]["Tables"]["applications"]["Row"]
+      }
     }
     Enums: {
-      [_ in never]: never
+      application_status: "discovered" | "shortlisted" | "preparing" | "ready_for_review" | "approved" | "submitted" | "interview" | "rejected" | "offer" | "withdrawn"
+      experience_level: "entry" | "mid" | "senior"
+      job_match_status: "discovered" | "saved" | "dismissed"
+      search_mode: "remote" | "nearby" | "both"
     }
-    CompositeTypes: {
-      [_ in never]: never
-    }
+    CompositeTypes: { [_ in never]: never }
   }
 }
 
@@ -150,6 +579,11 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      application_status: ["discovered", "shortlisted", "preparing", "ready_for_review", "approved", "submitted", "interview", "rejected", "offer", "withdrawn"],
+      experience_level: ["entry", "mid", "senior"],
+      job_match_status: ["discovered", "saved", "dismissed"],
+      search_mode: ["remote", "nearby", "both"],
+    },
   },
 } as const

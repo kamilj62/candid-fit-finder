@@ -41,13 +41,17 @@ it("renders tailored drafts and generates the selected Word and PDF downloads", 
   };
   const resume = "Taylor Example\nBuilt Python services.";
   invoke.mockResolvedValueOnce({
-    data: { resume: "# Taylor Example\nBuilt Python services.", cover_letter: "Dear Example Labs Hiring Team," },
+    data: {
+      resume: "# Taylor Example\nBuilt Python services.\n\n![Untrusted remote image](https://images.example.test/track.png)",
+      cover_letter: "Dear Example Labs Hiring Team,",
+    },
     error: null,
   });
   render(<TailoredApplication job={job} resume={resume} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Tailor Resume & Cover Letter" }));
   expect(await screen.findByRole("heading", { name: "Taylor Example" })).toBeInTheDocument();
+  expect(screen.queryByRole("img", { name: "Untrusted remote image" })).not.toBeInTheDocument();
   expect(screen.getByText("Dear Example Labs Hiring Team,")).toBeInTheDocument();
   expect(invoke).toHaveBeenCalledWith("tailor-application", { body: { job, resume } });
   expect(saveWord).not.toHaveBeenCalled();

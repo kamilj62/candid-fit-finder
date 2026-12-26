@@ -1,0 +1,179 @@
+import { isRecord, isUuid, jsonResponse } from "./http.ts";
+
+const limits = {
+  "search-jobs": { bytes: 96 * 1024, minute: 5, day: 40 },
+  "assess-fit": { bytes: 128 * 1024, minute: 4, day: 30 },
+  "tailor-application": { bytes: 128 * 1024, minute: 3, day: 20 },
+};
+
+type Operation = keyof typeof limits;
+type RunStatus = "completed" | "partial" | "failed";
+type AgentContext = {
+  rpc: (name: "record_job_search", args: Record<string, unknown>) => Promise<unknown>;
+  readResume: (id: string) => Promise<string | null>;
+  markPartial: () => void;
+};
+type Endpoint = (body: unknown, context: AgentContext) => Promise<Response>;
+
+function cors(origin: string | null): Headers | null {
+  const headers = new Headers({ Vary: "Origin", "Cache-Control": "no-store" });
+  if (!origin) return headers;
+
+  const allowed = (Deno.env.get("ALLOWED_ORIGINS") ?? "http://localhost:8080,http://127.0.0.1:8080")
+    .split(",").map((item) => item.trim());
+  if (!allowed.includes(origin)) return null;
+
+  headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "authorization, x-client-info, apikey, content-type");
+  headers.set("Access-Control-Expose-Headers", "Retry-After");
+  return headers;
+}
+
+class RequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function readBody(req: Request, maxBytes: number): Promise<unknown> {
+  if (Number(req.headers.get("content-length")) > maxBytes) {
+    throw new RequestError("Request is too large", 413);
+  }
+  if (!req.body) throw new RequestError("Expected a JSON body", 400);
+
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        void reader.cancel().catch(() => {});
+        throw new RequestError("Request is too large", 413);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError("Expected a valid JSON body", 400);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function positiveLimit(name: string, fallback: number, max: number): number {
+  const value = Deno.env.get(name);
+  if (value === undefined) return fallback;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > max) {
+    throw new Error("Invalid rate limit configuration");
+  }
+  return number;
+}
+
+export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
+  return async (req: Request): Promise<Response> => {
+    const headers = cors(req.headers.get("origin"));
+    if (!headers) return jsonResponse({ error: "Origin is not allowed" }, 403, { Vary: "Origin", "Cache-Control": "no-store" });
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    if (req.method !== "POST") {
+      headers.set("Allow", "POST, OPTIONS");
+      return jsonResponse({ error: "Method not allowed" }, 405, headers);
+    }
+
+    const authorization = req.headers.get("authorization");
+    if (!authorization || !/^Bearer [^\s]+$/i.test(authorization)) {
+      return jsonResponse({ error: "Sign in required" }, 401, headers);
+    }
+
+    try {
+      const body = await readBody(req, limits[operation].bytes);
+      const url = Deno.env.get("SUPABASE_URL")?.replace(/\/$/, "");
+      const publicKey = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY");
+      if (!url || !publicKey) throw new Error("Supabase Auth configuration unavailable");
+
+      const userHeaders = { apikey: publicKey, authorization };
+      const authResponse = await fetch(`${url}/auth/v1/user`, {
+        headers: userHeaders,
+        redirect: "error",
+        signal: AbortSignal.timeout(5_000),
+      });
+      if ([400, 401, 403, 422].includes(authResponse.status)) {
+        return jsonResponse({ error: "Sign in required" }, 401, headers);
+      }
+      if (!authResponse.ok) throw new Error("Supabase Auth unavailable");
+      const user: unknown = await authResponse.json();
+      if (!isRecord(user) || !isUuid(user.id) || user.role !== "authenticated" || user.is_anonymous === true) {
+        return jsonResponse({ error: "Sign in required" }, 401, headers);
+      }
+      const userId = user.id;
+
+      const legacyServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      const secretKey = Deno.env.get("SUPABASE_SECRET_KEY") || legacyServiceKey;
+      if (!secretKey) throw new Error("Supabase RPC configuration unavailable");
+
+      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search", args: Record<string, unknown>) => {
+        const rpcHeaders: Record<string, string> = { apikey: secretKey, "Content-Type": "application/json" };
+        if (secretKey === legacyServiceKey) rpcHeaders.authorization = `Bearer ${legacyServiceKey}`;
+        const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
+          method: "POST",
+          headers: rpcHeaders,
+          redirect: "error",
+          body: JSON.stringify({ ...args, p_user_id: userId }),
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (!response.ok) throw new Error("Supabase RPC unavailable");
+        return name === "finish_agent_run" ? null : (await response.json() as unknown);
+      };
+
+      const prefix = operation.replaceAll("-", "_").toUpperCase();
+      const reservation = await rpc("reserve_agent_run", {
+        p_operation: operation,
+        p_per_minute: positiveLimit(`${prefix}_PER_MINUTE`, limits[operation].minute, 1000),
+        p_per_day: positiveLimit(`${prefix}_PER_DAY`, limits[operation].day, 100000),
+      });
+      if (isRecord(reservation) && typeof reservation.retry_after === "number" && reservation.retry_after > 0) {
+        headers.set("Retry-After", String(Math.ceil(reservation.retry_after)));
+        return jsonResponse({ error: "Search or AI quota reached. Try again later." }, 429, headers);
+      }
+      if (!isRecord(reservation) || !isUuid(reservation.run_id)) throw new Error("Invalid quota response");
+
+      const readResume = async (id: string): Promise<string | null> => {
+        const query = new URLSearchParams({ select: "resume_text", id: `eq.${id}`, user_id: `eq.${userId}` });
+        const response = await fetch(`${url}/rest/v1/resumes?${query}`, {
+          headers: userHeaders,
+          redirect: "error",
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Résumé lookup failed");
+        const rows: unknown = await response.json();
+        const row: unknown = Array.isArray(rows) ? rows[0] : null;
+        return isRecord(row) && typeof row.resume_text === "string" ? row.resume_text : null;
+      };
+
+      let finalStatus: RunStatus = "failed";
+      let partial = false;
+      try {
+        const response = await endpoint(body, { rpc, readResume, markPartial: () => { partial = true; } });
+        finalStatus = response.ok ? (partial ? "partial" : "completed") : "failed";
+        headers.forEach((value, name) => response.headers.set(name, value));
+        return response;
+      } finally {
+        try {
+          await rpc("finish_agent_run", { p_run_id: reservation.run_id, p_status: finalStatus });
+        } catch {
+          console.error("Could not finish the agent run");
+        }
+      }
+    } catch (error) {
+      if (error instanceof RequestError) return jsonResponse({ error: error.message }, error.status, headers);
+      console.error("Protected endpoint could not complete:", operation);
+      return jsonResponse({ error: "Service temporarily unavailable" }, 503, headers);
+    }
+  };
+}

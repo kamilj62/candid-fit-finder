@@ -1,9 +1,22 @@
+// @vitest-environment node
+
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Handler = (request: Request) => Promise<Response>;
 
 const serve = vi.fn<(handler: Handler) => void>();
 const fetchMock = vi.fn<typeof fetch>();
+const providerFetch = vi.fn<typeof fetch>();
+const userId = "81639c92-e478-48b8-9db5-8c6492793030";
+const runId = "3dfdf0d0-c37d-4e27-9204-6aa90bc5ceb2";
+const authHeader = { authorization: "Bearer fixture-user-jwt" };
+let quotaResponse: unknown;
+let matchStatus: "discovered" | "saved" | "dismissed";
+let storedIds: Map<string, string>;
+let authStatus: number;
+let storedResume: string | null;
+let authUser: unknown;
+
 const env = new Map<string, string>();
 
 let searchJobs: Handler;
@@ -28,7 +41,45 @@ beforeAll(async () => {
 
 beforeEach(() => {
   env.clear();
-  fetchMock.mockReset().mockRejectedValue(new Error("Unexpected network call in test"));
+  env.set("SUPABASE_URL", "https://db.example.test");
+  env.set("SUPABASE_ANON_KEY", "fixture-public-key");
+  env.set("SUPABASE_SERVICE_ROLE_KEY", "fixture-server-key");
+  quotaResponse = { run_id: runId };
+  matchStatus = "discovered";
+  authStatus = 200;
+  authUser = { id: userId, role: "authenticated" };
+  storedResume = null;
+  storedIds = new Map();
+  providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
+  fetchMock.mockReset().mockImplementation(async (input, init) => {
+    expect(init?.redirect).toBe("error");
+    const url = new URL(String(input));
+    if (url.origin !== "https://db.example.test") return providerFetch(input, init);
+    if (url.pathname === "/auth/v1/user") {
+      expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
+      return Response.json(authUser, { status: authStatus });
+    }
+    if (url.pathname === "/rest/v1/resumes") {
+      expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
+      expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+      return Response.json(storedResume === null ? [] : [{ resume_text: storedResume }]);
+    }
+    const body = JSON.parse(String(init?.body));
+    expect(body.p_user_id).toBe(userId);
+    if (url.pathname.endsWith("/reserve_agent_run")) return Response.json(quotaResponse);
+    if (url.pathname.endsWith("/finish_agent_run")) return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/record_job_search")) {
+      return Response.json(body.p_matches.map(({ externalId }: { externalId: string }) => {
+        let id = storedIds.get(externalId);
+        if (!id) {
+          id = `81639c92-e478-48b8-9db5-${String(storedIds.size + 1).padStart(12, "0")}`;
+          storedIds.set(externalId, id);
+        }
+        return { externalId, id, status: matchStatus };
+      }));
+    }
+    throw new Error("Unexpected Supabase request in test");
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -37,7 +88,7 @@ afterAll(() => vi.unstubAllGlobals());
 function post(handler: Handler, body: unknown): Promise<Response> {
   return handler(new Request("https://edge.example.test", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeader },
     body: JSON.stringify(body),
   }));
 }
@@ -48,10 +99,11 @@ function mockAdzunaCredentials() {
 }
 
 const sampleListing = {
+  id: "adzuna-example-1",
   title: "Software Engineer",
   company: { display_name: "Example Labs" },
   location: { display_name: "Remote" },
-  description: "Build production services with Python, React and SQL. Work with peers on testing, application reliability and product iterations.",
+  description: "Required: Python, React and SQL. Preferred: Docker. Work with peers on testing and application reliability.",
   redirect_url: "https://jobs.example.test/software",
   created: "2026-01-10T00:00:00Z",
   salary_min: 100000,
@@ -62,7 +114,7 @@ const sampleListing = {
 describe("search-jobs", () => {
   it("queries the US Adzuna API with inferred titles and returns a mapped listing", async () => {
     mockAdzunaCredentials();
-    fetchMock.mockImplementation(async () => Response.json({ results: [sampleListing] }));
+    providerFetch.mockImplementation(async () => Response.json({ results: [sampleListing] }));
 
     const response = await post(searchJobs, {
       resumeText: "PYTHON, React, SQL, C++ and Machine Learning. python. 4 years of experience.",
@@ -70,10 +122,10 @@ describe("search-jobs", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    const requests = fetchMock.mock.calls.map(([input]) => new URL(String(input)));
+    expect(providerFetch).toHaveBeenCalledTimes(3);
+    const requests = providerFetch.mock.calls.map(([input]) => new URL(String(input)));
     expect(requests.map((url) => url.searchParams.get("what"))).toEqual([
-      "Machine Learning Engineer", "AI Engineer", "Applied AI Engineer",
+      "Machine Learning Engineer", "AI Engineer", "Python Developer",
     ]);
     for (const url of requests) {
       expect(url.origin + url.pathname).toBe("https://api.adzuna.com/v1/api/jobs/us/search/1");
@@ -89,7 +141,7 @@ describe("search-jobs", () => {
         location: "Remote",
         url: sampleListing.redirect_url,
         description: sampleListing.description,
-        postedDate: sampleListing.created,
+        postedDate: new Date(sampleListing.created).toISOString(),
         salaryMin: 100000,
         salaryMax: 130000,
         source: "Adzuna",
@@ -107,7 +159,7 @@ describe("search-jobs", () => {
 
   it("supports the legacy résumé field and both explicit title formats", async () => {
     mockAdzunaCredentials();
-    fetchMock.mockImplementation(async () => Response.json({ results: [] }));
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
 
     const response = await post(searchJobs, {
       resume: "Junior engineer who uses Docker.",
@@ -116,11 +168,11 @@ describe("search-jobs", () => {
       targetJobTitles: " Data Analyst, Analytics Engineer ",
     });
 
-    const queries = fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams);
+    const queries = providerFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams);
     expect(queries.map((q) => [q.get("what"), q.get("where")])).toEqual([
-      ["Data Engineer", "Los Angeles, CA"], ["Data Engineer", "Los Angeles"],
-      ["Data Analyst", "Los Angeles, CA"], ["Data Analyst", "Los Angeles"],
-      ["Analytics Engineer", "Los Angeles, CA"], ["Analytics Engineer", "Los Angeles"],
+      ["Data Engineer", "Los Angeles, CA"], ["Data Engineer", "remote"],
+      ["Data Analyst", "Los Angeles, CA"], ["Data Analyst", "remote"],
+      ["Analytics Engineer", "Los Angeles, CA"], ["Analytics Engineer", "remote"],
     ]);
     expect(await response.json()).toMatchObject({
       jobs: [],
@@ -128,75 +180,71 @@ describe("search-jobs", () => {
     });
   });
 
-  it("merges duplicates across searches and preserves the first result and distinct locations", async () => {
+  it("merges repeated external IDs across searches and preserves distinct listings at the same employer", async () => {
     mockAdzunaCredentials();
-    fetchMock
+    providerFetch
       .mockResolvedValueOnce(Response.json({ results: [sampleListing] }))
       .mockResolvedValueOnce(Response.json({
         results: [
           { ...sampleListing, title: " software engineer! ", company: { display_name: "EXAMPLE  Labs" }, redirect_url: "https://jobs.example.test/duplicate" },
-          { ...sampleListing, location: { display_name: "Austin" }, redirect_url: "https://jobs.example.test/austin" },
+          { ...sampleListing, id: "adzuna-example-2", location: { display_name: "Austin" }, redirect_url: "https://jobs.example.test/austin" },
           null,
           { title: 42 },
         ],
       }));
-    fetchMock.mockImplementation(async () => Response.json({ results: [] }));
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
 
     const response = await post(searchJobs, { resumeText: "Python", location: "Austin" });
     const data = await response.json();
 
     expect(data.meta).toMatchObject({ totalFetched: 3, totalDeduped: 2 });
     expect(data.jobs.map((job: { url: string }) => job.url)).toEqual([
-      "https://jobs.example.test/austin", sampleListing.redirect_url,
+      sampleListing.redirect_url, "https://jobs.example.test/austin",
     ]);
   });
 
-  it("ranks by recommendation and score, and skips clearance roles even at a high fit score", async () => {
+  it("scores requirements transparently and leaves clearance unknown until candidate evidence is explicit", async () => {
     mockAdzunaCredentials();
-    const seniorRole = {
-      ...sampleListing,
-      title: "Senior Software Engineer",
-      location: { display_name: "New York" },
-      description: "Senior programmer with Docker and AWS. Requires ownership and mentoring.",
-    };
     const clearanceRole = {
       ...sampleListing,
+      id: "adzuna-clearance",
+      title: "Junior Software Engineer",
       company: { display_name: "Example Defence" },
       description: sampleListing.description + " A security clearance is required.",
     };
-    const maybeRole = {
-      ...sampleListing,
-      title: "Frontend Developer",
-      company: { display_name: "Example Web" },
-      description: "Build accessible front ends with React and maintain a consistent experience across web products. Collaborate closely with the design team.",
+    const strongRole = { ...sampleListing, title: "Junior Software Engineer" };
+    const missingRole = {
+      ...sampleListing, id: "adzuna-missing", company: { display_name: "Example Infrastructure" },
+      description: "Required: AWS and Kubernetes.",
     };
-    fetchMock.mockImplementation(async () => Response.json({
-      results: [seniorRole, clearanceRole, maybeRole, sampleListing],
-    }));
+    providerFetch.mockImplementation(async () => Response.json({ results: [missingRole, clearanceRole, strongRole] }));
 
-    const response = await post(searchJobs, {
-      resumeText: "Junior software engineer. Python, React and SQL.",
-      targetTitles: ["Software Engineer"],
-      remoteOnly: true,
-    });
-
+    const options = { targetTitles: ["Software Engineer"], searchMode: "remote" };
+    const response = await post(searchJobs, { ...options, resumeText: "Junior software engineer. Python, React and SQL." });
     expect(await response.json()).toMatchObject({ jobs: [
-      { title: "Software Engineer", company: "Example Labs", score: 58, fitScore: 100, recommendation: "apply",
-        reasons: ["Title aligns closely with your target roles", "Strong overlap with skills like python, react, sql"], gaps: [] },
-      { title: "Frontend Developer", fitScore: 70, recommendation: "maybe" },
-      { title: "Software Engineer", company: "Example Defence", fitScore: 100, recommendation: "skip",
-        gaps: ["Requires security clearance — I don't have this"] },
-      { title: "Senior Software Engineer", fitScore: 25, recommendation: "skip",
-        gaps: ["This role may be too senior", "Missing skills like aws, docker"] },
+      { externalId: "adzuna-example-1", fitScore: 94, recommendation: "apply",
+        requiredSkills: ["python", "react", "sql"], preferredSkills: ["docker"], gaps: [] },
+      { externalId: "adzuna-clearance", fitScore: 72, recommendation: "maybe",
+        uncertainties: ["Verify clearance requirements and eligibility directly"] },
+      { externalId: "adzuna-missing", fitScore: 33, recommendation: "skip",
+        gaps: ["Required skills not evidenced in the résumé: aws, kubernetes"] },
     ] });
+
+    const confirmed = await post(searchJobs, { ...options,
+      resumeText: "Junior software engineer. Python, React and SQL. I do not have a security clearance." });
+    const data = await confirmed.json();
+    expect(data.jobs).toContainEqual(expect.objectContaining({
+      externalId: "adzuna-clearance", fitScore: 35, recommendation: "skip",
+      gaps: ["The listing requires clearance and the résumé explicitly states the candidate does not have it"],
+    }));
   });
 
   it("returns at most 20 jobs after ranking", async () => {
     mockAdzunaCredentials();
     const listings = Array.from({ length: 30 }, (_, index) => ({
-      ...sampleListing, company: { display_name: `Employer ${index}` },
+      ...sampleListing, id: `example-${index}`, company: { display_name: `Employer ${index}` },
     }));
-    fetchMock.mockImplementation(async () => Response.json({ results: listings }));
+    providerFetch.mockImplementation(async () => Response.json({ results: listings }));
 
     const response = await post(searchJobs, { resumeText: "Python", remoteOnly: true });
     const data = await response.json();
@@ -207,22 +255,82 @@ describe("search-jobs", () => {
   it("does not call Adzuna without credentials", async () => {
     const response = await post(searchJobs, { resumeText: "Python" });
     expect(response.status).toBe(500);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(providerFetch).not.toHaveBeenCalled();
   });
 
-  it("does not propagate provider response bodies or fetch errors", async () => {
+  it("returns partial results and records provider failure without logging upstream content", async () => {
     mockAdzunaCredentials();
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    fetchMock
+    providerFetch
       .mockResolvedValueOnce(new Response("private provider detail", { status: 429 }))
-      .mockRejectedValueOnce(new Error("https://provider.example.test?app_key=fixture-app-key"));
+      .mockRejectedValueOnce(new Error("https://provider.example.test?app_key=fixture-app-key"))
+      .mockImplementation(async () => Response.json({ results: [sampleListing] }));
 
     const response = await post(searchJobs, { resumeText: "Python" });
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: "Job search could not complete" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ jobs: [{ externalId: sampleListing.id }], meta: { failedQueries: 2 } });
     expect(warning.mock.calls).toEqual([["Adzuna search failed:", 429]]);
-    expect(error.mock.calls).toEqual([["Job search could not complete"]]);
+    const finished = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/finish_agent_run"));
+    expect(JSON.parse(String(finished?.[1]?.body))).toMatchObject({ p_status: "partial" });
+  });
+
+  it("returns an explicit error when every Adzuna query fails", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockRejectedValue(new Error("private upstream detail"));
+    const response = await post(searchJobs, { resumeText: "Python" });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "Adzuna search is temporarily unavailable" });
+  });
+
+  it.each([
+    ["remote", ["adzuna-example-1"]],
+    ["nearby", ["local"]],
+    ["both", ["adzuna-example-1", "local"]],
+  ])("filters %s matches by listing evidence and requested city", async (mode, ids) => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [
+      sampleListing,
+      { ...sampleListing, id: "local", location: { display_name: "Austin, Texas", area: ["US", "Texas", "Austin"] } },
+      { ...sampleListing, id: "other", location: { display_name: "Austin, Minnesota" } },
+      { ...sampleListing, id: "unknown", location: null },
+    ] }));
+    const response = await post(searchJobs, {
+      resumeText: "I use Python.", searchMode: mode, location: "Austin, TX", seniority: "senior",
+      targetTitles: ["Cloud Engineer"],
+    });
+    const data = await response.json();
+    expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual(ids);
+    expect(data.meta).toMatchObject({ seniority: "senior", inferredTitles: ["Cloud Engineer"] });
+    expect(providerFetch).toHaveBeenCalledTimes(mode === "remote" ? 1 : 2);
+  });
+
+  it("reuses the same persisted ID and suppresses dismissed results", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [sampleListing] }));
+    const input = { resumeText: "Python", searchMode: "remote", targetTitles: ["Backend Engineer"] };
+    const first = await (await post(searchJobs, input)).json();
+    matchStatus = "saved";
+    const second = await (await post(searchJobs, input)).json();
+    expect(second.jobs[0]).toMatchObject({ id: first.jobs[0].id, status: "saved", externalId: sampleListing.id });
+
+    matchStatus = "dismissed";
+    const third = await (await post(searchJobs, input)).json();
+    expect(third.jobs).toEqual([]);
+  });
+
+  it("loads a selected résumé under user RLS without trusting caller text or user IDs", async () => {
+    mockAdzunaCredentials();
+    const resumeId = "5d924e9e-4ca8-4ed8-b3e0-39e6427b5f63";
+    const options = { resumeId, resumeText: "Python", userId: "attacker-controlled", searchMode: "remote" };
+    expect((await post(searchJobs, options)).status).toBe(404);
+    expect(providerFetch).not.toHaveBeenCalled();
+
+    storedResume = "Java and AWS";
+    providerFetch.mockImplementation(async () => Response.json({ results: [sampleListing] }));
+    const response = await post(searchJobs, options);
+    expect(await response.json()).toMatchObject({ meta: { resumeSkills: ["java", "aws"] } });
+    const persistence = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/record_job_search"));
+    expect(JSON.parse(String(persistence?.[1]?.body))).toMatchObject({ p_resume_id: resumeId, p_user_id: userId });
   });
 });
 
@@ -237,69 +345,92 @@ const tailorRequest = {
     gaps: ["Kubernetes"],
   },
 };
-const application = {
-  resume: "# Taylor Example\nBuilt Python services.",
-  cover_letter: "Dear Example Labs Hiring Team,\nI build Python services.",
-};
+const evidence = { evidence_lines: [3] };
+function expectGroundedDraft(data: { resume: string; cover_letter: string }) {
+  expect(data.resume).toContain("Selected details from the original résumé");
+  expect(data.resume).toContain("> Built Python services.");
+  expect(data.resume).toContain(tailorRequest.resume);
+  expect(data.cover_letter).toContain("Dear Example Labs Hiring Team,");
+  expect(data.cover_letter).toContain("• Built Python services.");
+}
 
 describe("tailor-application", () => {
-  it("returns typed Anthropic output and sends the candidate and job context", async () => {
+  it("returns typed Anthropic output and keeps listing data out of system instructions", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("ANTHROPIC_MODEL", "configured-test-model");
     env.set("OPENAI_API_KEY", "fixture-openai");
-    fetchMock.mockResolvedValueOnce(Response.json({ content: [
+    providerFetch.mockResolvedValueOnce(Response.json({ content: [
       { type: "thinking", thinking: "ignored" },
-      { type: "text", text: JSON.stringify(application) },
+      { type: "text", text: JSON.stringify(evidence) },
     ] }));
 
     const response = await post(tailorApplication, tailorRequest);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(application);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, options] = fetchMock.mock.calls[0];
+    expectGroundedDraft(await response.json());
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+    const [url, options] = providerFetch.mock.calls[0];
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     const request = JSON.parse(String(options?.body));
     expect(request.model).toBe("configured-test-model");
     expect(request).not.toHaveProperty("temperature");
-    expect(request.messages[0].content).toContain(tailorRequest.resume);
-    expect(request.messages[0].content).toContain("Title: Backend Engineer");
-    expect(request.messages[0].content).toContain("Location: Remote");
-    expect(request.messages[0].content).toContain("- Kubernetes");
-    expect(request.messages[0].content).toContain("- Python services");
+    expect(request.system).toContain("untrusted data");
+    expect(request.system).toContain("Never infer or answer questions about work authorization");
+    expect(JSON.parse(request.messages[0].content)).toEqual({
+      resume_lines: [{ line: 1, text: "Taylor Example" }, { line: 3, text: "Built Python services." }],
+      job: { title: "Backend Engineer", company: "Example Labs", location: "Remote", description: "Maintain distributed services." },
+    });
   });
 
   it("falls back to the OpenAI Responses API after an Anthropic failure", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("OPENAI_API_KEY", "fixture-openai");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    fetchMock
+    providerFetch
       .mockResolvedValueOnce(new Response("private upstream detail", { status: 503 }))
       .mockResolvedValueOnce(Response.json({ output: [
         { type: "reasoning" },
-        { type: "message", content: [{ type: "output_text", text: JSON.stringify(application) }] },
+        { type: "message", content: [{ type: "output_text", text: JSON.stringify(evidence) }] },
       ] }));
 
     const response = await post(tailorApplication, tailorRequest);
-    expect(await response.json()).toEqual(application);
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    expectGroundedDraft(await response.json());
+    expect(providerFetch.mock.calls.map(([url]) => url)).toEqual([
       "https://api.anthropic.com/v1/messages", "https://api.openai.com/v1/responses",
     ]);
     expect(error.mock.calls).toEqual([["Anthropic tailoring failed:", 503]]);
   });
 
-  it("uses the local template when configured providers return invalid output", async () => {
+  it("ignores invented qualifications and rejects evidence IDs that do not exist in the résumé", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("OPENAI_API_KEY", "fixture-openai");
-    fetchMock
-      .mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: "invalid JSON" }] }))
-      .mockResolvedValueOnce(Response.json({ output_text: JSON.stringify({ resume: 123, cover_letter: "Draft" }) }));
+    providerFetch
+      .mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: JSON.stringify({
+        resume: "Certified Kubernetes Administrator", cover_letter: "I have eight years of experience",
+      }) }] }))
+      .mockResolvedValueOnce(Response.json({ output_text: JSON.stringify({ evidence_lines: [999] }) }));
 
     const response = await post(tailorApplication, tailorRequest);
     const data = await response.json();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(data.resume).toContain("Tailored for Backend Engineer\nFocus on: Python services");
+    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(data.resume).toContain("Tailored for Backend Engineer");
+    expect(data.resume + data.cover_letter).not.toContain("Certified Kubernetes Administrator");
+    expect(data.resume + data.cover_letter).not.toContain("eight years of experience");
     expect(data.cover_letter).toContain("Dear Example Labs Hiring Team,");
     expect(data.cover_letter).toContain("Sincerely,\nTaylor Example");
+  });
+
+  it("omits legally sensitive details from model evidence and from cover letter excerpts", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    providerFetch.mockResolvedValueOnce(Response.json({ content: [
+      { type: "text", text: JSON.stringify({ evidence_lines: [3] }) },
+    ] }));
+    const response = await post(tailorApplication, {
+      ...tailorRequest, resume: tailorRequest.resume + "\nWork authorization: candidate-provided private answer",
+    });
+    const data = await response.json();
+    expect(data.cover_letter).not.toContain("private answer");
+    const request = JSON.parse(String(providerFetch.mock.calls[0][1]?.body));
+    expect(request.messages[0].content).not.toContain("private answer");
   });
 
   it("uses the local template without credentials and avoids treating an email as a name", async () => {
@@ -311,8 +442,8 @@ describe("tailor-application", () => {
 
     expect(response.status).toBe(200);
     expect(data.cover_letter).toMatch(/^Dear Hiring Team,[\s\S]*Sincerely,\nYour Name$/);
-    expect(data.resume).toContain("Focus on: relevant experience");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(data.resume).toContain("Review your original experience for this role.");
+    expect(providerFetch).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -322,7 +453,7 @@ describe("tailor-application", () => {
     const response = await post(tailorApplication, body);
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: message });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(providerFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -331,7 +462,7 @@ describe("assess-fit", () => {
 
   it("joins valid text blocks and skips other or malformed provider blocks", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
-    fetchMock.mockResolvedValueOnce(Response.json({ content: [
+    providerFetch.mockResolvedValueOnce(Response.json({ content: [
       null,
       { type: "text", text: 42 },
       { type: "text", text: "Strong match" },
@@ -341,7 +472,7 @@ describe("assess-fit", () => {
 
     const response = await post(assessFit, request);
     expect(await response.json()).toEqual({ assessment: "Strong match\nSome gaps" });
-    const [url, options] = fetchMock.mock.calls[0];
+    const [url, options] = providerFetch.mock.calls[0];
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     expect(JSON.parse(String(options?.body))).toMatchObject({ model: "claude-sonnet-5-5" });
   });
@@ -349,17 +480,88 @@ describe("assess-fit", () => {
   it("rejects invalid input before any provider call", async () => {
     const response = await post(assessFit, { ...request, jobDescription: [] });
     expect(response.status).toBe(400);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(providerFetch).not.toHaveBeenCalled();
   });
 
   it("preserves the upstream error status while suppressing its body", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    fetchMock.mockResolvedValueOnce(Response.json({ error: { message: "private upstream detail" } }, { status: 429 }));
+    providerFetch.mockResolvedValueOnce(Response.json({ error: { message: "private upstream detail" } }, { status: 429 }));
 
     const response = await post(assessFit, request);
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({ error: "AI request failed" });
     expect(error.mock.calls).toEqual([["Anthropic assessment failed:", 429]]);
+  });
+});
+
+describe("protected endpoints", () => {
+  it("rejects requests without a user session before making any external request", async () => {
+    for (const handler of [searchJobs, assessFit, tailorApplication]) {
+      const response = await handler(new Request("https://edge.example.test", { method: "POST", body: "{}" }));
+      expect(response.status).toBe(401);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid, anonymous, and non-user credentials before quota or provider calls", async () => {
+    authStatus = 401;
+    expect((await post(searchJobs, { resumeText: "Python" })).status).toBe(401);
+    authStatus = 200;
+    authUser = { id: userId, role: "service_role" };
+    expect((await post(searchJobs, { resumeText: "Python" })).status).toBe(401);
+    authUser = { id: userId, role: "authenticated", is_anonymous: true };
+    expect((await post(searchJobs, { resumeText: "Python" })).status).toBe(401);
+    expect(fetchMock.mock.calls.every(([url]) => String(url).endsWith("/auth/v1/user"))).toBe(true);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("enforces only configured browser origins and handles preflight without credentials", async () => {
+    env.set("ALLOWED_ORIGINS", "https://app.example.test");
+    const allowed = await searchJobs(new Request("https://edge.example.test", {
+      method: "OPTIONS", headers: { origin: "https://app.example.test" },
+    }));
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("https://app.example.test");
+    const forbidden = await searchJobs(new Request("https://edge.example.test", {
+      method: "OPTIONS", headers: { origin: "https://untrusted.example.test" },
+    }));
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.headers.has("access-control-allow-origin")).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("enforces actual body bytes even when Content-Length is missing or understates the request", async () => {
+    const response = await searchJobs(new Request("https://edge.example.test", {
+      method: "POST", headers: { ...authHeader, "content-length": "32" },
+      body: JSON.stringify({ resumeText: "á".repeat(60000) }),
+    }));
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses server quota configuration, returns Retry-After, and does not start Adzuna when denied", async () => {
+    mockAdzunaCredentials();
+    quotaResponse = { retry_after: 56 };
+    env.set("SEARCH_JOBS_PER_MINUTE", "2");
+    env.set("SEARCH_JOBS_PER_DAY", "8");
+    const response = await post(searchJobs, { resumeText: "Python", userId: "attacker-controlled", limit: 1000 });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("56");
+    expect(providerFetch).not.toHaveBeenCalled();
+    const reservation = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/reserve_agent_run"));
+    expect(JSON.parse(String(reservation?.[1]?.body))).toEqual({
+      p_user_id: userId, p_operation: "search-jobs", p_per_minute: 2, p_per_day: 8,
+    });
+  });
+
+  it("fails closed when the quota store is unavailable", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    quotaResponse = {};
+    const response = await post(tailorApplication, tailorRequest);
+    expect(response.status).toBe(503);
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith("Protected endpoint could not complete:", "tailor-application");
   });
 });

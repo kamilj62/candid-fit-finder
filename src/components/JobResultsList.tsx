@@ -1,8 +1,11 @@
+import type { ReactNode } from "react";
 import JobCard, { type Job } from "@/components/JobCard";
 
 interface JobResultsListProps {
   jobs: Job[];
-  resume: string;
+  resume?: string;
+  resumeId?: string;
+  actions?: (job: Job) => ReactNode;
 }
 
 const Section = ({
@@ -10,12 +13,16 @@ const Section = ({
   subtitle,
   jobs,
   resume,
+  resumeId,
+  actions,
   startRank,
 }: {
   title: string;
   subtitle: string;
   jobs: Job[];
-  resume: string;
+  resume?: string;
+  resumeId?: string;
+  actions?: (job: Job) => ReactNode;
   startRank: number;
 }) => {
   if (jobs.length === 0) return null;
@@ -30,10 +37,12 @@ const Section = ({
       <div className="space-y-3">
         {jobs.map((job, i) => (
           <JobCard
-            key={`${job.title}-${job.company}-${startRank + i}`}
+            key={job.id ?? `${job.title}-${job.company}-${startRank + i}`}
             job={job}
             rank={startRank + i}
             resume={resume}
+            resumeId={resumeId}
+            actions={actions?.(job)}
           />
         ))}
       </div>
@@ -41,7 +50,7 @@ const Section = ({
   );
 };
 
-const JobResultsList = ({ jobs, resume }: JobResultsListProps) => {
+const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps) => {
   const avgScore =
     jobs.length > 0
       ? Math.round(jobs.reduce((sum, j) => sum + j.fitScore, 0) / jobs.length)
@@ -68,6 +77,8 @@ const JobResultsList = ({ jobs, resume }: JobResultsListProps) => {
         subtitle="Best matches worth your time first."
         jobs={applyJobs}
         resume={resume}
+        resumeId={resumeId}
+        actions={actions}
         startRank={1}
       />
 
@@ -76,6 +87,8 @@ const JobResultsList = ({ jobs, resume }: JobResultsListProps) => {
         subtitle="Decent options if you want a wider net."
         jobs={maybeJobs}
         resume={resume}
+        resumeId={resumeId}
+        actions={actions}
         startRank={applyJobs.length + 1}
       />
 
@@ -84,6 +97,8 @@ const JobResultsList = ({ jobs, resume }: JobResultsListProps) => {
         subtitle="Probably not worth spending time on right now."
         jobs={skipJobs}
         resume={resume}
+        resumeId={resumeId}
+        actions={actions}
         startRank={applyJobs.length + maybeJobs.length + 1}
       />
     </div>

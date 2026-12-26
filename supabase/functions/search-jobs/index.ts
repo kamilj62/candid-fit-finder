@@ -1,768 +1,164 @@
-import { corsHeaders, isRecord, isStringArray, jsonResponse } from "../_shared/http.ts";
+import { isRecord, isStringArray, isUuid, jsonResponse } from "../_shared/http.ts";
+import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
+import {
+  expandTitles, extractSkills, inferSeniority, inferTitles, matchesLocation, matchesSearchMode, scoreFit, workplaceFor,
+  type SearchMode,
+} from "./fit.ts";
 
-type AdzunaJob = {
-  title?: string | null;
-  description?: string | null;
-  redirect_url?: string | null;
-  created?: string | null;
-  salary_min?: number | null;
-  salary_max?: number | null;
-  category?: { label?: string | null } | null;
-  company?: { display_name?: string | null } | null;
-  location?: { display_name?: string | null } | null;
-};
+const recommendationOrder = { apply: 0, maybe: 1, skip: 2 };
 
-type ScoredJob = AdzunaJob & {
-  score: number;
-  source: string;
-  postedDate: string | null;
-  fitScore: number;
-  reasons: string[];
-  gaps: string[];
-  recommendation: "apply" | "maybe" | "skip";
-};
+Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
+  if (!isRecord(body)) return jsonResponse({ error: "Expected a JSON object" }, 400);
+  const { resumeId } = body;
+  if (resumeId != null && !isUuid(resumeId)) return jsonResponse({ error: "Invalid résumé version" }, 400);
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
+  const paste = typeof body.resumeText === "string" ? body.resumeText : "";
+  const legacy = typeof body.resume === "string" ? body.resume : "";
+  const original = isUuid(resumeId) ? await context.readResume(resumeId) : (paste || legacy);
+  if (original === null) return jsonResponse({ error: "Résumé version is unavailable" }, 404);
+  const resume = original.trim();
+  if (!resume || resume.length > 20000) {
+    return jsonResponse({ error: "Provide résumé text between 1 and 20,000 characters" }, 400);
   }
 
-  try {
-    const body: unknown = await req.json().catch(() => null);
-    if (!isRecord(body)) {
-      return jsonResponse({ error: "Expected a JSON object" }, 400);
-    }
-
-    const primaryResume = typeof body.resumeText === "string" ? body.resumeText : "";
-    const legacyResume = typeof body.resume === "string" ? body.resume : "";
-    const resumeText = (primaryResume || legacyResume).trim();
-    const preferredLocation = typeof body.location === "string" ? body.location : "";
-    const location = (preferredLocation || "United States").trim();
-    const remoteOnly = Boolean(body.remoteOnly);
-
-    const explicitTitles = parseTargetTitles(body.targetTitles, body.targetJobTitles);
-
-    const ADZUNA_APP_ID = Deno.env.get("ADZUNA_APP_ID");
-    const ADZUNA_APP_KEY = Deno.env.get("ADZUNA_APP_KEY");
-
-    if (!ADZUNA_APP_ID || !ADZUNA_APP_KEY) {
-      return jsonResponse(
-        {
-          error: "Missing Adzuna credentials. Set ADZUNA_APP_ID and ADZUNA_APP_KEY in Supabase secrets.",
-        },
-        500
-      );
-    }
-
-    const seniority = inferSeniority(resumeText);
-    const resumeSkills = extractResumeSkills(resumeText);
-
-    const inferredTitles =
-      explicitTitles.length > 0
-        ? explicitTitles
-        : fallbackTitlesFromResumeText(resumeText);
-
-    const expandedTitles = expandTitles(inferredTitles, resumeText).slice(0, 3);
-    const searchLocations = buildSearchLocations(location, remoteOnly).slice(0, 2);
-
-    const allJobs: AdzunaJob[] = [];
-
-    for (const title of expandedTitles) {
-      for (const searchLocation of searchLocations) {
-        const adzunaJobs = await fetchJobsForQuery({
-          appId: ADZUNA_APP_ID,
-          appKey: ADZUNA_APP_KEY,
-          titleQuery: title,
-          locationQuery: searchLocation,
-          resultsPerPage: 10,
-          page: 1,
-        });
-
-        allJobs.push(...adzunaJobs);
-      }
-    }
-
-    const dedupedJobs = dedupeJobs(allJobs);
-
-    const scoringContext = {
-      resumeSkills,
-      targetTitles: expandedTitles,
-      seniority,
-      preferredLocation: location,
-      remoteOnly,
-    };
-
-    const scoredJobs: ScoredJob[] = dedupedJobs
-      .map((job) => {
-        const score = scoreJob(job, scoringContext);
-        const appraisal = quickFit(job, scoringContext);
-
-        return {
-          ...job,
-          score,
-          fitScore: appraisal.fitScore,
-          reasons: appraisal.reasons,
-          gaps: appraisal.gaps,
-          recommendation: appraisal.recommendation,
-          source: "Adzuna",
-          postedDate: job.created ?? null,
-        };
-      })
-      .sort((a, b) => {
-        const recommendationOrder = { apply: 0, maybe: 1, skip: 2 };
-        if (recommendationOrder[a.recommendation] !== recommendationOrder[b.recommendation]) {
-          return recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation];
-        }
-        if (b.fitScore !== a.fitScore) return b.fitScore - a.fitScore;
-        return b.score - a.score;
-      })
-      .slice(0, 20);
-
-    return jsonResponse({
-      jobs: scoredJobs.map((job) => ({
-        title: job.title || "Untitled Role",
-        company: job.company?.display_name || "Unknown Company",
-        location: job.location?.display_name || "Unknown Location",
-        description: job.description || "",
-        url: job.redirect_url || "",
-        salaryMin: job.salary_min ?? null,
-        salaryMax: job.salary_max ?? null,
-        source: job.source,
-        postedDate: job.postedDate,
-        score: job.score,
-        fitScore: job.fitScore,
-        reasons: job.reasons,
-        gaps: job.gaps,
-        recommendation: job.recommendation,
-        category: job.category?.label || null,
-      })),
-      meta: {
-        inferredTitles,
-        expandedTitles,
-        seniority,
-        resumeSkills,
-        totalFetched: allJobs.length,
-        totalDeduped: dedupedJobs.length,
-      },
-    });
-  } catch {
-    console.error("Job search could not complete");
-    return jsonResponse({ error: "Job search could not complete" }, 500);
+  const mode = body.searchMode ?? (body.remoteOnly === true ? "remote" : "both");
+  if (mode !== "remote" && mode !== "nearby" && mode !== "both") {
+    return jsonResponse({ error: "Choose remote, nearby, or combined search" }, 400);
   }
-});
+  const preferredLocation = typeof body.location === "string" ? body.location.trim().slice(0, 160) : "";
+  if (!preferredLocation && mode === "nearby") return jsonResponse({ error: "Enter a city or region for nearby search" }, 400);
+  const location = preferredLocation || "United States";
+  const selectedSeniority = body.seniority;
+  if (selectedSeniority != null && selectedSeniority !== "" &&
+      selectedSeniority !== "entry" && selectedSeniority !== "mid" && selectedSeniority !== "senior") {
+    return jsonResponse({ error: "Choose a supported experience level" }, 400);
+  }
 
-function parseTargetTitles(targetTitles: unknown, targetJobTitles: unknown): string[] {
-  const fromArray = isStringArray(targetTitles) ? targetTitles : [];
-  const fromString =
-    typeof targetJobTitles === "string"
-      ? targetJobTitles.split(",").map((s) => s.trim())
-      : [];
+  const appId = Deno.env.get("ADZUNA_APP_ID");
+  const appKey = Deno.env.get("ADZUNA_APP_KEY");
+  if (!appId || !appKey) return jsonResponse({ error: "Job discovery is not configured" }, 500);
 
-  return [...fromArray, ...fromString].filter(Boolean);
+  const seniority = selectedSeniority === "entry" || selectedSeniority === "mid" || selectedSeniority === "senior"
+    ? selectedSeniority
+    : inferSeniority(resume);
+  const resumeSkills = extractSkills(resume);
+  const explicitTitles = parseTargetTitles(body.targetTitles, body.targetJobTitles);
+  const inferredTitles = explicitTitles.length ? explicitTitles : inferTitles(resumeSkills);
+  const expandedTitles = expandTitles(inferredTitles);
+  const locations = getSearchLocations(location, mode);
+  const batches = await Promise.allSettled(expandedTitles.flatMap((title) =>
+    locations.map((where) => fetchListings(title, where, appId, appKey))
+  ));
+  const allJobs = batches.flatMap((batch) => batch.status === "fulfilled" ? batch.value : []);
+  const failedQueries = batches.filter((batch) => batch.status === "rejected").length;
+
+  if (failedQueries === batches.length) {
+    return jsonResponse({ error: "Adzuna search is temporarily unavailable" }, 502);
+  }
+  if (failedQueries) context.markPartial();
+
+  const modeMatches = allJobs.filter((job) =>
+    matchesSearchMode(mode, job.workplace, matchesLocation(job.location, job.area, location))
+  );
+  const uniqueJobs = dedupeListings(modeMatches);
+  const ranked = uniqueJobs.map(({ area, ...job }) => ({
+    ...job,
+    ...scoreFit({
+      title: job.title, description: job.description, resume, resumeSkills, targets: inferredTitles, seniority,
+      workplace: job.workplace, nearby: mode !== "remote" && matchesLocation(job.location, area, location),
+    }),
+  })).sort((a, b) =>
+    recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore
+  ).slice(0, 20);
+
+  const saved = ranked.length
+    ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: ranked })
+    : [];
+  if (!Array.isArray(saved)) throw new Error("Invalid persistent matches");
+  const persisted = new Map(saved.flatMap((row: unknown) =>
+    isRecord(row) && typeof row.externalId === "string" && isUuid(row.id) &&
+      (row.status === "discovered" || row.status === "saved" || row.status === "dismissed")
+      ? [[row.externalId, { id: row.id, status: row.status }] as const]
+      : []
+  ));
+  if (persisted.size !== ranked.length) throw new Error("Search results could not be fully persisted");
+
+  return jsonResponse({
+    jobs: ranked.flatMap((job) => {
+      const match = persisted.get(job.externalId);
+      return match && match.status !== "dismissed" ? [{ ...job, ...match }] : [];
+    }),
+    meta: {
+      inferredTitles, expandedTitles, seniority, resumeSkills, totalFetched: allJobs.length,
+      totalDeduped: uniqueJobs.length, failedQueries, totalQueries: batches.length,
+    },
+  });
+}));
+
+function parseTargetTitles(titles: unknown, legacy: unknown): string[] {
+  const array = isStringArray(titles) ? titles : [];
+  const delimited = typeof legacy === "string" ? legacy.split(",") : [];
+  return [...array, ...delimited].map((title) => title.trim().slice(0, 100)).filter(Boolean).slice(0, 3);
 }
 
-function inferSeniority(resumeText: string): "entry" | "mid" | "senior" {
-  const text = resumeText.toLowerCase();
-
-  // If transitioning careers, treat as entry level for the new field
-  if (
-    /transitioning|career change|career transition|new to (ai|ml|software|engineering)/.test(text)
-  ) {
-    return "entry";
-  }
-
-  const years = extractYearsOfExperience(text);
-
-  if (
-    /intern|internship|new grad|entry level|junior|jr\b/.test(text) ||
-    (years !== null && years <= 2)
-  ) {
-    return "entry";
-  }
-
-  if (
-    /staff|principal|lead|architect|director|vp|head of/.test(text) ||
-    (years !== null && years >= 7)
-  ) {
-    return "senior";
-  }
-
-  return "mid";
+function getSearchLocations(location: string, mode: SearchMode): string[] {
+  if (mode === "remote") return ["remote"];
+  if (mode === "both") return [...new Set([location, "remote"])];
+  return [...new Set([location, location.split(",")[0].trim()])];
 }
 
-function extractYearsOfExperience(text: string): number | null {
-  const patterns = [
-    /(\d+)\+?\s+years? of experience/,
-    /(\d+)\+?\s+years? experience/,
-    /over\s+(\d+)\s+years?/,
-    /(\d+)\s+years?\s+in/,
-  ];
+async function fetchListings(title: string, where: string, appId: string, appKey: string) {
+  const url = new URL("https://api.adzuna.com/v1/api/jobs/us/search/1");
+  url.search = new URLSearchParams({
+    app_id: appId, app_key: appKey, what: title, where, results_per_page: "10",
+    "content-type": "application/json",
+  }).toString();
 
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (match) return Number(match[1]);
-  }
-
-  return null;
-}
-
-function extractResumeSkills(resumeText: string): string[] {
-  const knownSkills = [
-    "python", "javascript", "typescript", "java", "c++", "c#", "go", "ruby", "php",
-    "react", "react native", "node", "node.js", "next.js", "vue", "angular",
-    "html", "css", "tailwind", "sql", "postgres", "mysql", "mongodb", "firebase",
-    "supabase", "aws", "gcp", "azure", "docker", "kubernetes", "terraform",
-    "fastapi", "django", "flask", "express", "rest api", "graphql", "git", "linux",
-    "machine learning", "deep learning", "llm", "openai", "anthropic", "rag",
-    "langchain", "tensorflow", "pytorch", "scikit-learn", "pandas", "numpy",
-    "xgboost", "opencv", "mediapipe", "vercel",
-  ];
-
-  const lower = resumeText.toLowerCase();
-  return knownSkills.filter((skill) => lower.includes(skill.toLowerCase()));
-}
-
-function fallbackTitlesFromResumeText(resumeText: string): string[] {
-  const text = resumeText.toLowerCase();
-  const titles = new Set<string>();
-
-  // AI/ML signals — use titles Adzuna actually has
-  if (
-    text.includes("machine learning") ||
-    text.includes("llm") ||
-    text.includes("rag") ||
-    text.includes("langchain") ||
-    text.includes("tensorflow")
-  ) {
-    titles.add("Machine Learning Engineer");
-    titles.add("AI Engineer");
-    titles.add("Python Developer");
-  }
-
-  // Python + FastAPI signals
-  if (text.includes("python") && text.includes("fastapi")) {
-    titles.add("Python Developer");
-    titles.add("Backend Engineer");
-  }
-
-  // Only add frontend if no AI/ML signals
-  if (titles.size === 0 && text.includes("react")) {
-    titles.add("Software Engineer");
-    titles.add("Full Stack Engineer");
-  }
-
-  // Fallback
-  if (titles.size === 0) {
-    titles.add("Software Engineer");
-  }
-
-  return Array.from(titles).slice(0, 3);
-}
-
-function expandTitles(
-  baseTitles: string[],
-  resumeText: string
-): string[] {
-  const variations = new Set<string>();
-
-  for (const raw of baseTitles) {
-    const title = raw.trim();
-    const lower = title.toLowerCase();
-
-    if (!title) continue;
-
-    variations.add(title);
-
-    if (lower.includes("ai") || lower.includes("machine learning") || lower.includes("ml")) {
-      variations.add("AI Engineer");
-      variations.add("Machine Learning Engineer");
-      variations.add("Applied AI Engineer");
-      variations.add("Python Developer");
-    }
-
-    if (lower.includes("software")) {
-      variations.add("Software Engineer");
-      variations.add("Full Stack Engineer");
-      variations.add("Backend Engineer");
-    }
-
-    if (lower.includes("backend") || lower.includes("api")) {
-      variations.add("Backend Engineer");
-      variations.add("Software Engineer");
-      variations.add("Platform Engineer");
-    }
-
-    if (lower.includes("developer")) {
-      variations.add(title.replace(/developer/i, "Engineer"));
-    }
-  }
-
-  const text = resumeText.toLowerCase();
-
-  if (text.includes("rag") || text.includes("llm")) variations.add("Applied AI Engineer");
-  if (text.includes("python")) variations.add("Python Developer");
-  if (text.includes("fastapi")) variations.add("Backend Engineer");
-
-  const cleaned = Array.from(variations)
-    .map(normalizeTitleForSearch)
-    .filter(Boolean);
-
-  return Array.from(new Set(cleaned)).slice(0, 8);
-}
-
-function normalizeTitleForSearch(title: string): string {
-  let normalized = title
-    .replace(/\bSenior\b/gi, "")
-    .replace(/\bStaff\b/gi, "")
-    .replace(/\bLead\b/gi, "")
-    .replace(/\bPrincipal\b/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!normalized) normalized = title.trim();
-
-  return normalized;
-}
-
-function buildSearchLocations(location: string, remoteOnly: boolean): string[] {
-  if (remoteOnly) return ["remote"];
-
-  const variants = new Set<string>();
-  variants.add(location);
-
-  const lower = location.toLowerCase();
-
-  if (lower.includes("los angeles")) {
-    variants.add("Los Angeles");
-    variants.add("Remote");
-    variants.add("California");
-  } else if (lower.includes("new york")) {
-    variants.add("New York");
-    variants.add("Remote");
-  } else {
-    variants.add("Remote");
-  }
-
-  return Array.from(variants).slice(0, 3);
-}
-
-async function fetchJobsForQuery(params: {
-  appId: string;
-  appKey: string;
-  titleQuery: string;
-  locationQuery: string;
-  resultsPerPage?: number;
-  page?: number;
-}): Promise<AdzunaJob[]> {
-  const {
-    appId,
-    appKey,
-    titleQuery,
-    locationQuery,
-    resultsPerPage = 10,
-    page = 1,
-  } = params;
-
-  const url = new URL(`https://api.adzuna.com/v1/api/jobs/us/search/${page}`);
-  url.searchParams.set("app_id", appId);
-  url.searchParams.set("app_key", appKey);
-  url.searchParams.set("what", titleQuery);
-  url.searchParams.set("where", locationQuery);
-  url.searchParams.set("results_per_page", String(resultsPerPage));
-  url.searchParams.set("content-type", "application/json");
-
-  const response = await fetch(url.toString());
-
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(8_000) });
   if (!response.ok) {
     console.warn("Adzuna search failed:", response.status);
-    return [];
+    throw new Error("Adzuna request failed");
   }
 
   const data: unknown = await response.json();
-  return isRecord(data) && Array.isArray(data.results) ? data.results.filter(isAdzunaJob) : [];
-}
-
-function isAdzunaJob(value: unknown): value is AdzunaJob {
-  if (!isRecord(value)) return false;
-
-  const { title, description, redirect_url, created, salary_min, salary_max, category, company, location } = value;
-  return (
-    [title, description, redirect_url, created].every(isOptionalString) &&
-    [salary_min, salary_max].every((salary) => salary == null || typeof salary === "number" && Number.isFinite(salary)) &&
-    (category == null || isRecord(category) && isOptionalString(category.label)) &&
-    (company == null || isRecord(company) && isOptionalString(company.display_name)) &&
-    (location == null || isRecord(location) && isOptionalString(location.display_name))
-  );
-}
-
-function isOptionalString(value: unknown): value is string | null | undefined {
-  return value == null || typeof value === "string";
-}
-
-function dedupeJobs(jobs: AdzunaJob[]): AdzunaJob[] {
-  const seen = new Set<string>();
-  const result: AdzunaJob[] = [];
-
-  for (const job of jobs) {
-    const key = [
-      normalizeForDedupe(job.title || ""),
-      normalizeForDedupe(job.company?.display_name || ""),
-      normalizeForDedupe(job.location?.display_name || ""),
-    ].join(" | ");
-
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(job);
-    }
-  }
-
-  return result;
-}
-
-function normalizeForDedupe(value: string): string {
-  return value.toLowerCase().replace(/[^\w\s]/g, "").replace(/\s+/g, " ").trim();
-}
-
-function scoreJob(
-  job: AdzunaJob,
-  context: {
-    resumeSkills: string[];
-    targetTitles: string[];
-    seniority: "entry" | "mid" | "senior";
-    preferredLocation: string;
-    remoteOnly: boolean;
-  }
-): number {
-  const title = (job.title || "").toLowerCase();
-  const description = (job.description || "").toLowerCase();
-  const company = (job.company?.display_name || "").toLowerCase();
-  const location = (job.location?.display_name || "").toLowerCase();
-
-  let titleScore = 0;
-  let seniorityScore = 0;
-  let skillsScore = 0;
-  let locationScore = 0;
-  let qualityScore = 0;
-
-  for (const targetTitle of context.targetTitles) {
-    const target = targetTitle.toLowerCase();
-
-    if (title === target) {
-      titleScore = Math.max(titleScore, 30);
-    } else if (title.includes(target)) {
-      titleScore = Math.max(titleScore, 24);
-    } else {
-      const overlap = tokenOverlap(title, target);
-      if (overlap >= 0.75) titleScore = Math.max(titleScore, 18);
-      else if (overlap >= 0.5) titleScore = Math.max(titleScore, 12);
-      else if (isAdjacentTitle(title, target)) titleScore = Math.max(titleScore, 8);
-    }
-  }
-
-  const seniorityText = `${title} ${description}`;
-
-  if (context.seniority === "entry") {
-    if (/\b(junior|jr\b|entry level|associate|new grad|graduate)\b/.test(seniorityText)) {
-      seniorityScore += 20;
-    }
-    if (/\b(mid level|2\+ years|3\+ years)\b/.test(seniorityText)) {
-      seniorityScore += 6;
-    }
-    if (/\b(senior|staff|lead|principal|director|manager|architect)\b/.test(seniorityText)) {
-      seniorityScore -= 25;
-    }
-    if (/\b(5\+ years|7\+ years|8\+ years|10\+ years)\b/.test(seniorityText)) {
-      seniorityScore -= 20;
-    }
-  }
-
-  if (context.seniority === "mid") {
-    if (/\b(mid level|3\+ years|4\+ years|5\+ years)\b/.test(seniorityText)) {
-      seniorityScore += 16;
-    }
-    if (/\b(junior|jr\b|entry level|intern|new grad)\b/.test(seniorityText)) {
-      seniorityScore -= 12;
-    }
-    if (/\b(staff|principal|director)\b/.test(seniorityText)) {
-      seniorityScore -= 10;
-    }
-  }
-
-  if (context.seniority === "senior") {
-    if (/\b(senior|staff|lead|principal|architect)\b/.test(seniorityText)) {
-      seniorityScore += 20;
-    }
-    if (/\b(7\+ years|8\+ years|10\+ years)\b/.test(seniorityText)) {
-      seniorityScore += 10;
-    }
-    if (/\b(junior|jr\b|entry level|intern|new grad)\b/.test(seniorityText)) {
-      seniorityScore -= 25;
-    }
-  }
-
-  const coreSkills = [
-    "python", "javascript", "typescript", "react", "node", "sql", "aws", "docker",
-    "machine learning", "ai", "llm", "rag", "fastapi", "tensorflow", "pytorch", "scikit-learn",
-  ];
-
-  const secondarySkills = [
-    "tailwind", "mongodb", "postgres", "firebase", "supabase", "vercel", "git",
-    "linux", "opencv", "mediapipe", "xgboost", "pandas", "numpy",
-  ];
-
-  let matchedCore = 0;
-  let matchedSecondary = 0;
-
-  for (const skill of context.resumeSkills) {
-    const s = skill.toLowerCase();
-    if (!description.includes(s)) continue;
-
-    if (coreSkills.includes(s)) matchedCore += 1;
-    else if (secondarySkills.includes(s)) matchedSecondary += 1;
-    else matchedSecondary += 1;
-  }
-
-  skillsScore += matchedCore * 4;
-  skillsScore += matchedSecondary * 2;
-
-  if (context.resumeSkills.length > 0 && matchedCore === 0) {
-    skillsScore -= 10;
-  }
-
-  const preferred = context.preferredLocation.toLowerCase();
-  const normalizedLocation = location.toLowerCase();
-
-  if (context.remoteOnly) {
-    if (normalizedLocation.includes("remote")) locationScore += 12;
-    else locationScore -= 10;
-  } else {
-    if (preferred && normalizedLocation.includes(preferred)) {
-      locationScore += 12;
-    } else if (
-      preferred &&
-      preferred.split(",").some((part) => {
-        const p = part.trim();
-        return p.length > 2 && normalizedLocation.includes(p);
-      })
-    ) {
-      locationScore += 8;
-    } else if (normalizedLocation.includes("remote")) {
-      locationScore += 6;
-    } else if (isNearbyLocation(normalizedLocation, preferred)) {
-      locationScore += 5;
-    } else {
-      locationScore -= 4;
-    }
-  }
-
-  if ((job.salary_min ?? 0) > 0 || (job.salary_max ?? 0) > 0) qualityScore += 2;
-  if (company.trim().length > 1) qualityScore += 2;
-  if ((job.description || "").length > 400) qualityScore += 2;
-  if (looksSpammy(description)) qualityScore -= 8;
-
-  return titleScore + seniorityScore + skillsScore + locationScore + qualityScore;
-}
-
-function quickFit(
-  job: AdzunaJob,
-  context: {
-    resumeSkills: string[];
-    targetTitles: string[];
-    seniority: "entry" | "mid" | "senior";
-    preferredLocation: string;
-    remoteOnly: boolean;
-  }
-): {
-  fitScore: number;
-  reasons: string[];
-  gaps: string[];
-  recommendation: "apply" | "maybe" | "skip";
-} {
-  const rawScore = scoreJob(job, context);
-  const title = (job.title || "").toLowerCase();
-  const description = (job.description || "").toLowerCase();
-  const location = (job.location?.display_name || "").toLowerCase();
-
-  const reasons: string[] = [];
-  const gaps: string[] = [];
-
-  const strongTitleMatch = context.targetTitles.some((t) => {
-    const target = t.toLowerCase();
-    return (
-      title.includes(target) ||
-      tokenOverlap(title, target) >= 0.6 ||
-      isAdjacentTitle(title, target)
-    );
+  if (!isRecord(data) || !Array.isArray(data.results)) throw new Error("Invalid Adzuna response");
+  return data.results.flatMap((row: unknown) => {
+    const listing = normalizeListing(row);
+    return listing ? [listing] : [];
   });
+}
 
-  if (strongTitleMatch) reasons.push("Title aligns closely with your target roles");
+function normalizeListing(value: unknown) {
+  if (!isRecord(value)) return null;
+  const id = typeof value.id === "number" && Number.isSafeInteger(value.id) ? String(value.id) : value.id;
+  if (typeof id !== "string" || !id.trim() || id.length > 200) return null;
 
-  const matchedSkills = context.resumeSkills.filter((skill) =>
-    description.includes(skill.toLowerCase())
-  );
-
-  if (matchedSkills.length >= 3) {
-    reasons.push(`Strong overlap with skills like ${matchedSkills.slice(0, 3).join(", ")}`);
-  } else if (matchedSkills.length >= 1) {
-    reasons.push(`Some direct overlap with ${matchedSkills.slice(0, 2).join(", ")}`);
-  }
-
-  if (context.remoteOnly && location.includes("remote")) {
-    reasons.push("Matches your remote preference");
-  } else if (
-    !context.remoteOnly &&
-    context.preferredLocation &&
-    location.includes(context.preferredLocation.toLowerCase())
-  ) {
-    reasons.push("Matches your preferred location");
-  }
-
-  const seniorityText = `${title} ${description}`;
-
-  if (
-    context.seniority === "entry" &&
-    /\b(senior|staff|lead|principal|director|manager|architect)\b/.test(seniorityText)
-  ) {
-    gaps.push("This role may be too senior");
-  }
-
-  if (
-    context.seniority === "mid" &&
-    /\b(staff|principal|director)\b/.test(seniorityText)
-  ) {
-    gaps.push("This role may be slightly above your current level");
-  }
-
-  if (
-    context.seniority === "senior" &&
-    /\b(junior|jr\b|entry level|intern|new grad)\b/.test(seniorityText)
-  ) {
-    gaps.push("This role may be below your experience level");
-  }
-
-  const missingCore = [
-    "python", "javascript", "typescript", "react", "node", "sql",
-    "aws", "docker", "machine learning", "llm", "rag",
-  ].filter(
-    (skill) =>
-      description.includes(skill) &&
-      !context.resumeSkills.map((s) => s.toLowerCase()).includes(skill)
-  );
-
-  if (missingCore.length >= 2) {
-    gaps.push(`Missing skills like ${missingCore.slice(0, 3).join(", ")}`);
-  }
-
-  // Hard disqualifiers
-  const hardDisqualifiers = [
-    "security clearance",
-    "secret clearance",
-    "top secret",
-    "ts/sci",
-    "dod clearance",
-    "government clearance",
-  ];
-
-  const hasHardDisqualifier = hardDisqualifiers.some((d) =>
-    description.includes(d)
-  );
-
-  if (hasHardDisqualifier) {
-    gaps.push("Requires security clearance — I don't have this");
-  }
-
-  while (reasons.length < 2) {
-    if (!reasons.includes("Relevant engineering background")) {
-      reasons.push("Relevant engineering background");
-    } else {
-      break;
-    }
-  }
-
-  const fitScore = Math.max(0, Math.min(100, Math.round(50 + rawScore)));
-
-  let recommendation: "apply" | "maybe" | "skip" = "maybe";
-
-  if (fitScore >= 85 && gaps.length === 0) {
-    recommendation = "apply";
-  } else if (fitScore >= 75 && gaps.length <= 1) {
-    recommendation = "apply";
-  } else if (fitScore >= 65) {
-    recommendation = "maybe";
-  } else {
-    recommendation = "skip";
-  }
-
-  if (gaps.some((g) => g.toLowerCase().includes("too senior")) && fitScore < 80) {
-    recommendation = "skip";
-  }
-
-  if (gaps.some((g) => g.toLowerCase().includes("security clearance"))) {
-    recommendation = "skip";
-  }
-
+  const title = stringField(value.title, 300) || "Untitled Role";
+  const company = isRecord(value.company) ? stringField(value.company.display_name, 300) : "";
+  const location = isRecord(value.location) ? stringField(value.location.display_name, 300) : "";
+  const area = isRecord(value.location) && isStringArray(value.location.area) ? value.location.area.slice(0, 10) : [];
+  const description = stringField(value.description, 12000);
+  const created = typeof value.created === "string" ? Date.parse(value.created) : NaN;
+  const numeric = (field: unknown) => typeof field === "number" && Number.isFinite(field) ? field : null;
   return {
-    fitScore,
-    reasons: reasons.slice(0, 2),
-    gaps: gaps.slice(0, 2),
-    recommendation,
+    externalId: id, title, company: company || "Unknown Company", location: location || "Unknown Location", area,
+    description, url: stringField(value.redirect_url, 2000),
+    salaryMin: numeric(value.salary_min), salaryMax: numeric(value.salary_max), source: "Adzuna",
+    postedDate: Number.isFinite(created) ? new Date(created).toISOString() : null,
+    category: isRecord(value.category) ? stringField(value.category.label, 200) || null : null,
+    workplace: workplaceFor(title, location, description),
   };
 }
 
-function tokenOverlap(a: string, b: string): number {
-  const aTokens = new Set(a.split(/\W+/).filter(Boolean));
-  const bTokens = new Set(b.split(/\W+/).filter(Boolean));
-
-  if (aTokens.size === 0 || bTokens.size === 0) return 0;
-
-  let overlap = 0;
-  for (const token of aTokens) {
-    if (bTokens.has(token)) overlap += 1;
-  }
-
-  return overlap / Math.max(aTokens.size, bTokens.size);
+function stringField(value: unknown, size: number) {
+  return typeof value === "string" ? value.trim().slice(0, size) : "";
 }
 
-function isAdjacentTitle(jobTitle: string, targetTitle: string): boolean {
-  const adjacencyMap: Record<string, string[]> = {
-    "software engineer": ["full stack engineer", "backend engineer", "frontend engineer", "software developer"],
-    "full stack engineer": ["software engineer", "backend engineer", "frontend engineer", "full stack developer"],
-    "backend engineer": ["software engineer", "platform engineer", "python developer"],
-    "frontend engineer": ["react developer", "ui engineer", "software engineer"],
-    "ai engineer": ["machine learning engineer", "applied ai engineer", "python developer"],
-    "machine learning engineer": ["ai engineer", "applied ai engineer", "data scientist"],
-  };
-
-  for (const [base, related] of Object.entries(adjacencyMap)) {
-    if (targetTitle.includes(base) && related.some((relatedTitle) => jobTitle.includes(relatedTitle))) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function isNearbyLocation(jobLocation: string, preferredLocation: string): boolean {
-  if (!preferredLocation) return false;
-
-  const pairs = [
-    ["los angeles", "california"],
-    ["marina del rey", "los angeles"],
-    ["santa monica", "los angeles"],
-    ["new york city", "new york"],
-    ["san francisco", "california"],
-  ];
-
-  return pairs.some(
-    ([a, b]) =>
-      (preferredLocation.includes(a) && jobLocation.includes(b)) ||
-      (preferredLocation.includes(b) && jobLocation.includes(a))
-  );
-}
-
-function looksSpammy(description: string): boolean {
-  return (
-    description.length < 120 ||
-    /click here|limited time|urgent hiring|weekly payout|no experience needed/i.test(description)
-  );
+function dedupeListings<T extends { externalId: string }>(listings: T[]): T[] {
+  const seen = new Set<string>();
+  return listings.filter(({ externalId }) => {
+    if (seen.has(externalId)) return false;
+    seen.add(externalId);
+    return true;
+  });
 }

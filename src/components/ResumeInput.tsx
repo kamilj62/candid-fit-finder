@@ -1,107 +1,88 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Search } from "lucide-react";
+import type { Tables } from "@/integrations/supabase/types";
+import { resumeLabel } from "@/features/agent/data";
+import { Field, selectClass } from "@/features/agent/presentation";
 
-interface ResumeInputProps {
-  onSubmit: (
-    resume: string,
-    preferredLocation: string,
-    searchMode: "both" | "remote" | "nearby"
-  ) => void;
-  isLoading: boolean;
+type Profile = Tables<"candidate_profiles">;
+export interface SearchOptions {
+  resumeText: string;
+  resumeId?: string;
+  location: string;
+  searchMode: Profile["search_mode"];
+  targetTitles: string[];
+  seniority: Profile["experience_level"];
 }
 
-const ResumeInput = ({ onSubmit, isLoading }: ResumeInputProps) => {
-  const [resume, setResume] = useState("");
-  const [preferredLocation, setPreferredLocation] = useState("");
-  const [searchMode, setSearchMode] = useState<"both" | "remote" | "nearby">("both");
+export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
+  onSubmit: (options: SearchOptions) => void;
+  isLoading: boolean;
+  profile: Profile | null;
+  resumes: Tables<"resumes">[];
+}) {
+  const [resumeId, setResumeId] = useState("");
+  const [paste, setPaste] = useState("");
+  const [location, setLocation] = useState(profile?.preferred_location ?? "");
+  const [titles, setTitles] = useState(profile?.preferred_titles.join(", ") ?? "");
+  const [seniority, setSeniority] = useState<Profile["experience_level"]>(profile?.experience_level ?? null);
+  const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(profile?.search_mode ?? "both");
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (resume.trim()) {
-      onSubmit(resume.trim(), preferredLocation.trim(), searchMode);
-    }
-  };
+  const originals = resumes.filter((item) => item.resume_text.trim());
+  const selectedResume = originals.find((item) => item.id === resumeId);
+  const resumeText = selectedResume?.resume_text ?? paste.trim();
+  const missingLocation = searchMode === "nearby" && !location.trim();
 
-  const isRemoteOnly = searchMode === "remote";
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!resumeText || missingLocation) return;
+    onSubmit({
+      resumeText, resumeId: selectedResume?.id, location: location.trim(), searchMode, seniority,
+      targetTitles: titles.split(",").map((title) => title.trim()).filter(Boolean).slice(0, 3),
+    });
+  }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      <div className="space-y-2">
-        <label className="block font-mono text-sm font-medium text-primary">
-          Preferred Location
-        </label>
-        <Input
-          value={preferredLocation}
-          onChange={(e) => setPreferredLocation(e.target.value)}
-          placeholder={
-            isRemoteOnly
-              ? "Not needed for remote-only search"
-              : "City, State (example: Los Angeles, CA)"
-          }
-          disabled={isRemoteOnly}
-          className="bg-card border-border font-body text-sm text-foreground placeholder:text-muted-foreground disabled:opacity-50"
-        />
-        <p className="text-xs text-muted-foreground">
-          {isRemoteOnly
-            ? "Remote-only search ignores location."
-            : "Used to rank nearby and location-relevant jobs."}
-        </p>
+    <form onSubmit={submit} className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Search mode">
+          <select className={selectClass} value={searchMode} onChange={(event) => setSearchMode(event.target.value as Profile["search_mode"])}>
+            <option value="both">Remote and nearby</option><option value="remote">Remote only</option>
+            <option value="nearby">Nearby only</option>
+          </select>
+        </Field>
+        <Field label="Preferred location">
+          <Input value={location} maxLength={160} onChange={(event) => setLocation(event.target.value)}
+            placeholder="City, State" disabled={searchMode === "remote"} required={searchMode === "nearby"} />
+        </Field>
+        <Field label="Target titles (up to three, comma-separated)">
+          <Input value={titles} maxLength={320} onChange={(event) => setTitles(event.target.value)} placeholder="Infer from résumé" />
+        </Field>
+        <Field label="Experience level">
+          <select className={selectClass} value={seniority ?? ""} onChange={(event) => setSeniority((event.target.value || null) as Profile["experience_level"])}>
+            <option value="">Infer from résumé</option><option value="entry">Entry</option>
+            <option value="mid">Mid-level</option><option value="senior">Senior</option>
+          </select>
+        </Field>
       </div>
-
-      <div className="space-y-2">
-        <label className="block font-mono text-sm font-medium text-primary">
-          Search Type
-        </label>
-        <select
-          value={searchMode}
-          onChange={(e) => setSearchMode(e.target.value as "both" | "remote" | "nearby")}
-          className="w-full h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground"
-        >
-          <option value="both">Remote + Near me</option>
-          <option value="remote">Remote only</option>
-          <option value="nearby">Near me only</option>
+      <Field label="Résumé source">
+        <select className={selectClass} value={resumeId} onChange={(event) => setResumeId(event.target.value)}>
+          <option value="">Paste résumé text</option>
+          {originals.map((item) => <option key={item.id} value={item.id}>{resumeLabel(item)}</option>)}
         </select>
-      </div>
-
-      <div className="space-y-2">
-        <label className="block font-mono text-sm font-medium text-primary">
-          Your Resume / Background
-        </label>
-        <Textarea
-          value={resume}
-          onChange={(e) => setResume(e.target.value)}
-          placeholder="Paste your resume, LinkedIn summary, or describe your skills and experience..."
-          className="min-h-[200px] bg-card border-border font-body text-sm text-foreground placeholder:text-muted-foreground resize-y"
-          required
-        />
-        <p className="text-xs text-muted-foreground">
-          The app uses this to infer likely roles, seniority, skills, and fit.
-        </p>
-      </div>
-
-      <Button
-        type="submit"
-        disabled={isLoading || !resume.trim()}
-        className="w-full font-mono text-sm font-semibold"
-        size="lg"
-      >
-        {isLoading ? (
-          <>
-            <Loader2 className="animate-spin h-4 w-4" />
-            Searching for Jobs...
-          </>
-        ) : (
-          <>
-            <Search className="h-4 w-4" />
-            Find Matching Jobs
-          </>
-        )}
+      </Field>
+      {!selectedResume && (
+        <Field label="Résumé or background">
+          <Textarea value={paste} maxLength={20000} required className="min-h-40"
+            placeholder="Paste your résumé, professional summary, or verified skills and experience."
+            onChange={(event) => setPaste(event.target.value)} />
+        </Field>
+      )}
+      <Button type="submit" size="lg" disabled={isLoading || !resumeText || missingLocation} className="w-full">
+        {isLoading ? <><Loader2 className="animate-spin" />Searching for jobs…</> : <><Search />Find matching jobs</>}
       </Button>
     </form>
   );
-};
-
-export default ResumeInput;
+}
