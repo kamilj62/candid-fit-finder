@@ -197,21 +197,178 @@ describe("search-jobs", () => {
     });
   });
 
+  it("keeps an explicitly selected Software Engineer title eligible alone and beside other titles", async () => {
+    mockAdzunaCredentials();
+    const sharedSoftwareListing = { ...sampleListing, id: "software-title-match" };
+    const configureSameFixtures = () => providerFetch.mockImplementation(async (input) => {
+      const title = new URL(String(input)).searchParams.get("what");
+      if (title === "Software Engineer") return Response.json({ results: [sharedSoftwareListing] });
+      if (title === "AI/ML Engineer") return Response.json({ results: [] });
+      if (title === "Python Developer") throw new Error("synthetic title-specific provider failure");
+      throw new Error(`Unexpected synthetic title: ${title}`);
+    });
+    const resumeText = "Python, React, machine learning, and verified software project experience.";
+
+    configureSameFixtures();
+    const aloneResponse = await post(searchJobs, {
+      resumeText, targetTitles: ["Software Engineer"], searchMode: "remote",
+    });
+    const alone = await aloneResponse.json();
+    expect(alone.jobs.map((job: { externalId: string }) => job.externalId)).toEqual(["software-title-match"]);
+    expect(alone.meta.titleSearches).toEqual([expect.objectContaining({ title: "Software Engineer", status: "succeeded" })]);
+
+    providerFetch.mockReset();
+    configureSameFixtures();
+    const combinedResponse = await post(searchJobs, {
+      resumeText, targetTitles: ["AI/ML Engineer", "Python Developer", "Software Engineer"], searchMode: "remote",
+    });
+    const combined = await combinedResponse.json();
+    expect(combined.jobs.map((job: { externalId: string }) => job.externalId)).toEqual(["software-title-match"]);
+    expect(providerFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("what"))).toEqual([
+      "AI/ML Engineer", "Python Developer", "Software Engineer",
+    ]);
+    expect(combined.meta.titleSearches).toEqual([
+      expect.objectContaining({ title: "AI/ML Engineer", status: "no_results" }),
+      expect.objectContaining({ title: "Python Developer", status: "failed" }),
+      expect.objectContaining({ title: "Software Engineer", status: "succeeded", eligibleResults: 1 }),
+    ]);
+  });
+
+  it("keeps a generic Software Engineer title eligible for entry-level search unless seniority is explicit", async () => {
+    mockAdzunaCredentials();
+    let listingTitle = "Software Engineer";
+    providerFetch.mockImplementation(async () => Response.json({ results: [{
+      ...sampleListing,
+      id: listingTitle === "Senior Software Engineer" ? "senior-role" : "generic-role",
+      title: listingTitle,
+      description: "Required: Python. Build and maintain reliable software.",
+    }] }));
+
+    const generic = await (await post(searchJobs, {
+      resumeText: "Python developer.", targetTitles: ["Software Engineer"], seniority: "entry", searchMode: "remote",
+    })).json();
+    expect(generic.jobs).toContainEqual(expect.objectContaining({ externalId: "generic-role", recommendation: "maybe" }));
+    expect(generic.meta.titleSearches).toContainEqual(expect.objectContaining({ title: "Software Engineer", status: "succeeded" }));
+
+    listingTitle = "Senior Software Engineer";
+    const senior = await (await post(searchJobs, {
+      resumeText: "Python developer.", targetTitles: ["Software Engineer"], seniority: "entry", searchMode: "remote",
+    })).json();
+    expect(senior.jobs).toContainEqual(expect.objectContaining({ externalId: "senior-role", recommendation: "skip" }));
+  });
+
+  it("reports titles not searched when all per-title reservations are blocked by shared budgets", async () => {
+    mockAdzunaCredentials();
+    providerBudgetDecision = { allowed: false, reason: "budget_exhausted", retry_after: 120 };
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Software Engineer", "Python Developer"], searchMode: "remote",
+    });
+    expect(response.status).toBe(429);
+    const data = await response.json();
+    expect(data.meta.titleSearches).toEqual([
+      expect.objectContaining({ title: "Software Engineer", status: "not_searched", notSearchedReason: "shared_budget" }),
+      expect.objectContaining({ title: "Python Developer", status: "not_searched", notSearchedReason: "shared_budget" }),
+    ]);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("uses one metro-centered query per scope and title, retaining verified and coordinate-unknown results", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const title = url.searchParams.get("what");
+      const where = url.searchParams.get("where");
+      if (!["AI/ML Engineer", "Python Developer", "Software Engineer"].includes(title ?? "")) throw new Error("Unexpected title query");
+      if (title !== "Software Engineer") return Response.json({ results: [] });
+      if (where === "remote") return Response.json({ results: [{
+        ...sampleListing, id: "remote-software-role", location: { display_name: "Remote" },
+      }] });
+      if (where === "Los Angeles, CA") return Response.json({ results: [
+        { ...sampleListing, id: "nearby-software-role", latitude: 34.0211, longitude: -118.3965, location: { display_name: "Culver City, California" } },
+        { ...sampleListing, id: "outside-radius-role", latitude: 33.8366, longitude: -117.9143, location: { display_name: "Anaheim, California" } },
+        { ...sampleListing, id: "unknown-distance-role", location: { display_name: "Los Angeles County, CA" } },
+      ] });
+      throw new Error("Unexpected location query");
+    });
+    const response = await post(searchJobs, {
+      resumeText: "Python, React, machine learning.", targetTitles: ["AI/ML Engineer", "Python Developer", "Software Engineer"],
+      location: "Marina del Rey, CA", radiusMiles: 25, searchMode: "both",
+    });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual([
+      "nearby-software-role", "remote-software-role", "unknown-distance-role",
+    ]);
+    expect(data.jobs).toContainEqual(expect.objectContaining({ externalId: "nearby-software-role", locationDistanceStatus: "verified" }));
+    expect(data.jobs).toContainEqual(expect.objectContaining({ externalId: "unknown-distance-role", locationDistanceStatus: "unknown" }));
+    expect(data.jobs).not.toContainEqual(expect.objectContaining({ externalId: "outside-radius-role" }));
+    expect(data.meta.location).toMatchObject({
+      original: "Marina del Rey, CA", providerLocation: "Los Angeles, CA", radiusMiles: 25,
+      unknownDistanceResults: 1, verifiedDistanceResults: 1,
+    });
+    expect(data.meta.titleSearches).toEqual([
+      expect.objectContaining({ title: "AI/ML Engineer", status: "no_results" }),
+      expect.objectContaining({ title: "Python Developer", status: "no_results" }),
+      expect.objectContaining({ title: "Software Engineer", status: "succeeded", eligibleResults: 3 }),
+    ]);
+    expect(providerFetch).toHaveBeenCalledTimes(6);
+    expect(providerFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("where"))).toEqual([
+      "Los Angeles, CA", "remote", "Los Angeles, CA", "remote", "Los Angeles, CA", "remote",
+    ]);
+    expect(providerFetch.mock.calls.filter(([input]) => new URL(String(input)).searchParams.get("where") === "Los Angeles, CA")
+      .map(([input]) => new URL(String(input)).searchParams.get("distance"))).toEqual(["62", "62", "62"]);
+    expect(providerFetch.mock.calls.filter(([input]) => new URL(String(input)).searchParams.get("where") === "Los Angeles, CA")
+      .every(([input]) => new URL(String(input)).searchParams.get("distance") !== null)).toBe(true);
+  });
+
+  it("keeps unknown-distance nearby results but does not award them a proximity scoring bonus", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [
+      { ...sampleListing, id: "verified-distance", latitude: 34.0211, longitude: -118.3965, location: { display_name: "Culver City, California" } },
+      { ...sampleListing, id: "unverified-distance", location: { display_name: "Los Angeles County, CA" } },
+    ] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python developer.", targetTitles: ["Software Engineer"], location: "Marina del Rey, CA",
+      radiusMiles: 25, seniority: "entry", searchMode: "nearby",
+    });
+    const data = await response.json();
+    const verified = data.jobs.find((job: { externalId: string }) => job.externalId === "verified-distance");
+    const unknown = data.jobs.find((job: { externalId: string }) => job.externalId === "unverified-distance");
+    expect(verified.locationDistanceStatus).toBe("verified");
+    expect(unknown.locationDistanceStatus).toBe("unknown");
+    expect(unknown.uncertainties.join(" ")).toContain("distance could not be independently verified");
+    expect(verified.fitScore - unknown.fitScore).toBe(8);
+  });
+
+  it("uses exactly one nearby metro query per selected title with no redundant fallback phase", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python, React, machine learning.",
+      targetTitles: ["AI/ML Engineer", "Python Developer", "Software Engineer"],
+      location: "Marina del Rey, CA", radiusMiles: 25, searchMode: "nearby",
+    });
+    const data = await response.json();
+    expect(data.jobs).toEqual([]);
+    expect(providerFetch).toHaveBeenCalledTimes(3);
+    expect(providerFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("what"))).toEqual([
+      "AI/ML Engineer", "Python Developer", "Software Engineer",
+    ]);
+    expect(providerFetch.mock.calls.every(([input]) => new URL(String(input)).searchParams.get("where") === "Los Angeles, CA")).toBe(true);
+    expect(data.meta.titleSearches.every((item: { status: string }) => item.status === "no_results")).toBe(true);
+  });
+
   it("merges repeated external IDs across searches and preserves distinct listings at the same employer", async () => {
     mockAdzunaCredentials();
-    providerFetch
-      .mockResolvedValueOnce(Response.json({ results: [sampleListing] }))
-      .mockResolvedValueOnce(Response.json({
-        results: [
-          { ...sampleListing, title: " software engineer! ", company: { display_name: "EXAMPLE  Labs" }, redirect_url: "https://jobs.example.test/duplicate" },
-          { ...sampleListing, id: "adzuna-example-2", location: { display_name: "Austin" }, redirect_url: "https://jobs.example.test/austin" },
-          null,
-          { title: 42 },
-        ],
-      }));
-    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    providerFetch.mockImplementation(async () => Response.json({ results: [
+      { ...sampleListing, location: { display_name: "Austin, Texas", area: ["US", "Texas", "Austin"] } },
+      { ...sampleListing, title: " software engineer! ", company: { display_name: "EXAMPLE  Labs" }, location: { display_name: "Austin, Texas", area: ["US", "Texas", "Austin"] }, redirect_url: "https://jobs.example.test/duplicate" },
+      { ...sampleListing, id: "adzuna-example-2", location: { display_name: "Austin, Texas", area: ["US", "Texas", "Austin"] }, redirect_url: "https://jobs.example.test/austin" },
+      null,
+      { title: 42 },
+    ] }));
 
-    const response = await post(searchJobs, { resumeText: "Python", location: "Austin" });
+    const response = await post(searchJobs, { resumeText: "Python", targetTitles: ["Cloud Engineer"], location: "Austin, TX", searchMode: "nearby" });
     const data = await response.json();
 
     expect(data.meta).toMatchObject({ totalFetched: 3, totalDeduped: 2 });
@@ -287,7 +444,10 @@ describe("search-jobs", () => {
       .mockRejectedValueOnce(new Error("https://provider.example.test?app_key=fixture-app-key"))
       .mockImplementation(async () => Response.json({ results: [sampleListing] }));
 
-    const response = await post(searchJobs, { resumeText: "Python" });
+    const response = await post(searchJobs, {
+      resumeText: "Python", searchMode: "remote",
+      targetTitles: ["Data Analyst", "Data Engineer", "QA Engineer"],
+    });
     expect(response.status).toBe(200);
     expect(response.headers.get("Retry-After")).toBe("60");
     expect(await response.json()).toMatchObject({ jobs: [{ externalId: sampleListing.id }], meta: { failedQueries: 2 } });
@@ -405,6 +565,15 @@ describe("search-jobs", () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it("explains that a monthly shared provider budget can block a search", async () => {
+    mockAdzunaCredentials();
+    providerBudgetDecision = { allowed: false, reason: "budget_exhausted", budget_window: "month", retry_after: 120 };
+    const response = await post(searchJobs, { resumeText: "Synthetic Python experience", targetTitles: ["Data Analyst"], searchMode: "remote" });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("monthly request budget") });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("fails closed when the database provider-budget reservation is unavailable", async () => {
     mockAdzunaCredentials();
     providerBudgetRpcFails = true;
@@ -445,8 +614,8 @@ describe("search-jobs", () => {
 
   it.each([
     ["remote", ["adzuna-example-1"]],
-    ["nearby", ["local"]],
-    ["both", ["adzuna-example-1", "local"]],
+    ["nearby", ["local", "other", "unknown"]],
+    ["both", ["adzuna-example-1", "local", "other", "unknown"]],
   ])("filters %s matches by listing evidence and requested city", async (mode, ids) => {
     mockAdzunaCredentials();
     providerFetch.mockImplementation(async () => Response.json({ results: [
@@ -462,7 +631,50 @@ describe("search-jobs", () => {
     const data = await response.json();
     expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual(ids);
     expect(data.meta).toMatchObject({ seniority: "senior", inferredTitles: ["Cloud Engineer"] });
-    expect(providerFetch).toHaveBeenCalledTimes(mode === "remote" ? 1 : 2);
+    expect(providerFetch).toHaveBeenCalledTimes(mode === "both" ? 2 : 1);
+  });
+
+  it("uses direct provider geography for unmapped locations without guessing a metro", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Cloud Engineer"], location: "Springfield, IL",
+      searchMode: "nearby", radiusMiles: 25,
+    });
+    const data = await response.json();
+    expect(data.meta.location).toMatchObject({ original: "Springfield, IL", providerLocation: "Springfield, IL" });
+    expect(new URL(String(providerFetch.mock.calls[0][0])).searchParams.get("distance")).toBe("41");
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires a state or region instead of guessing an unqualified nearby city", async () => {
+    mockAdzunaCredentials();
+    const response = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Cloud Engineer"], location: "Springfield",
+      searchMode: "nearby", radiusMiles: 25,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "Add a state or region to clarify this nearby location" });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("sends the selected radius to Adzuna and leaves remote searches unbounded by location", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    const nearbyResponse = await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Cloud Engineer"], location: "Marina del Rey, CA",
+      searchMode: "nearby", radiusMiles: 10,
+    });
+    const nearbyUrl = new URL(String(providerFetch.mock.calls[0][0]));
+    expect(nearbyUrl.searchParams.get("where")).toBe("Los Angeles, CA");
+    expect(Number(nearbyUrl.searchParams.get("distance"))).toBeGreaterThan(17);
+    expect((await nearbyResponse.json()).meta.location.radiusMiles).toBe(10);
+
+    providerFetch.mockClear();
+    await post(searchJobs, { resumeText: "Python", targetTitles: ["Cloud Engineer"], searchMode: "remote", radiusMiles: 50 });
+    const remoteUrl = new URL(String(providerFetch.mock.calls[0][0]));
+    expect(remoteUrl.searchParams.get("where")).toBe("remote");
+    expect(remoteUrl.searchParams.has("distance")).toBe(false);
   });
 
   it("reuses the same persisted ID and suppresses dismissed results", async () => {
@@ -506,7 +718,7 @@ describe("search-jobs", () => {
     const requestUrls = providerFetch.mock.calls.map(([input]) => String(input));
     expect(requestUrls.length).toBeGreaterThan(0);
     expect(requestUrls.every((url) => !url.includes(privateMarker) && !url.includes("3 years of experience"))).toBe(true);
-    expect(requestUrls.every((url) => ["Software Engineer", "Full Stack Engineer", "Backend Engineer"].includes(new URL(url).searchParams.get("what") ?? ""))).toBe(true);
+    expect(requestUrls.map((url) => new URL(url).searchParams.get("what"))).toEqual(["Software Engineer"]);
   });
 });
 

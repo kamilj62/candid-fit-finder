@@ -17,6 +17,7 @@ function parseRequest(body: unknown): AgentRequest | null {
     resumeId,
     targetTitles,
     location,
+    radiusMiles,
     searchMode,
     seniority,
   } = body;
@@ -34,6 +35,7 @@ function parseRequest(body: unknown): AgentRequest | null {
     ) ||
     typeof location !== "string" ||
     location.length > 200 ||
+    (radiusMiles !== undefined && radiusMiles !== 10 && radiusMiles !== 25 && radiusMiles !== 50) ||
     (
       searchMode !== "remote" &&
       searchMode !== "nearby" &&
@@ -61,6 +63,7 @@ function parseRequest(body: unknown): AgentRequest | null {
       ),
     ],
     location: location.trim(),
+    radiusMiles: radiusMiles === undefined ? 25 : radiusMiles,
     searchMode,
     seniority,
   };

@@ -17,6 +17,7 @@ export interface Job {
   id?: string;
   externalId?: string;
   workplace?: string;
+  locationDistanceStatus?: "verified" | "unknown";
   status?: "discovered" | "saved" | "dismissed";
   uncertainties?: string[];
   descriptionIncomplete?: boolean;
@@ -159,6 +160,8 @@ const JobCard = ({
               <MapPin className="h-3 w-3" />
               {job.location}
             </span>
+            {job.locationDistanceStatus === "verified" && <span>Within radius of the selected community reference point · straight-line</span>}
+            {job.locationDistanceStatus === "unknown" && <span className="font-medium text-amber-800">Distance unknown · verify listing location</span>}
             {job.workplace && job.workplace !== "unknown" && (
               <span className="capitalize">{job.workplace === "onsite" ? "On-site" : job.workplace}</span>
             )}

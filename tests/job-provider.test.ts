@@ -14,10 +14,11 @@ const listing = {
 
 describe("job provider foundation", () => {
   it("normalizes provider records with attribution, listing URLs, dates, and excerpt completeness", () => {
-    expect(normalizeAdzunaListing({ ...listing, description: "C%2B%2B engineer" })).toMatchObject({
+    expect(normalizeAdzunaListing({ ...listing, latitude: 34, longitude: -118, description: "C%2B%2B engineer" })).toMatchObject({
       provider: "adzuna",
       providerJobId: "synthetic-1",
       sourceAttribution: "Adzuna",
+      coordinates: { latitude: 34, longitude: -118 },
       originalUrl: "https://jobs.example.test/role",
       applicationUrl: "https://jobs.example.test/role",
       publishedAt: "2026-01-01T00:00:00.000Z",
@@ -58,5 +59,15 @@ describe("job provider foundation", () => {
     const provider = new AdzunaProvider("synthetic-id", "synthetic-key", fetcher);
     await expect(provider.search({ title: "Engineer", location: "Remote" }, budget)).resolves.toEqual([]);
     expect(provider.diagnostics().providerRequests).toBe(1);
+  });
+
+  it("passes the provider-neutral radius through Adzuna's supported distance parameter", async () => {
+    const budget: ProviderBudget = { reserve: vi.fn(async () => ({ allowed: true })), cooldown: vi.fn(async () => {}) };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ results: [] }));
+    const provider = new AdzunaProvider("synthetic-id", "synthetic-key", fetcher);
+    await provider.search({ title: "Engineer", location: "Marina del Rey, CA", radiusKm: 40 }, budget);
+    const requestUrl = new URL(String(fetcher.mock.calls[0][0]));
+    expect(requestUrl.searchParams.get("where")).toBe("Marina del Rey, CA");
+    expect(requestUrl.searchParams.get("distance")).toBe("40");
   });
 });

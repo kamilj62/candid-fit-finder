@@ -25,6 +25,7 @@ const request = {
   resumeId,
   targetTitles: ["AI Engineer"],
   location: "Los Angeles, CA",
+  radiusMiles: 25,
   searchMode: "both",
   seniority: "entry",
 };

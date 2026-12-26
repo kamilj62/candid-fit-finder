@@ -35,24 +35,29 @@ export class AdzunaProvider implements JobProvider {
       throw new JobProviderError(this.id, decision.reason ?? "budget_exhausted", decision.retryAfterSeconds);
     }
     this.providerRequests += 1;
-    const response = await throttledFetch(this.buildUrl(query), this.fetcher);
+    let response: Response;
+    try {
+      response = await throttledFetch(this.buildUrl(query), this.fetcher);
+    } catch {
+      throw new JobProviderError(this.id, "unavailable", 0, true);
+    }
     if (response.status === 429) {
       this.rateLimitedQueries += 1;
       const delay = retryAfterMilliseconds(response.headers.get("Retry-After"));
       const cooldownSeconds = Math.max(60, Math.ceil((delay ?? 0) / 1000));
       await budget.cooldown(this.id, cooldownSeconds);
-      throw new JobProviderError(this.id, "rate_limited", cooldownSeconds);
+      throw new JobProviderError(this.id, "rate_limited", cooldownSeconds, true);
     }
     if (!response.ok) {
-      throw new JobProviderError(this.id, "unavailable");
+      throw new JobProviderError(this.id, "unavailable", 0, true);
     }
     let payload: unknown;
     try {
       payload = await response.json();
     } catch {
-      throw new JobProviderError(this.id, "invalid_response");
+      throw new JobProviderError(this.id, "invalid_response", 0, true);
     }
-    if (!isRecord(payload) || !Array.isArray(payload.results)) throw new JobProviderError(this.id, "invalid_response");
+    if (!isRecord(payload) || !Array.isArray(payload.results)) throw new JobProviderError(this.id, "invalid_response", 0, true);
     return payload.results.flatMap((row: unknown) => {
       const job = normalizeAdzunaListing(row);
       return job ? [job] : [];
@@ -68,6 +73,7 @@ export class AdzunaProvider implements JobProvider {
       where: query.location,
       results_per_page: "10",
       "content-type": "application/json",
+      ...(query.radiusKm ? { distance: String(query.radiusKm) } : {}),
     }).toString();
     return url;
   }
@@ -84,6 +90,8 @@ export function normalizeAdzunaListing(value: unknown): NormalizedJobRecord | nu
   const locationAreas = isRecord(value.location) && Array.isArray(value.location.area)
     ? value.location.area.filter((item): item is string => typeof item === "string").slice(0, 10) : [];
   const rawDescription = typeof value.description === "string" ? decodeDescription(value.description.trim()) : "";
+  const latitude = numeric(value.latitude);
+  const longitude = numeric(value.longitude);
   const created = typeof value.created === "string" ? Date.parse(value.created) : NaN;
   return {
     provider: "adzuna",
@@ -93,6 +101,8 @@ export function normalizeAdzunaListing(value: unknown): NormalizedJobRecord | nu
     company: company || "Unknown Company",
     location: location || "Unknown Location",
     locationAreas,
+    ...(latitude !== null && longitude !== null && latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180
+      ? { coordinates: { latitude, longitude } } : {}),
     description: rawDescription.slice(0, DESCRIPTION_LIMIT),
     descriptionTruncated: rawDescription.length > DESCRIPTION_LIMIT,
     // Adzuna documents its Search API description as a snippet.

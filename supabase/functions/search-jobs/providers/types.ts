@@ -9,6 +9,7 @@ export interface NormalizedJobRecord {
   company: string;
   location: string;
   locationAreas?: string[];
+  coordinates?: { latitude: number; longitude: number };
   description: string;
   descriptionCompleteness: DescriptionCompleteness;
   descriptionTruncated?: boolean;
@@ -24,6 +25,8 @@ export interface NormalizedJobRecord {
 export interface ProviderSearchQuery {
   title: string;
   location: string;
+  /** Provider-neutral maximum search radius in kilometers, when supported. */
+  radiusKm?: number;
 }
 
 export interface ProviderBudgetDecision {
@@ -47,6 +50,7 @@ export class JobProviderError extends Error {
     readonly provider: JobProviderId,
     readonly reason: "disabled" | "permission_required" | "rate_limited" | "budget_exhausted" | "unavailable" | "invalid_response",
     readonly retryAfterSeconds = 0,
+    readonly requestAttempted = false,
   ) {
     super(`Job provider ${reason}`);
     this.name = "JobProviderError";

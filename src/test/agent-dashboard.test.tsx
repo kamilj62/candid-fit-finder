@@ -113,6 +113,7 @@ it("starts a run with candidate profile preferences and a selected original rés
       resumeId: resume.id,
       targetTitles: ["AI Engineer", "Applied AI Engineer"],
       location: "Los Angeles",
+      radiusMiles: 25,
       searchMode: "both",
       seniority: "mid",
     },

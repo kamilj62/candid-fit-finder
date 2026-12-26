@@ -41,6 +41,7 @@ export interface AgentRequest {
   resumeId: string;
   targetTitles: string[];
   location: string;
+  radiusMiles?: 10 | 25 | 50;
   searchMode: "remote" | "nearby" | "both";
   seniority?: "entry" | "mid" | "senior";
 }

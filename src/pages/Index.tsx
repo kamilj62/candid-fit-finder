@@ -40,13 +40,18 @@ export default function FindJobs() {
       if (error) throw error;
       if (!isJobSearchResponse(data)) throw new Error("Invalid search response");
       const meta: unknown = "meta" in data ? data.meta : null;
-      if (isRecord(meta) && typeof meta.failedQueries === "number" && meta.failedQueries > 0) {
+      const titleMessage = titleSearchMessage(meta);
+      if (titleMessage) {
+        setPartialMessage(titleMessage);
+      } else if (isRecord(meta) && typeof meta.failedQueries === "number" && meta.failedQueries > 0) {
         const failed = meta.failedQueries;
         const total = typeof meta.totalQueries === "number" ? meta.totalQueries : null;
         const limited = typeof meta.rateLimitedQueries === "number" && meta.rateLimitedQueries > 0;
         setPartialMessage(limited
-          ? `Partial results: ${failed} of ${total ?? "some"} Adzuna searches were rate-limited or reached the shared request budget. Wait before searching again.`
+          ? `Partial results: ${failed} of ${total ?? "some"} Adzuna searches were rate-limited or reached the shared minute, daily, or monthly request budget. Wait before searching again.`
           : `Partial results: ${failed} of ${total ?? "some"} Adzuna searches failed. Results below may be incomplete.`);
+      } else if (isRecord(meta) && isRecord(meta.location) && typeof meta.location.unknownDistanceResults === "number" && meta.location.unknownDistanceResults > 0) {
+        setPartialMessage(`${meta.location.unknownDistanceResults} nearby result(s) have no precise coordinates. Their distance is marked unknown; check each listing location before relying on your selected radius. Straight-line distance is not a driving or transit estimate.`);
       }
       setQuery({ resumeText: selectedResumeText, resumeId: selectedResumeId });
       setJobs(data.jobs);
@@ -83,15 +88,38 @@ export default function FindJobs() {
   );
 }
 
+function titleSearchMessage(meta: unknown): string {
+  if (!isRecord(meta) || !Array.isArray(meta.titleSearches)) return "";
+  const titles = meta.titleSearches.filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.title === "string");
+  const hasIncompleteTitle = titles.some((item) => item.status !== "succeeded" ||
+    (typeof item.failedQueries === "number" && item.failedQueries > 0) ||
+    (typeof item.notSearchedQueries === "number" && item.notSearchedQueries > 0));
+  if (!hasIncompleteTitle) return "";
+  const statuses = titles.map((item) => {
+    const status = item.status === "succeeded" ? `results found${typeof item.eligibleResults === "number" ? ` (${item.eligibleResults})` : ""}`
+      : item.status === "no_results" ? "no matching listings"
+      : item.status === "not_searched" ? item.notSearchedReason === "shared_budget" ? "not searched because a shared request budget was exhausted" : "not searched because provider access was unavailable"
+      : "search failed";
+    const skipped = typeof item.notSearchedQueries === "number" && item.notSearchedQueries > 0 && item.status !== "not_searched"
+      ? `; ${item.notSearchedQueries} ${item.notSearchedQueries === 1 ? "query" : "queries"} not searched${item.notSearchedReason === "shared_budget" ? " because a shared request budget was exhausted" : " because provider access was unavailable"}` : "";
+    const failed = typeof item.failedQueries === "number" && item.failedQueries > 0 && item.status === "succeeded"
+      ? `; ${item.failedQueries} ${item.failedQueries === 1 ? "query" : "queries"} failed` : "";
+    return `${String(item.title)}: ${status}${skipped}${failed}`;
+  });
+  return `Title search results — ${statuses.join("; ")}.`;
+}
+
 async function searchFailure(error: unknown): Promise<{ title: string; message: string }> {
   if (isRecord(error) && error.context instanceof Response) {
     const status = error.context.status;
     let payload: unknown;
     try { payload = await error.context.clone().json(); } catch { payload = null; }
     const message = isRecord(payload) && typeof payload.error === "string" ? payload.error : "Please try again later.";
-    if (status === 429) return { title: "Job provider rate-limited", message };
-    if (status >= 500) return { title: "Job provider unavailable", message };
-    return { title: "Search could not be completed", message };
+    const titleSummary = isRecord(payload) ? titleSearchMessage(payload.meta) : "";
+    const completeMessage = titleSummary ? `${message} ${titleSummary}` : message;
+    if (status === 429) return { title: "Job provider rate-limited", message: completeMessage };
+    if (status >= 500) return { title: "Job provider unavailable", message: completeMessage };
+    return { title: "Search could not be completed", message: completeMessage };
   }
   return { title: "Search could not be completed", message: await invokeMessage(error, "Please check your connection and try again.") };
 }

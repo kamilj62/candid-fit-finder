@@ -75,6 +75,7 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
   const [titles, setTitles] = useState(profile?.preferred_titles.join(", ") ?? "");
   const [titleDraft, setTitleDraft] = useState("");
   const [location, setLocation] = useState(profile?.preferred_location ?? "");
+  const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(25);
   const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(profile?.search_mode ?? "both");
   const [seniority, setSeniority] = useState(profile?.experience_level ?? "");
   const [resumeId, setResumeId] = useState(resumes[0]?.id ?? "");
@@ -112,6 +113,7 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
           resumeId,
           targetTitles,
           location: location.trim(),
+          radiusMiles,
           searchMode,
           ...(seniority ? { seniority } : {}),
         },
@@ -171,6 +173,12 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
             </Field>
             <Field label="Location">
               <Input maxLength={200} value={location} onChange={(event) => setLocation(event.target.value)} />
+            </Field>
+            <Field label="Nearby search radius">
+              <select className={selectClass} value={radiusMiles} onChange={(event) => setRadiusMiles(Number(event.target.value) as 10 | 25 | 50)} disabled={searchMode === "remote"}>
+                <option value={10}>10 miles</option><option value={25}>25 miles</option><option value={50}>50 miles</option>
+              </select>
+              <span className="block text-xs leading-5 text-muted-foreground">Straight-line radius from the selected community reference point where coordinates are available. Listings without coordinates are marked with unknown distance for review. Not a driving or transit estimate; your saved commute preference is unchanged.</span>
             </Field>
             <Field label="Original résumé version">
               <select className={selectClass} required value={resumeId} onChange={(event) => setResumeId(event.target.value)}>
