@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 
 VERIFIER_PATH = Path(__file__).with_name("verify-supautils.py")
@@ -28,6 +30,7 @@ def successful_probe_output() -> str:
         [
             "9876",
             "SET",
+            "authenticated",
             "ERROR:  42501: permission denied for table " + verify_supautils.PROBE_TABLE,
             "HINT:  Grant the required privileges to the current role with: GRANT SELECT ON public." + verify_supautils.PROBE_TABLE + " TO authenticated;",
             "ERROR:  42501: permission denied for function " + verify_supautils.PROBE_FUNCTION,
@@ -50,9 +53,34 @@ class SupautilsVerifierTests(unittest.TestCase):
         pids = verify_supautils.verify_permission_probe_output(successful_probe_output())
         self.assertEqual(pids, ("9876", "9876"))
 
+    def test_authenticator_uses_container_tcp_password_without_passing_it_to_runner(self) -> None:
+        with patch.object(verify_supautils, "run") as run_mock:
+            verify_supautils.docker_psql(
+                "isolated-db",
+                "authenticator",
+                "SELECT 1;",
+                tcp_password=True,
+            )
+
+        command = run_mock.call_args.args[0]
+        shell_script = command[-1]
+        self.assertEqual(command[0:5], ["docker", "exec", "-i", "--user", "postgres"])
+        self.assertIn('export PGPASSWORD="$POSTGRES_PASSWORD";', shell_script)
+        self.assertIn("export PGCONNECT_TIMEOUT=5;", shell_script)
+        self.assertIn('case "$db_host" in 127.*|::1)', shell_script)
+        self.assertIn('-h "$db_host"', shell_script)
+        self.assertIn("-w", shell_script)
+        self.assertNotIn("example-secret", shell_script)
+        self.assertEqual(subprocess.run(["sh", "-n", "-c", shell_script], check=False).returncode, 0)
+
     def test_rejects_wrong_sqlstate(self) -> None:
         output = successful_probe_output().replace("42501", "XX000")
         with self.assertRaisesRegex(ValueError, "SQLSTATE 42501"):
+            verify_supautils.verify_permission_probe_output(output)
+
+    def test_rejects_probe_running_as_the_wrong_role(self) -> None:
+        output = successful_probe_output().replace("\nauthenticated\n", "\nservice_role\n")
+        with self.assertRaisesRegex(ValueError, "current_user=authenticated"):
             verify_supautils.verify_permission_probe_output(output)
 
     def test_rejects_missing_supautils_hint(self) -> None:

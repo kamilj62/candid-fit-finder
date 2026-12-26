@@ -34,7 +34,41 @@ def docker_psql(
     *,
     stop_on_error: bool = True,
     tuples_only: bool = False,
+    tcp_password: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    psql_args = [
+        "psql",
+        "-X",
+        "-U",
+        role,
+        "-d",
+        "postgres",
+    ]
+    if tcp_password:
+        psql_args.extend(["-w", "-h", '"$db_host"'])
+    if tuples_only:
+        psql_args.extend(["-A", "-t"])
+    psql_args.extend(["-v", f"ON_ERROR_STOP={'1' if stop_on_error else '0'}"])
+
+    if tcp_password:
+        # Use the container's isolated local DB password without returning it
+        # to the runner or putting it in command-line arguments/logs. A
+        # non-loopback container address selects the existing host SCRAM rule.
+        shell_sql = " ".join(
+            [
+                "set -eu;",
+                ': "${POSTGRES_PASSWORD:?isolated database password is unavailable}";',
+                "db_host=$(hostname -i | awk '{print $1}');",
+                'export PGPASSWORD="$POSTGRES_PASSWORD";',
+                "export PGCONNECT_TIMEOUT=5;",
+                "unset POSTGRES_PASSWORD;",
+                'case "$db_host" in 127.*|::1) echo "Refusing loopback authentication path" >&2; exit 1;; esac;',
+                "exec " + " ".join(psql_args),
+            ]
+        )
+        command = ["docker", "exec", "-i", "--user", "postgres", container, "sh", "-ec", shell_sql]
+        return run(command, input_text=sql)
+
     command = [
         "docker",
         "exec",
@@ -43,15 +77,8 @@ def docker_psql(
         "postgres",
         container,
         "psql",
-        "-X",
-        "-U",
-        role,
-        "-d",
-        "postgres",
+        *psql_args[1:],
     ]
-    if tuples_only:
-        command.extend(["-A", "-t"])
-    command.extend(["-v", f"ON_ERROR_STOP={'1' if stop_on_error else '0'}"])
     return run(command, input_text=sql)
 
 
@@ -87,6 +114,8 @@ def verify_permission_probe_output(output: str) -> tuple[str, str]:
         raise ValueError("Table denial did not return SQLSTATE 42501 with Supautils' enhanced hint.")
     if SURVIVED_MARKER not in output:
         raise ValueError("The psql session did not continue after permission denial.")
+    if not re.search(r"(?m)^authenticated$", output):
+        raise ValueError("The permission checks did not execute with current_user=authenticated.")
 
     # The probe runs psql with unaligned, tuples-only output, so backend PIDs
     # are standalone numeric rows without depending on psql's table borders.
@@ -137,26 +166,6 @@ def main() -> int:
         "readable supautils.so is present in the digest-pinned image."
     )
 
-    loaded = docker_psql(
-        args.container,
-        "authenticator",
-        "SELECT current_setting('supautils.hint_roles', true);\n",
-        tuples_only=True,
-    )
-    if loaded.returncode != 0:
-        return fail(
-            "Could not inspect a Supautils runtime setting in the authenticator session.",
-            loaded.stdout,
-        )
-    loaded_setting = loaded.stdout.strip().splitlines()[-1] if loaded.stdout.strip() else ""
-    configured_hint_roles = {role.strip().lower() for role in loaded_setting.split(",")}
-    if "authenticated" not in configured_hint_roles:
-        return fail(
-            "Supautils did not load for the authenticator session (runtime setting unavailable).",
-            loaded.stdout,
-        )
-    print("Authenticator session has Supautils hinting configured for authenticated.")
-
     setup = docker_psql(
         args.container,
         "postgres",
@@ -181,6 +190,7 @@ REVOKE ALL ON TABLE public.{PROBE_TABLE} FROM PUBLIC, anon, authenticated;
         f"""\\set VERBOSITY verbose
 SELECT pg_backend_pid() AS ci_backend_pid_before;
 SET ROLE authenticated;
+SELECT current_user;
 SELECT * FROM public.{PROBE_TABLE};
 SELECT public.{PROBE_FUNCTION}();
 SELECT pg_backend_pid() AS ci_backend_pid_after;
@@ -188,6 +198,7 @@ SELECT '{SURVIVED_MARKER}' AS result;
 """,
         stop_on_error=False,
         tuples_only=True,
+        tcp_password=True,
     )
     if probe.returncode != 0:
         return fail("The unprivileged permission-denied probe process failed.", probe.stdout)
@@ -196,7 +207,10 @@ SELECT '{SURVIVED_MARKER}' AS result;
         verify_permission_probe_output(probe.stdout)
     except ValueError as error:
         return fail(str(error), probe.stdout)
-    print("Behavior: unprivileged call returned SQLSTATE 42501 and the same backend session continued.")
+    print(
+        "Behavior: authenticated role received Supautils' permission hint and SQLSTATE 42501; "
+        "the same backend session continued."
+    )
 
     cleanup = docker_psql(
         args.container,
