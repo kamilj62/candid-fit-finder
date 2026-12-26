@@ -1,14 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import ResumeOnboardingPage from "@/features/agent/resume-onboarding";
+import ProfilePage from "@/features/agent/profile";
 
 const state = vi.hoisted(() => ({
   profile: null as Record<string, unknown> | null,
   profileError: null as Error | null,
   resumes: [] as Array<Record<string, unknown>>,
   resumeLookup: null as Record<string, unknown> | null,
-  profileWrite: vi.fn(), upload: vi.fn(), createResume: vi.fn(), invoke: vi.fn(), download: vi.fn(), refresh: vi.fn(),
+  profileWrite: vi.fn(), upload: vi.fn(), createResume: vi.fn(), invoke: vi.fn(), localParse: vi.fn(), download: vi.fn(), refresh: vi.fn(),
   extractionFailure: false,
   extracted: "Taylor Example\nEmail: taylor@example.test\nUniversity of Michigan — BS Zoology\nIndependent project: Vision Lab with Python and FastAPI.",
 }));
@@ -32,6 +33,7 @@ vi.mock("@/lib/resume-extraction", () => ({
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    auth: { getSession: async () => ({ data: { session: { access_token: "synthetic-user-token" } }, error: null }) },
     functions: { invoke: state.invoke },
     storage: { from: () => ({ upload: state.upload, download: state.download }) },
     rpc: state.createResume,
@@ -51,16 +53,21 @@ vi.mock("@/features/agent/data", () => ({
 }));
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", state.localParse);
   state.profile = null;
   state.profileError = null;
   state.resumes = [];
   state.resumeLookup = null;
   state.extractionFailure = false;
   state.extracted = "Taylor Example\nEmail: taylor@example.test\nUniversity of Michigan — BS Zoology\nIndependent project: Vision Lab with Python and FastAPI.";
-  state.profileWrite.mockReset().mockResolvedValue({ error: null });
+  state.profileWrite.mockReset().mockImplementation(async (payload: Record<string, unknown>) => {
+    state.profile = payload;
+    return { error: null };
+  });
   state.upload.mockReset().mockResolvedValue({ error: null });
   state.createResume.mockReset().mockResolvedValue({ data: { id: "resume-new" }, error: null });
   state.invoke.mockReset().mockResolvedValue({ data: { proposal }, error: null });
+  state.localParse.mockReset().mockResolvedValue(new Response(JSON.stringify({ proposal }), { status: 200 }));
   state.download.mockReset();
   state.refresh.mockReset().mockResolvedValue(undefined);
 });
@@ -102,6 +109,121 @@ it("requires explicit confirmation, preserves the original, and keeps project wo
   }));
 });
 
+it("saves only user-selected independent projects and renders the saved projects after profile reload", async () => {
+  const diagnostic = vi.spyOn(console, "info").mockImplementation(() => undefined);
+  const first = { name: "Vision Coach", description: "Independent project: Vision Coach built with Python and OpenCV.", technologies: ["Python", "OpenCV"], url: "https://example.test/vision", kind: "independent" as const, evidence: "Independent project: Vision Coach built with Python and OpenCV. https://example.test/vision" };
+  const second = { name: "Career Helper", description: "Independent project: Career Helper developed with TypeScript and React.", technologies: ["TypeScript", "React"], url: "https://example.test/career", kind: "independent" as const, evidence: "Independent project: Career Helper developed with TypeScript and React. https://example.test/career" };
+  const multiProjectProposal = { ...proposal, projects: [first, second] };
+  state.extracted = `Taylor Example\ntaylor@example.test\nUniversity of Michigan — BS Zoology\nIndependent project: Vision Lab with Python and FastAPI.\n${first.evidence}\n${second.evidence}`;
+  state.localParse.mockResolvedValue(new Response(JSON.stringify({ proposal: multiProjectProposal }), { status: 200 }));
+  await prepareUploadedProposal();
+  expect(JSON.stringify(diagnostic.mock.calls)).toContain("selectedProjects");
+  expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("Vision Coach");
+
+  const suggestions = screen.getAllByRole("checkbox", { name: "Include this new suggestion" });
+  expect(suggestions).toHaveLength(3); // Education and two independent projects.
+  fireEvent.click(suggestions[2]!);
+  fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed these details/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and save profile" }));
+
+  await waitFor(() => expect(state.profileWrite).toHaveBeenCalled());
+  expect(state.refresh).toHaveBeenCalled();
+  const saved = state.profileWrite.mock.calls[0]?.[0] as Record<string, unknown>;
+  expect(saved.employment).toEqual([]);
+  expect(saved.projects).toEqual([expect.objectContaining({
+    name: "Vision Coach", kind: "independent", technologies: ["Python", "OpenCV"], verified: false, source: "resume_import",
+  })]);
+
+  render(<MemoryRouter><ProfilePage /></MemoryRouter>);
+  expect(screen.getByLabelText("Name")).toHaveValue("Vision Coach");
+  expect(screen.getByLabelText("Project type")).toHaveValue("independent");
+  expect(screen.getByLabelText("Technologies")).toHaveValue("Python, OpenCV");
+  expect(screen.queryByDisplayValue("Career Helper")).not.toBeInTheDocument();
+  expect(JSON.stringify(diagnostic.mock.calls)).toContain('"projects":1');
+  expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("Career Helper");
+  diagnostic.mockRestore();
+});
+
+it("lets users correct an experience category without losing its source fields or technologies", async () => {
+  const evidence = "Volunteer Lab Assistant at Community Support Clinic, 2021–2022. Used Python for sample analysis.";
+  state.extracted = `Taylor Example\ntaylor@example.test\nUniversity of Michigan — BS Zoology\nIndependent project: Vision Lab with Python and FastAPI.\n${evidence}`;
+  const experienceProposal = {
+    ...proposal,
+    employment: [{ employer: "Community Support Clinic", title: "Lab Assistant", start: "2021", end: "2022", summary: "Used Python for sample analysis.", evidence, experienceType: "unknown" as const, technologies: ["Python"] }],
+  };
+  state.localParse.mockResolvedValue(new Response(JSON.stringify({ proposal: experienceProposal }), { status: 200 }));
+  await prepareUploadedProposal();
+
+  const category = screen.getByLabelText("Experience category");
+  expect(category).toHaveValue("unknown");
+  fireEvent.change(category, { target: { value: "volunteer" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed these details/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and save profile" }));
+
+  await waitFor(() => expect(state.profileWrite).toHaveBeenCalled());
+  const saved = state.profileWrite.mock.calls[0]?.[0] as Record<string, unknown>;
+  expect(saved.employment).toEqual([expect.objectContaining({
+    organization: "Community Support Clinic", title: "Lab Assistant", start: "2021", end: "2022",
+    summary: "Used Python for sample analysis.", technologies: ["Python"], experience_type: "volunteer", evidence, verified: false,
+  })]);
+
+  render(<MemoryRouter><ProfilePage /></MemoryRouter>);
+  expect(screen.getByLabelText("Experience category")).toHaveValue("volunteer");
+  expect(screen.getByLabelText("Source description")).toHaveValue("Used Python for sample analysis.");
+  expect(screen.getAllByLabelText("Technologies")[0]).toHaveValue("Python");
+  expect(screen.getAllByLabelText("Start")[1]).toHaveValue("2021");
+  expect(screen.getAllByLabelText("End")[1]).toHaveValue("2022");
+});
+
+it("clearly flags rejected extraction fields and keeps a partial proposal behind explicit confirmation", async () => {
+  state.localParse.mockResolvedValue(new Response(JSON.stringify({ proposal, incomplete: true, incompleteFields: ["projects[1]"] }), { status: 200 }));
+  renderOnboarding();
+  fireEvent.change(screen.getByLabelText("Original résumé"), { target: { files: [new File(["source"], "sample.txt", { type: "text/plain" })] } });
+  await screen.findByText(/Résumé text extracted successfully/);
+  fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Extract profile details" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Some suggestions \(1 field or record\) could not be validated and were discarded/);
+  expect(state.profileWrite).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Confirm and save profile" })).toBeDisabled();
+});
+
+it("does not dispatch a duplicate profile extraction when the action is clicked repeatedly", async () => {
+  let finishLocal: ((response: Response) => void) | undefined;
+  let finishRemote: ((result: { data: { proposal: typeof proposal }; error: null }) => void) | undefined;
+  state.localParse.mockImplementation(() => new Promise((resolve) => { finishLocal = resolve; }));
+  state.invoke.mockImplementation(() => new Promise((resolve) => { finishRemote = resolve; }));
+  renderOnboarding();
+  fireEvent.change(screen.getByLabelText("Original résumé"), { target: { files: [new File(["source"], "sample.txt", { type: "text/plain" })] } });
+  await screen.findByText(/Résumé text extracted successfully/);
+  fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text/ }));
+  const extractButton = screen.getByRole("button", { name: "Extract profile details" });
+  act(() => {
+    extractButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    extractButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await waitFor(() => expect(state.localParse.mock.calls.length + state.invoke.mock.calls.length).toBe(1));
+  if (state.localParse.mock.calls.length) finishLocal?.(new Response(JSON.stringify({ proposal }), { status: 200 }));
+  else finishRemote?.({ data: { proposal }, error: null });
+  await screen.findByRole("heading", { name: "Contact details" });
+});
+
+it("explains local inference timeouts and provider failures with retry guidance", async () => {
+  for (const [status, expected] of [
+    [504, /reached its time limit.*retry or continue manually/i],
+    [502, /Ollama is unavailable.*make sure Ollama is running/i],
+    [422, /could not be verified against the résumé.*continue manually/i],
+  ] as const) {
+    state.localParse.mockResolvedValueOnce(new Response(JSON.stringify({ error: "Synthetic provider diagnostic" }), { status }));
+    const view = renderOnboarding();
+    fireEvent.change(screen.getByLabelText("Original résumé"), { target: { files: [new File(["source"], "sample.txt", { type: "text/plain" })] } });
+    await screen.findByText(/Résumé text extracted successfully/);
+    fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Extract profile details" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    view.unmount();
+  }
+});
+
 it("preserves existing confirmed fields and exposes duplicate history as a separate optional item", async () => {
   state.profile = {
     user_id: "owner-id", updated_at: "2026-12-01T00:00:00Z", full_name: "Confirmed Name", contact_email: "confirmed@example.test",
@@ -110,10 +232,11 @@ it("preserves existing confirmed fields and exposes duplicate history as a separ
     employment: [], certifications: [], projects: [{ name: "Vision Lab", description: "Older confirmed project", technologies: ["Python"], verified: true }], minimum_salary: null, maximum_salary: null, salary_currency: "USD", work_authorization: "", max_commute_minutes: null,
   };
   await prepareUploadedProposal();
-  expect(screen.getByLabelText("Full name")).toHaveValue("Confirmed Name");
+  expect(screen.getByDisplayValue("Confirmed Name")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Use résumé value: Taylor Example/ })).toBeInTheDocument();
   expect(screen.getAllByText(/similar item already exists/)).toHaveLength(2);
-  expect(screen.getAllByRole("checkbox", { name: "Include this item" })[0]).not.toBeChecked();
+  expect(screen.getAllByRole("checkbox", { name: "Include this new suggestion" })).toHaveLength(2);
+  expect(screen.getAllByRole("checkbox", { name: "Include this new suggestion" })[0]).not.toBeChecked();
 
   fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed these details/ }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm and save profile" }));

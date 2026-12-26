@@ -21,13 +21,13 @@ vi.mock("@/features/agent/data", () => ({
 it("requires verification again after editing a verified history record", () => {
   render(<MemoryRouter><ProfilePage /></MemoryRouter>);
   const education = within(screen.getByRole("group", { name: "Education record 1" }));
-  const employment = within(screen.getByRole("group", { name: "Employment record 1" }));
+  const employment = within(screen.getByRole("group", { name: "Experience record 1" }));
   const educationVerified = education.getByRole("checkbox", { name: "I verified these details" });
   const employmentVerified = employment.getByRole("checkbox", { name: "I verified these details" });
   expect(educationVerified).toBeChecked();
   expect(employmentVerified).toBeChecked();
 
-  fireEvent.change(employment.getByRole("textbox", { name: "Job title" }), { target: { value: "Senior Engineer" } });
+  fireEvent.change(employment.getByRole("textbox", { name: "Role or project title" }), { target: { value: "Senior Engineer" } });
   expect(employmentVerified).not.toBeChecked();
   expect(educationVerified).toBeChecked();
   fireEvent.click(employmentVerified);

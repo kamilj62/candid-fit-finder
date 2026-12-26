@@ -7,24 +7,35 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
 import { isRecord } from "@/lib/function-responses";
+import type { ResumeExperienceType } from "@/lib/resume-profile";
 import { messageFor, useAccount, useProfile, useRefreshWorkspace } from "./data";
 import { Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 
 type Profile = Tables<"candidate_profiles">;
-type HistoryEntry = { organization: string; title: string; start: string; end: string; verified: boolean };
+type HistoryEntry = { organization: string; title: string; start: string; end: string; verified: boolean; experience_type: ResumeExperienceType; summary: string; technologies: string; date_text: string; credential_type: string; completion_status: string; evidence: string };
 type CertificationEntry = { name: string; issuer: string; date: string; verified: boolean };
 type ProjectEntry = { name: string; description: string; technologies: string; url: string; kind: "independent" | "coursework" | "unknown"; verified: boolean };
-const blankEntry = { organization: "", title: "", start: "", end: "", verified: false };
+const blankEntry: HistoryEntry = { organization: "", title: "", start: "", end: "", verified: false, experience_type: "unknown", summary: "", technologies: "", date_text: "", credential_type: "unknown", completion_status: "not_stated", evidence: "" };
 
 function history(value?: Json): HistoryEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry: unknown) => {
     if (!isRecord(entry)) return [];
-    const { organization, title, start, end, verified } = entry;
-    if (typeof organization !== "string" || typeof title !== "string") return [];
+    const organization = typeof entry.organization === "string" ? entry.organization : typeof entry.institution === "string" ? entry.institution : typeof entry.employer === "string" ? entry.employer : "";
+    const title = typeof entry.title === "string" ? entry.title : typeof entry.program === "string" ? entry.program : "";
+    if (!organization || !title) return [];
+    const rawType = entry.experience_type ?? entry.experienceType;
     return [{
-      organization, title, start: typeof start === "string" ? start : "",
-      end: typeof end === "string" ? end : "", verified: verified === true,
+      ...blankEntry,
+      organization, title, start: typeof entry.start === "string" ? entry.start : "",
+      end: typeof entry.end === "string" ? entry.end : "", verified: entry.verified === true,
+      experience_type: rawType === "employee" || rawType === "self_employed" || rawType === "volunteer" || rawType === "independent_project" || rawType === "internship" || rawType === "contract" ? rawType : "unknown",
+      summary: typeof entry.summary === "string" ? entry.summary : "",
+      technologies: Array.isArray(entry.technologies) ? entry.technologies.filter((item): item is string => typeof item === "string").join(", ") : "",
+      date_text: typeof entry.date_text === "string" ? entry.date_text : typeof entry.dateText === "string" ? entry.dateText : "",
+      credential_type: typeof entry.credential_type === "string" ? entry.credential_type : typeof entry.credentialType === "string" ? entry.credentialType : "unknown",
+      completion_status: typeof entry.completion_status === "string" ? entry.completion_status : typeof entry.completionStatus === "string" ? entry.completionStatus : "not_stated",
+      evidence: typeof entry.evidence === "string" ? entry.evidence : "",
     }];
   });
 }
@@ -53,7 +64,7 @@ function projects(value?: Json): ProjectEntry[] {
 }
 
 function HistoryEditor({ kind, entries, onChange }: {
-  kind: "Education" | "Employment";
+  kind: "Education" | "Experience";
   entries: HistoryEntry[];
   onChange: (entries: HistoryEntry[]) => void;
 }) {
@@ -70,14 +81,23 @@ function HistoryEditor({ kind, entries, onChange }: {
         <fieldset key={index} className="space-y-3 rounded-md border p-3">
           <legend className="px-1 text-xs text-muted-foreground">{kind} record {index + 1}</legend>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={kind === "Education" ? "School" : "Employer"}>
+            <Field label={kind === "Education" ? "School or institution" : "Organization or context (optional)"}>
               <Input required maxLength={180} value={entry.organization} onChange={(e) => update(index, { organization: e.target.value })} />
             </Field>
-            <Field label={kind === "Education" ? "Degree or program" : "Job title"}>
+            <Field label={kind === "Education" ? "Degree, certificate, or program" : "Role or project title"}>
               <Input required maxLength={180} value={entry.title} onChange={(e) => update(index, { title: e.target.value })} />
             </Field>
-            <Field label="Start month"><Input type="month" value={entry.start} onChange={(e) => update(index, { start: e.target.value })} /></Field>
-            <Field label="End month"><Input type="month" min={entry.start || undefined} value={entry.end} onChange={(e) => update(index, { end: e.target.value })} /></Field>
+            {kind === "Experience" && <Field label="Experience category"><select className={selectClass} value={entry.experience_type} onChange={(event) => update(index, { experience_type: event.target.value as ResumeExperienceType })}><option value="employee">Employee</option><option value="self_employed">Self-employed</option><option value="volunteer">Volunteer</option><option value="independent_project">Independent project</option><option value="internship">Internship</option><option value="contract">Contract</option><option value="unknown">Unknown</option></select></Field>}
+            <Field label="Start"><Input type="text" maxLength={80} value={entry.start} onChange={(e) => update(index, { start: e.target.value })} /></Field>
+            <Field label="End"><Input type="text" maxLength={80} value={entry.end} onChange={(e) => update(index, { end: e.target.value })} /></Field>
+            {kind === "Education" ? <>
+              <Field label="Date as shown"><Input maxLength={80} value={entry.date_text} onChange={(e) => update(index, { date_text: e.target.value })} /></Field>
+              <Field label="Record type"><select className={selectClass} value={entry.credential_type} onChange={(event) => update(index, { credential_type: event.target.value })}><option value="degree">Degree</option><option value="certificate">Certificate</option><option value="professional_training">Professional training</option><option value="coursework">Coursework</option><option value="unknown">Unknown</option></select></Field>
+              <Field label="Completion status"><select className={selectClass} value={entry.completion_status} onChange={(event) => update(index, { completion_status: event.target.value })}><option value="completed">Completed</option><option value="in_progress">In progress</option><option value="not_stated">Not stated</option></select></Field>
+            </> : <>
+              <Field label="Source description"><Textarea maxLength={500} value={entry.summary} onChange={(event) => update(index, { summary: event.target.value })} /></Field>
+              <Field label="Technologies"><Input maxLength={2400} value={entry.technologies} onChange={(event) => update(index, { technologies: event.target.value })} /></Field>
+            </>}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-sm">
@@ -144,7 +164,10 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
     try {
       const list = (value: string) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
       const { error } = await supabase.from("candidate_profiles").upsert({
-        ...form, user_id: user.id, education, employment, certifications: certificationRecords, projects: projectRecords, minimum_salary, maximum_salary,
+        ...form, user_id: user.id,
+        education: education.map((entry) => ({ institution: entry.organization, program: entry.title, start: entry.start || null, end: entry.end || null, date_text: entry.date_text || null, credential_type: entry.credential_type, completion_status: entry.completion_status, evidence: entry.evidence, verified: entry.verified })),
+        employment: employment.map((entry) => ({ organization: entry.organization, title: entry.title, start: entry.start || null, end: entry.end || null, summary: entry.summary, technologies: list(entry.technologies), experience_type: entry.experience_type, evidence: entry.evidence, verified: entry.verified })),
+        certifications: certificationRecords, projects: projectRecords, minimum_salary, maximum_salary,
         preferred_titles: list(form.preferred_titles), technical_skills: list(form.technical_skills),
         experience_level: form.experience_level || null,
         max_commute_minutes: form.max_commute_minutes ? Number(form.max_commute_minutes) : null,
@@ -174,7 +197,7 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
       </Panel>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <HistoryEditor kind="Education" entries={education} onChange={setEducation} />
-        <HistoryEditor kind="Employment" entries={employment} onChange={setEmployment} />
+        <HistoryEditor kind="Experience" entries={employment} onChange={setEmployment} />
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Panel title="Certifications">

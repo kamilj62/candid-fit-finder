@@ -8,7 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
 import { extractResumeText, ResumeExtractionError, type ExtractionProgress } from "@/lib/resume-extraction";
 import { isRecord } from "@/lib/function-responses";
-import { extractContactHints, validateResumeProfileProposal, type ResumeProfileProposal } from "@/lib/resume-profile";
+import { extractContactHints, validateResumeProfileProposal, type ResumeExperienceType, type ResumeProfileProposal } from "@/lib/resume-profile";
 import { invokeMessage, messageFor, useAccount, useProfile, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 
@@ -16,12 +16,33 @@ type Profile = Tables<"candidate_profiles">;
 type RecordKind = "education" | "employment" | "certification" | "project";
 type ReviewRecord = { id: string; kind: RecordKind; values: Record<string, string>; evidence: string; selected: boolean; conflict: boolean };
 type ProfileFields = Pick<Profile, "full_name" | "contact_email" | "phone" | "portfolio_url" | "github_url" | "linkedin_url" | "preferred_location">;
+const configuredResumeAIProvider = typeof __CFF_AI_PROVIDER__ === "undefined" ? "anthropic" : __CFF_AI_PROVIDER__;
 const recordKeys: Record<RecordKind, { key: string; label: string }[]> = {
-  education: [{ key: "institution", label: "School or institution" }, { key: "program", label: "Degree or program" }, { key: "start", label: "Start" }, { key: "end", label: "End" }],
-  employment: [{ key: "employer", label: "Employer" }, { key: "title", label: "Job title" }, { key: "start", label: "Start" }, { key: "end", label: "End" }, { key: "summary", label: "Résumé description" }],
+  education: [{ key: "institution", label: "School or institution" }, { key: "program", label: "Degree or program" }, { key: "date_text", label: "Date as shown in résumé" }, { key: "credential_type", label: "Record type" }, { key: "completion_status", label: "Completion status" }, { key: "start", label: "Start year" }, { key: "end", label: "End year" }],
+  employment: [{ key: "experience_type", label: "Experience category" }, { key: "employer", label: "Organization or context" }, { key: "title", label: "Role or project title" }, { key: "start", label: "Start" }, { key: "end", label: "End" }, { key: "summary", label: "Résumé description" }, { key: "technologies", label: "Technologies" }],
   certification: [{ key: "name", label: "Certification" }, { key: "issuer", label: "Issuer" }, { key: "date", label: "Date" }],
   project: [{ key: "name", label: "Project" }, { key: "kind", label: "Project type" }, { key: "description", label: "Description" }, { key: "technologies", label: "Technologies" }, { key: "url", label: "Project URL" }],
 };
+const experienceTypeOptions: { value: ResumeExperienceType; label: string }[] = [
+  { value: "employee", label: "Employee" }, { value: "self_employed", label: "Self-employed" },
+  { value: "volunteer", label: "Volunteer" }, { value: "independent_project", label: "Independent project" },
+  { value: "internship", label: "Internship" }, { value: "contract", label: "Contract" }, { value: "unknown", label: "Unknown" },
+];
+
+function reviewOptions(kind: RecordKind, key: string): { value: string; label: string }[] | null {
+  if (kind === "employment" && key === "experience_type") return experienceTypeOptions;
+  if (kind === "education" && key === "credential_type") return [
+    { value: "degree", label: "Degree" }, { value: "certificate", label: "Certificate" },
+    { value: "professional_training", label: "Professional training" }, { value: "coursework", label: "Coursework" }, { value: "unknown", label: "Unknown" },
+  ];
+  if (kind === "education" && key === "completion_status") return [
+    { value: "completed", label: "Completed" }, { value: "in_progress", label: "In progress" }, { value: "not_stated", label: "Not stated" },
+  ];
+  if (kind === "project" && key === "kind") return [
+    { value: "independent", label: "Independent project" }, { value: "coursework", label: "Coursework project" }, { value: "unknown", label: "Type unknown" },
+  ];
+  return null;
+}
 
 function recordsFromProposal(proposal: ResumeProfileProposal, profile: Profile | null): ReviewRecord[] {
   const current = (kind: RecordKind): Record<string, unknown>[] => {
@@ -29,8 +50,8 @@ function recordsFromProposal(proposal: ResumeProfileProposal, profile: Profile |
     return Array.isArray(value) ? value.flatMap((item) => isRecord(item) ? [item] : []) : [];
   };
   const values: Record<RecordKind, Record<string, string>[]> = {
-    education: proposal.education.map(({ institution, program, start, end }) => ({ institution, program, start: start ?? "", end: end ?? "" })),
-    employment: proposal.employment.map(({ employer, title, start, end, summary }) => ({ employer, title, start: start ?? "", end: end ?? "", summary: summary ?? "" })),
+    education: proposal.education.map(({ institution, program, start, end, dateText, credentialType, completionStatus }) => ({ institution, program, start: start ?? "", end: end ?? "", date_text: dateText ?? "", credential_type: credentialType ?? "unknown", completion_status: completionStatus ?? "not_stated" })),
+    employment: proposal.employment.map(({ employer, title, start, end, summary, experienceType, technologies }) => ({ employer, title, start: start ?? "", end: end ?? "", summary: summary ?? "", experience_type: experienceType ?? "unknown", technologies: (technologies ?? []).join(", ") })),
     certification: proposal.certifications.map(({ name, issuer, date }) => ({ name, issuer: issuer ?? "", date: date ?? "" })),
     project: proposal.projects.map(({ name, description, technologies, url, kind }) => ({ name, description, technologies: technologies.join(", "), url: url ?? "", kind })),
   };
@@ -60,15 +81,32 @@ function list(value: string) {
   return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
 }
 
+function incompleteCategoryLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const labels: Record<string, string> = {
+    education: "education and training", training: "professional training", employment: "employment", certifications: "certifications", projects: "projects",
+    technicalSkills: "skills", fullName: "contact details", contactEmail: "contact details", phone: "contact details",
+    portfolioUrl: "contact details", githubUrl: "contact details", linkedinUrl: "contact details",
+    experienceLevel: "experience level", suggestedJobTitles: "job-title suggestions",
+  };
+  return [...new Set(value.flatMap((field) => {
+    if (typeof field !== "string") return [];
+    const category = field.match(/^[A-Za-z]+/)?.[0];
+    return category && labels[category] ? [labels[category]] : [];
+  }))];
+}
+
 function makeImportedRecord(record: ReviewRecord): Record<string, Json> {
   const value = record.values;
   if (record.kind === "education") return {
     institution: value.institution ?? "", program: value.program ?? "", start: value.start || null,
-    end: value.end || null, verified: false, source: "resume_import",
+    end: value.end || null, date_text: value.date_text || null, credential_type: value.credential_type || "unknown",
+    completion_status: value.completion_status || "not_stated", evidence: record.evidence, verified: false, source: "resume_import",
   };
   if (record.kind === "employment") return {
     organization: value.employer ?? "", title: value.title ?? "", start: value.start || null,
-    end: value.end || null, summary: value.summary ?? "", verified: false, source: "resume_import",
+    end: value.end || null, summary: value.summary ?? "", technologies: list(value.technologies ?? ""),
+    experience_type: value.experience_type || "unknown", evidence: record.evidence, verified: false, source: "resume_import",
   };
   if (record.kind === "certification") return {
     name: value.name ?? "", issuer: value.issuer || null, date: value.date || null,
@@ -87,6 +125,9 @@ export default function ResumeOnboardingPage() {
   const resumesQuery = useResumes();
   const refresh = useRefreshWorkspace();
   const fileInput = useRef<HTMLInputElement>(null);
+  const parseController = useRef<AbortController | null>(null);
+  const parseInFlight = useRef(false);
+  const parseStartedAt = useRef(0);
   const extractionController = useRef<AbortController | null>(null);
   const extractionRequest = useRef(0);
   const [file, setFile] = useState<File | null>(null);
@@ -103,7 +144,9 @@ export default function ResumeOnboardingPage() {
   const [acknowledged, setAcknowledged] = useState(false);
   const [error, setError] = useState("");
   const [parsing, setParsing] = useState(false);
+  const [parsingElapsedMs, setParsingElapsedMs] = useState(0);
   const [proposal, setProposal] = useState<ResumeProfileProposal | null>(null);
+  const [proposalWarning, setProposalWarning] = useState("");
   const [step, setStep] = useState<"source" | "review" | "complete">("source");
   const [fields, setFields] = useState<ProfileFields | null>(null);
   const [records, setRecords] = useState<ReviewRecord[]>([]);
@@ -116,8 +159,18 @@ export default function ResumeOnboardingPage() {
   const [saving, setSaving] = useState(false);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [sendConsent, setSendConsent] = useState(false);
+  const localOllamaEnabled = import.meta.env.DEV && configuredResumeAIProvider === "ollama";
 
-  useEffect(() => () => extractionController.current?.abort(), []);
+  useEffect(() => () => {
+    extractionController.current?.abort();
+    parseController.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!parsing) return;
+    const timer = window.setInterval(() => setParsingElapsedMs(Date.now() - parseStartedAt.current), 1000);
+    return () => window.clearInterval(timer);
+  }, [parsing]);
 
   const profile = profileQuery.data ?? null;
   const resumes = resumesQuery.data ?? [];
@@ -220,15 +273,54 @@ export default function ResumeOnboardingPage() {
   }
 
   async function createProposal() {
-    if (!resumeText.trim() || !sendConsent || (extractionWarning && !acknowledged)) return;
+    if (parseInFlight.current || !resumeText.trim() || !sendConsent || (extractionWarning && !acknowledged)) return;
+    parseInFlight.current = true;
+    const controller = new AbortController();
+    parseController.current = controller;
+    parseStartedAt.current = Date.now();
+    setParsingElapsedMs(0);
     setParsing(true);
     setError("");
+    setProposalWarning("");
     try {
-      const { data, error: invokeError } = await supabase.functions.invoke("parse-resume", { body: { resumeText, consent: sendConsent } });
-      if (invokeError) throw new Error(await invokeMessage(invokeError, "Profile extraction failed. You can continue manually."));
-      if (typeof data !== "object" || data === null || !("proposal" in data)) throw new Error("The résumé parser returned an invalid response.");
+      let data: unknown;
+      if (import.meta.env.DEV) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        const accessToken = sessionData.session?.access_token;
+        if (sessionError || !accessToken) throw new Error("Sign in again before asking for résumé suggestions.");
+        const response = await fetch("/__local-ai/parse-resume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({ resumeText, consent: sendConsent }),
+          signal: controller.signal,
+        });
+        data = await response.json().catch(() => null);
+        if (!response.ok) {
+          if (response.status === 499) throw new Error("Résumé extraction was canceled. Nothing was saved; you can retry or continue manually.");
+          if (response.status === 504) throw new Error("Local AI extraction reached its time limit. You can retry or continue manually.");
+          if (response.status === 502 || response.status === 503) throw new Error("Ollama is unavailable or could not complete the request. Make sure Ollama is running, then retry or continue manually.");
+          if (response.status === 422) throw new Error("The extracted details could not be verified against the résumé. Review the résumé text or continue manually.");
+          const message = isRecord(data) && typeof data.error === "string" ? data.error : "Profile extraction failed. You can continue manually.";
+          throw new Error(message);
+        }
+      } else {
+        const result = await supabase.functions.invoke("parse-resume", { body: { resumeText, consent: sendConsent } });
+        if (result.error) throw new Error(await invokeMessage(result.error, "Profile extraction failed. You can continue manually."));
+        data = result.data;
+      }
+      if (!isRecord(data) || !("proposal" in data)) throw new Error("The résumé parser returned an invalid response.");
       const parsed = validateResumeProfileProposal(data.proposal, resumeText);
       if (!parsed) throw new Error("The proposed details could not be verified against the résumé. Continue manually or try again.");
+      if (isRecord(data)) {
+        const omitted = Array.isArray(data.incompleteFields) ? data.incompleteFields.length : 0;
+        const unresolved = incompleteCategoryLabels(data.unresolvedCategories);
+        const notDetected = incompleteCategoryLabels(data.notDetectedCategories);
+        const notes: string[] = [];
+        if (data.incomplete === true && omitted) notes.push(`Some suggestions (${omitted} field or record${omitted === 1 ? "" : "s"}) could not be validated and were discarded.`);
+        if (unresolved.length) notes.push(`These labeled sections were present, but their information could not be reliably extracted: ${unresolved.join(", ")}.`);
+        if (notDetected.length) notes.push(`No clearly labeled section was detected for ${notDetected.join(", ")}. This does not confirm the information is absent; review the résumé text or add details manually.`);
+        if (notes.length) setProposalWarning(`${notes.join(" ")} Review all suggestions before confirming.`);
+      }
       const hints = extractContactHints(resumeText);
       const conflictKeys = (["contactEmail", "phone", "portfolioUrl", "githubUrl", "linkedinUrl"] as const)
         .filter((key) => hints[key] && parsed[key] && hints[key] !== parsed[key]);
@@ -252,7 +344,22 @@ export default function ResumeOnboardingPage() {
         linkedin_url: profile?.linkedin_url || verifiedProposal.linkedinUrl || "",
         preferred_location: profile?.preferred_location ?? "",
       });
-      setRecords(recordsFromProposal(verifiedProposal, profile));
+      const reviewRecords = recordsFromProposal(verifiedProposal, profile);
+      if (import.meta.env.DEV) {
+        console.info("[resume-import] review counts", {
+          proposed: {
+            education: verifiedProposal.education.length,
+            employment: verifiedProposal.employment.length,
+            certifications: verifiedProposal.certifications.length,
+            projects: verifiedProposal.projects.length,
+          },
+          reviewRows: reviewRecords.length,
+          selected: reviewRecords.filter((item) => item.selected).length,
+          conflicts: reviewRecords.filter((item) => item.conflict).length,
+          selectedProjects: reviewRecords.filter((item) => item.kind === "project" && item.selected).length,
+        });
+      }
+      setRecords(reviewRecords);
       setSkills(profile?.technical_skills.join(", ") || verifiedProposal.technicalSkills.map((skill) => skill.name).join(", "));
       setTitles(profile?.preferred_titles.join(", ") || verifiedProposal.suggestedJobTitles.join(", "));
       setExperience(profile?.experience_level ?? verifiedProposal.experienceLevel ?? "");
@@ -260,10 +367,19 @@ export default function ResumeOnboardingPage() {
       setSearchMode(profile?.search_mode ?? "both");
       setStep("review");
     } catch (cause) {
-      setError(messageFor(cause, "Profile extraction failed. You can continue manually."));
+      const cancelled = controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError");
+      setError(cancelled
+        ? "Résumé extraction was canceled. Nothing was saved; you can retry or continue manually."
+        : messageFor(cause, "Profile extraction failed. You can continue manually."));
     } finally {
+      parseInFlight.current = false;
+      if (parseController.current === controller) parseController.current = null;
       setParsing(false);
     }
+  }
+
+  function cancelProposal() {
+    parseController.current?.abort();
   }
 
   async function confirmProfile(event: FormEvent<HTMLFormElement>) {
@@ -319,6 +435,27 @@ export default function ResumeOnboardingPage() {
       const employment = append(current?.employment, "employment");
       const certifications = append(current?.certifications, "certification");
       const projects = append(current?.projects, "project");
+      const importCounts = {
+        selected: {
+          education: records.filter((item) => item.kind === "education" && item.selected).length,
+          employment: records.filter((item) => item.kind === "employment" && item.selected).length,
+          certifications: records.filter((item) => item.kind === "certification" && item.selected).length,
+          projects: records.filter((item) => item.kind === "project" && item.selected).length,
+        },
+        existing: {
+          education: jsonArray(current?.education).length,
+          employment: jsonArray(current?.employment).length,
+          certifications: jsonArray(current?.certifications).length,
+          projects: jsonArray(current?.projects).length,
+        },
+        resulting: {
+          education: education.length,
+          employment: employment.length,
+          certifications: certifications.length,
+          projects: projects.length,
+        },
+      };
+      if (import.meta.env.DEV) console.info("[resume-import] save counts", importCounts);
       const { error: profileError } = await supabase.from("candidate_profiles").upsert({
         user_id: user.id,
         ...fields,
@@ -338,6 +475,7 @@ export default function ResumeOnboardingPage() {
         max_commute_minutes: current?.max_commute_minutes ?? null,
       });
       if (profileError) throw profileError;
+      if (import.meta.env.DEV) console.info("[resume-import] save complete counts", importCounts.resulting);
       setStep("complete");
       await refresh().catch(() => undefined);
     } catch (cause) {
@@ -382,11 +520,13 @@ export default function ResumeOnboardingPage() {
             <p className="mt-2 text-xs text-muted-foreground">Scanned PDFs do not include selectable text and cannot be OCR’d here. Enter verified text if extraction is incomplete.</p>
           </div>}
           {extractionWarning && <div role="alert" className="mt-3 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><p>{extractionWarning}</p><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-primary" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />I compared the text with the original and corrected missing details.</label></div>}
-          <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><p className="text-sm font-medium">Optional AI profile suggestions</p><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” this résumé text will be sent to Anthropic by our server for AI processing. You can decline and continue with manual profile entry; no AI parsing request will be made without your consent.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to sending this résumé text to Anthropic to prepare profile suggestions.</label></div>
+          <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><p className="text-sm font-medium">Optional AI profile suggestions</p>{configuredResumeAIProvider === "ollama" ? <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is processed by Ollama running locally on this device. It is not sent to an AI provider over the internet. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to processing this résumé text with Ollama running locally on this device.</label></> : <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is sent by our authenticated server to Anthropic for AI processing. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to sending this résumé text to Anthropic to prepare profile suggestions.</label></>}</div>
           <div className="mt-4 flex flex-wrap gap-2"><Button type="button" disabled={!resumeText.trim() || !sendConsent || extracting || parsing || Boolean(extractionWarning && !acknowledged)} onClick={() => { void createProposal(); }}>{parsing ? <><LoaderCircle className="mr-2 size-4 animate-spin" />Preparing profile…</> : <><Sparkles className="mr-2 size-4" />Extract profile details</>}</Button><Button type="button" variant="outline" onClick={() => navigate("/profile")}>Continue with manual profile</Button><Button type="button" variant="ghost" onClick={() => navigate("/")}>Skip for now</Button></div>
+          {parsing && localOllamaEnabled && <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm"><p className="text-muted-foreground">Local AI extraction may take several minutes. Elapsed: {String(Math.floor(parsingElapsedMs / 60_000)).padStart(2, "0")}:{String(Math.floor(parsingElapsedMs / 1_000) % 60).padStart(2, "0")}.</p><Button type="button" variant="outline" onClick={cancelProposal}>Cancel extraction</Button></div>}
         </Panel>
       </div>
       : fields && proposal ? <form onSubmit={confirmProfile} className="space-y-4">
+        {proposalWarning && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{proposalWarning}</p>}
         {contactConflict && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{contactConflict}</p>}
         <Panel title="Contact details"><div className="grid gap-3 sm:grid-cols-2">
           {(["full_name", "contact_email", "phone", "portfolio_url", "github_url", "linkedin_url"] as const).map((key) => {
@@ -395,11 +535,15 @@ export default function ResumeOnboardingPage() {
             const proposedValue = proposal[proposedKey[key]];
             const existingValue = profile?.[key] ?? "";
             const conflicting = Boolean(existingValue && proposedValue && existingValue !== proposedValue);
-            return <Field key={key} label={labels[key]}><Input value={fields[key]} type={key === "contact_email" ? "email" : key.endsWith("_url") ? "url" : "text"} maxLength={500} onChange={(event) => setFields((old) => old ? { ...old, [key]: event.target.value } : old)} />{conflicting && <button type="button" className="mt-1 text-left text-xs font-medium text-primary underline" onClick={() => setFields((old) => old ? { ...old, [key]: proposedValue } : old)}>Current profile: {existingValue}. Use résumé value: {proposedValue}</button>}</Field>;
+            return <Field key={key} label={labels[key]}>
+              <Input value={fields[key]} type={key === "contact_email" ? "email" : key.endsWith("_url") ? "url" : "text"} maxLength={500} onChange={(event) => setFields((old) => old ? { ...old, [key]: event.target.value } : old)} />
+              <p className="mt-1 text-xs text-muted-foreground">{existingValue ? "Existing profile information" : proposedValue ? "New résumé suggestion" : "No verified résumé suggestion"}</p>
+              {conflicting && <button type="button" className="mt-1 text-left text-xs font-medium text-primary underline" onClick={() => setFields((old) => old ? { ...old, [key]: proposedValue } : old)}>Current profile: {existingValue}. Use résumé value: {proposedValue}</button>}
+            </Field>;
           })}
         </div></Panel>
-        <Panel title="Education, work, certifications, and projects"><p className="text-xs text-muted-foreground">Each proposed item includes a résumé excerpt. Imported records are unverified and are never mixed across categories.</p>
-          {records.length ? <div className="space-y-3">{records.map((item) => <fieldset key={item.id} className="space-y-3 rounded-lg border border-border p-3"><legend className="px-1 text-xs font-semibold capitalize text-muted-foreground">{item.kind}</legend>{item.conflict && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-950">A similar item already exists in your profile. This résumé suggestion will be added as a separate item if selected; it will not replace existing details.</p>}<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={item.selected} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, selected: event.target.checked } : record))} />Include this item</label><div className="grid gap-3 sm:grid-cols-2">{recordKeys[item.kind].map(({ key, label }) => <Field key={key} label={label}>{item.kind === "project" && key === "kind" ? <select className={selectClass} value={item.values.kind} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, values: { ...record.values, kind: event.target.value } } : record))}><option value="independent">Independent project</option><option value="coursework">Coursework project</option><option value="unknown">Type unknown</option></select> : <Input value={item.values[key] ?? ""} maxLength={key === "summary" || key === "description" ? 800 : 300} type={key === "url" ? "url" : "text"} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, values: { ...record.values, [key]: event.target.value } } : record))} />}</Field>)}</div><p className="border-l-2 border-sky-300 pl-2 text-xs text-muted-foreground">Source: “{item.evidence}”</p></fieldset>)}</div> : <EmptyState>The résumé did not contain verifiable education, employment, certification, or project entries. Add any missing details later in your profile.</EmptyState>}
+        <Panel title="Education, experience, certifications, and projects"><p className="text-xs text-muted-foreground">Existing profile records remain unchanged. New résumé suggestions are unverified until you review them; each includes a source excerpt. Experience category does not imply compensation.</p>
+          {records.length ? <div className="space-y-3">{records.map((item) => <fieldset key={item.id} className="space-y-3 rounded-lg border border-border p-3"><legend className="px-1 text-xs font-semibold capitalize text-muted-foreground">{item.kind === "employment" ? "Experience" : item.kind} · {item.conflict ? "Existing profile match" : "New résumé suggestion"}</legend>{item.conflict && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-950">A similar item already exists in your profile. This résumé suggestion will be added separately and is not selected by default.</p>}<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={item.selected} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, selected: event.target.checked } : record))} />Include this new suggestion</label><div className="grid gap-3 sm:grid-cols-2">{recordKeys[item.kind].map(({ key, label }) => { const options = reviewOptions(item.kind, key); return <Field key={key} label={label}>{options ? <select className={selectClass} value={item.values[key] ?? "unknown"} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, values: { ...record.values, [key]: event.target.value } } : record))}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : <Input value={item.values[key] ?? ""} maxLength={key === "summary" || key === "description" ? 800 : 300} type={key === "url" ? "url" : "text"} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, values: { ...record.values, [key]: event.target.value } } : record))} />}</Field>; })}</div><p className="border-l-2 border-sky-300 pl-2 text-xs text-muted-foreground">Source: “{item.evidence}”</p></fieldset>)}</div> : <EmptyState>No verified records were extracted. Check the source-section message, then add any missing details manually.</EmptyState>}
         </Panel>
         <Panel title="Skills and job preferences"><div className="grid gap-3 sm:grid-cols-2"><Field label="Technical skills (comma-separated)"><Textarea rows={3} maxLength={3000} value={skills} onChange={(event) => setSkills(event.target.value)} /></Field><Field label="Job titles to search for (comma-separated)"><Textarea rows={3} maxLength={1000} value={titles} onChange={(event) => setTitles(event.target.value)} /></Field><Field label="Experience level"><select className={selectClass} value={experience} onChange={(event) => setExperience(event.target.value as typeof experience)}><option value="">Unspecified</option><option value="entry">Entry</option><option value="mid">Mid-level</option><option value="senior">Senior</option></select></Field><Field label="Preferred location"><Input value={location} maxLength={180} onChange={(event) => setLocation(event.target.value)} placeholder="City, state, or remote" /></Field><Field label="Workplace preference"><select className={selectClass} value={searchMode} onChange={(event) => setSearchMode(event.target.value as Profile["search_mode"])}><option value="both">Remote and nearby</option><option value="remote">Remote only</option><option value="nearby">Nearby only</option></select></Field></div><p className="mt-2 text-xs text-muted-foreground">Suggested job titles and experience level are editable suggestions, not verified qualifications. Location and work preferences are yours to provide.</p></Panel>
         <label className="flex items-start gap-2 rounded-lg border border-border bg-card p-3 text-sm"><input required type="checkbox" className="mt-1 accent-primary" checked={reviewConfirmed} onChange={(event) => setReviewConfirmed(event.target.checked)} />I reviewed these details. Save the selected profile information and résumé version.</label>
