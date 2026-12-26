@@ -1,0 +1,77 @@
+import type { AgentRequest } from "./types.ts";
+
+export interface AgentJob {
+  id: string;
+  externalId: string;
+  title: string;
+  company: string;
+  location: string;
+  description: string;
+  fitScore: number;
+  recommendation: "apply" | "maybe" | "skip";
+  reasons: string[];
+  gaps: string[];
+  uncertainties: string[];
+}
+
+export interface SearchResult {
+  jobs: AgentJob[];
+  partial: boolean;
+}
+
+export interface AssessmentResult {
+  assessment: string;
+}
+
+export interface DraftResult {
+  resume: string;
+  cover_letter: string;
+}
+
+export interface AgentTools {
+  search_jobs: (
+    request: AgentRequest,
+    signal: AbortSignal,
+  ) => Promise<SearchResult>;
+
+  assess_fit: (
+    job: AgentJob,
+    resume: string,
+    signal: AbortSignal,
+  ) => Promise<AssessmentResult>;
+
+  tailor_application: (
+    job: AgentJob,
+    resumeId: string,
+    signal: AbortSignal,
+  ) => Promise<DraftResult>;
+}
+
+export function selectCandidates(
+  jobs: AgentJob[],
+  limit: number,
+): AgentJob[] {
+  const unique = new Map<string, AgentJob>();
+
+  for (const job of jobs) {
+    if (job.recommendation === "skip") continue;
+
+    const existing = unique.get(job.externalId);
+
+    if (!existing || job.fitScore > existing.fitScore) {
+      unique.set(job.externalId, job);
+    }
+  }
+
+  return [...unique.values()]
+    .sort((a, b) => {
+      const priority = { apply: 0, maybe: 1, skip: 2 };
+
+      return (
+        priority[a.recommendation] -
+        priority[b.recommendation] ||
+        b.fitScore - a.fitScore
+      );
+    })
+    .slice(0, Math.max(0, limit));
+}
