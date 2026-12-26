@@ -29,14 +29,14 @@ insert into auth.users (id, email) values
 
 do $$
 declare
-  owner_id constant uuid := '00000000-0000-4000-8000-000000000021';
-  other_id constant uuid := '00000000-0000-4000-8000-000000000022';
-  resume_id uuid;
-  job_id uuid;
-  run_id uuid;
-  second_run_id uuid;
-  result jsonb;
-  job_payload jsonb;
+  v_owner_id constant uuid := '00000000-0000-4000-8000-000000000021';
+  v_other_id constant uuid := '00000000-0000-4000-8000-000000000022';
+  v_resume_id uuid;
+  v_job_id uuid;
+  v_run_id uuid;
+  v_second_run_id uuid;
+  v_result jsonb;
+  v_job_payload jsonb;
 begin
   perform pg_temp.check_true(
     has_function_privilege('service_role',
@@ -52,19 +52,19 @@ begin
   );
 
   insert into public.resumes (user_id, label, category, resume_text, version)
-  values (owner_id, 'Original', 'Software Engineer', 'Confirmed Python experience', 1)
-  returning id into resume_id;
-  result := public.record_job_search(owner_id, resume_id, '[{
+  values (v_owner_id, 'Original', 'Software Engineer', 'Confirmed Python experience', 1)
+  returning id into v_resume_id;
+  v_result := public.record_job_search(v_owner_id, v_resume_id, '[{
     "externalId":"results-fixture-1","title":"Engineer","company":"Example",
     "location":"Remote","description":"Python required","url":"https://example.test/job",
     "workplace":"remote","fitScore":82,"recommendation":"apply",
     "reasons":["Python matches"],"gaps":[],"requiredSkills":["Python"],
     "preferredSkills":[],"uncertainties":[]
   }]');
-  job_id := (result->0->>'id')::uuid;
-  job_payload := jsonb_build_array(jsonb_build_object(
+  v_job_id := (v_result->0->>'id')::uuid;
+  v_job_payload := jsonb_build_array(jsonb_build_object(
     'job', jsonb_build_object(
-      'id', job_id, 'fitScore', 82, 'recommendation', 'apply',
+      'id', v_job_id, 'fitScore', 82, 'recommendation', 'apply',
       'reasons', jsonb_build_array('Python matches'),
       'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb
     ),
@@ -76,46 +76,46 @@ begin
     )
   ));
 
-  result := public.reserve_agent_run(owner_id, 'run-agent', 10, 10);
-  run_id := (result->>'run_id')::uuid;
-  result := public.persist_agent_result(
-    owner_id, run_id, resume_id, 'awaiting_approval',
+  v_result := public.reserve_agent_run(v_owner_id, 'run-agent', 10, 10);
+  v_run_id := (v_result->>'run_id')::uuid;
+  v_result := public.persist_agent_result(
+    v_owner_id, v_run_id, v_resume_id, 'awaiting_approval',
     '{"targetTitles":["Engineer"]}',
     '{"searches":1,"jobs":1,"assessments":1,"drafts":1,"toolCalls":3}',
-    '[]', job_payload
+    '[]', v_job_payload
   );
   perform pg_temp.check_true(
-    result->>'saved' = 'true' and result->>'run_id' = run_id::text
-      and result->>'job_count' = '1',
+    v_result->>'saved' = 'true' and v_result->>'run_id' = v_run_id::text
+      and v_result->>'job_count' = '1',
     'result acknowledgment matches the persisted rows'
   );
   perform pg_temp.check_true(
-    (select status = 'completed' and completed_at is not null
-       from public.agent_runs where id = run_id),
+    (select ar.status = 'completed' and ar.completed_at is not null
+       from public.agent_runs as ar where ar.id = v_run_id),
     'result and execution completion are committed together'
   );
   perform pg_temp.check_true(
-    exists (select 1 from public.agent_run_jobs
-      where agent_run_jobs.run_id = run_id and user_id = owner_id
-        and draft_resume = 'Confirmed Python experience'),
+    exists (select 1 from public.agent_run_jobs as arj
+      where arj.run_id = v_run_id and arj.user_id = v_owner_id
+        and arj.draft_resume = 'Confirmed Python experience'),
     'eligible draft is stored for the owner'
   );
   begin
     perform public.persist_agent_result(
-      other_id, run_id, resume_id, 'completed', '{}', '{}', '[]', '[]'
+      v_other_id, v_run_id, v_resume_id, 'completed', '{}', '{}', '[]', '[]'
     );
     raise exception 'Expected cross-user persistence to fail';
   exception when insufficient_privilege then null;
   end;
 
-  result := public.reserve_agent_run(owner_id, 'run-agent', 10, 10);
-  second_run_id := (result->>'run_id')::uuid;
+  v_result := public.reserve_agent_run(v_owner_id, 'run-agent', 10, 10);
+  v_second_run_id := (v_result->>'run_id')::uuid;
   begin
     perform public.persist_agent_result(
-      owner_id, second_run_id, resume_id, 'completed', '{}', '{}', '[]',
+      v_owner_id, v_second_run_id, v_resume_id, 'completed', '{}', '{}', '[]',
       jsonb_build_array(jsonb_build_object(
         'job', jsonb_build_object(
-          'id', job_id, 'fitScore', 70, 'recommendation', 'maybe',
+          'id', v_job_id, 'fitScore', 70, 'recommendation', 'maybe',
           'reasons', '[]'::jsonb, 'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb
         ),
         'draft', jsonb_build_object('resume', 'Draft', 'cover_letter', 'Letter')
@@ -125,49 +125,50 @@ begin
   exception when check_violation then null;
   end;
   perform pg_temp.check_true(
-    not exists (select 1 from public.agent_run_results where agent_run_results.run_id = second_run_id)
-      and (select status = 'running' and completed_at is null
-        from public.agent_runs where id = second_run_id),
+    not exists (select 1 from public.agent_run_results as arr where arr.run_id = v_second_run_id)
+      and (select ar.status = 'running' and ar.completed_at is null
+        from public.agent_runs as ar where ar.id = v_second_run_id),
     'invalid child row rolls back result and execution finalization'
   );
 
   begin
     perform public.persist_agent_result(
-      owner_id, run_id, resume_id, 'completed', '{}', '{}', '[]', '[]'
+      v_owner_id, v_run_id, v_resume_id, 'completed', '{}', '{}', '[]', '[]'
     );
     raise exception 'Expected duplicate persistence to fail';
   exception when check_violation then null;
   end;
 
-  update public.agent_runs set created_at = clock_timestamp() - interval '6 minutes'
-    where id = second_run_id;
+  update public.agent_runs as ar
+    set created_at = clock_timestamp() - interval '6 minutes'
+    where ar.id = v_second_run_id;
   begin
     perform public.persist_agent_result(
-      owner_id, second_run_id, resume_id, 'completed', '{}', '{}', '[]', '[]'
+      v_owner_id, v_second_run_id, v_resume_id, 'completed', '{}', '{}', '[]', '[]'
     );
     raise exception 'Expected stale execution to fail';
   exception when check_violation then null;
   end;
 
-  perform set_config('test.owner_id', owner_id::text, true);
-  perform set_config('test.resume_id', resume_id::text, true);
-  perform set_config('test.job_id', job_id::text, true);
+  perform set_config('test.owner_id', v_owner_id::text, true);
+  perform set_config('test.resume_id', v_resume_id::text, true);
+  perform set_config('test.job_id', v_job_id::text, true);
 end;
 $$;
 
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000021';
 do $$
-declare app public.applications;
+declare v_app public.applications;
 begin
-  app := public.create_application(current_setting('test.job_id')::uuid,
+  v_app := public.create_application(current_setting('test.job_id')::uuid,
     current_setting('test.resume_id')::uuid);
-  app := public.transition_application(app.id, app.revision, 'preparing');
-  app := public.save_application_draft(app.id, app.revision, app.resume_id,
+  v_app := public.transition_application(v_app.id, v_app.revision, 'preparing');
+  v_app := public.save_application_draft(v_app.id, v_app.revision, v_app.resume_id,
     'Existing approved résumé', 'Existing approved letter');
-  app := public.transition_application(app.id, app.revision, 'ready_for_review');
-  app := public.transition_application(app.id, app.revision, 'approved');
-  perform set_config('test.approved_application', app.id::text, true);
+  v_app := public.transition_application(v_app.id, v_app.revision, 'ready_for_review');
+  v_app := public.transition_application(v_app.id, v_app.revision, 'approved');
+  perform set_config('test.approved_application', v_app.id::text, true);
 end;
 $$;
 reset role;
@@ -175,28 +176,28 @@ reset role;
 set local role service_role;
 do $$
 declare
-  app_id uuid := current_setting('test.approved_application')::uuid;
-  before_row public.applications;
-  after_row public.applications;
-  owner_id uuid := current_setting('test.owner_id')::uuid;
-  resume_id uuid := current_setting('test.resume_id')::uuid;
-  run_id uuid;
-  reservation jsonb;
+  v_app_id uuid := current_setting('test.approved_application')::uuid;
+  v_before_row public.applications;
+  v_after_row public.applications;
+  v_owner_id uuid := current_setting('test.owner_id')::uuid;
+  v_resume_id uuid := current_setting('test.resume_id')::uuid;
+  v_run_id uuid;
+  v_reservation jsonb;
 begin
-  select * into before_row from public.applications where id = app_id;
-  reservation := public.reserve_agent_run(owner_id, 'run-agent', 10, 10);
-  run_id := (reservation->>'run_id')::uuid;
+  select a.* into v_before_row from public.applications as a where a.id = v_app_id;
+  v_reservation := public.reserve_agent_run(v_owner_id, 'run-agent', 10, 10);
+  v_run_id := (v_reservation->>'run_id')::uuid;
   perform public.persist_agent_result(
-    owner_id, run_id, resume_id, 'completed', '{}',
+    v_owner_id, v_run_id, v_resume_id, 'completed', '{}',
     '{"searches":1,"jobs":0,"assessments":0,"drafts":0,"toolCalls":1}',
     '[]', '[]'
   );
-  select * into after_row from public.applications where id = app_id;
+  select a.* into v_after_row from public.applications as a where a.id = v_app_id;
   perform pg_temp.check_true(
-    after_row.status = before_row.status and after_row.revision = before_row.revision
-      and after_row.approved_at = before_row.approved_at
-      and after_row.approved_resume_id = before_row.approved_resume_id
-      and after_row.approved_draft_version = before_row.approved_draft_version,
+    v_after_row.status = v_before_row.status and v_after_row.revision = v_before_row.revision
+      and v_after_row.approved_at = v_before_row.approved_at
+      and v_after_row.approved_resume_id = v_before_row.approved_resume_id
+      and v_after_row.approved_draft_version = v_before_row.approved_draft_version,
     'agent result persistence leaves existing applications and approvals unchanged'
   );
 end;
