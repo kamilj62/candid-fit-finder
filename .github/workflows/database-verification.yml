@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 30
     env:
       SUPABASE_CI_PROJECT_ID: ci${{ github.run_id }}a${{ github.run_attempt }}
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
       SUPABASE_TELEMETRY_DISABLED: "1"
 
     steps:
@@ -81,10 +82,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="public.ecr.aws/supabase/postgres"
+          image="ghcr.io/supabase/postgres"
           # Tag 17.6.1.155 builds supautils 3.4.0; this is the OCI index digest.
           digest="sha256:3866d94d8426927e8db3f1c5d790752292bfbe27b5f1f46e199ae1b7d3c1710b"
-          docker pull --platform linux/amd64 "${image}@${digest}"
+          attempt=1
+          while ! docker pull --platform linux/amd64 "${image}@${digest}"; do
+            if [[ "$attempt" -ge 4 ]]; then
+              echo "Pinned PostgreSQL image pull failed after four GHCR attempts."
+              exit 1
+            fi
+            delay=$((2 ** attempt))
+            echo "GHCR pull attempt ${attempt}/4 failed; retrying in ${delay}s."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
           docker tag "${image}@${digest}" "${image}:17.6.1.155"
           docker image inspect "${image}:17.6.1.155" --format '{{.Id}}' >"$RUNNER_TEMP/pinned-postgres-image-id"
           echo "Prepared pinned PostgreSQL image 17.6.1.155 (linux/amd64, digest ${digest})."
