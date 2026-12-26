@@ -471,7 +471,7 @@ describe("assess-fit", () => {
     ] }));
 
     const response = await post(assessFit, request);
-    expect(await response.json()).toEqual({ assessment: "Strong match\nSome gaps" });
+    expect(await response.json()).toEqual({ assessment: "Strong match\nSome gaps", verdict: "review" });
     const [url, options] = providerFetch.mock.calls[0];
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     expect(JSON.parse(String(options?.body))).toMatchObject({ model: "claude-sonnet-5-5" });
@@ -563,5 +563,118 @@ describe("protected endpoints", () => {
     expect(response.status).toBe(503);
     expect(providerFetch).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith("Protected endpoint could not complete:", "tailor-application");
+  });
+});
+
+describe("Structured fit assessment responses", () => {
+  const request = {
+    resume: "Python, FastAPI, machine learning",
+    jobDescription: "AI Engineer",
+  };
+
+  function mockAssessment(text: string) {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+
+    providerFetch.mockResolvedValueOnce(
+      Response.json({
+        content: [{ type: "text", text }],
+      }),
+    );
+  }
+
+  it.each(["proceed", "review", "reject"] as const)(
+    "preserves a valid %s verdict",
+    async (verdict) => {
+      mockAssessment(JSON.stringify({
+        assessment: "Candidate fit assessment",
+        verdict,
+      }));
+
+      const response = await post(assessFit, request);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        assessment: "Candidate fit assessment",
+        verdict,
+      });
+    },
+  );
+
+  it("defaults to review for a missing verdict", async () => {
+    mockAssessment(JSON.stringify({
+      assessment: "Qualifications require verification",
+    }));
+
+    const response = await post(assessFit, request);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      assessment: "Qualifications require verification",
+      verdict: "review",
+    });
+  });
+
+  it("defaults to review for an invalid verdict", async () => {
+    mockAssessment(JSON.stringify({
+      assessment: "Candidate assessment",
+      verdict: "approved",
+    }));
+
+    const response = await post(assessFit, request);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      assessment: "Candidate assessment",
+      verdict: "review",
+    });
+  });
+
+  it("defaults to review for malformed JSON", async () => {
+    mockAssessment('{"verdict":"proceed"');
+
+    const response = await post(assessFit, request);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      verdict: "review",
+    });
+  });
+
+  it("blocks proceed when assessment content is missing", async () => {
+    mockAssessment(JSON.stringify({
+      verdict: "proceed",
+    }));
+
+    const response = await post(assessFit, request);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      verdict: "review",
+    });
+  });
+
+  it("blocks proceed when assessment content is empty", async () => {
+    mockAssessment(JSON.stringify({
+      assessment: "   ",
+      verdict: "proceed",
+    }));
+
+    const response = await post(assessFit, request);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      verdict: "review",
+    });
+  });
+
+  it("rejects an empty provider response", async () => {
+    mockAssessment("   ");
+
+    const response = await post(assessFit, request);
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: "AI response did not contain an assessment",
+    });
   });
 });

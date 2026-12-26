@@ -77,14 +77,20 @@ export async function runAgent(
     }
 
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const timer = setTimeout(
-      () => controller.abort(),
-      remaining,
-    );
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Execution deadline exceeded"));
+      }, remaining);
+    });
 
     try {
-      const result = await action(controller.signal);
+      const result = await Promise.race([
+        action(controller.signal),
+        timeout,
+      ]);
 
       if (controller.signal.aborted || Date.now() >= deadline) {
         throw new Error("Execution deadline exceeded");
@@ -148,7 +154,7 @@ export async function runAgent(
   const draftCandidates = jobs.filter(
     (candidate) =>
       candidate.job.recommendation === "apply" &&
-      candidate.assessment !== undefined,
+      candidate.assessment?.verdict === "proceed",
   );
 
   for (const candidate of draftCandidates.slice(0, budget.maxDrafts)) {

@@ -54,6 +54,7 @@ function mockTools(jobs: AgentJob[] = []) {
     })),
     assess_fit: vi.fn(async () => ({
       assessment: "Strong technical alignment",
+      verdict: "proceed" as "proceed" | "review" | "reject",
     })),
     tailor_application: vi.fn(async () => ({
       resume,
@@ -226,5 +227,201 @@ describe("Agent orchestrator", () => {
     expect(result.state.usage.assessments).toBe(2);
     expect(result.jobs[0].draft).toBeUndefined();
     expect(result.jobs[1].draft).toBeDefined();
+  });
+});
+
+describe("Agent execution resilience", () => {
+  it("stops waiting for an unresponsive search tool", async () => {
+    const tools = mockTools();
+
+    tools.search_jobs.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    const result = await runAgent(
+      "timeout-test",
+      request,
+      resume,
+      tools,
+      {
+        ...DEFAULT_AGENT_BUDGET,
+        maxRuntimeMs: 50,
+      },
+    );
+
+    expect(result.state.status).toBe("failed");
+    expect(result.state.events[0].message)
+      .toBe("Execution deadline exceeded");
+
+    expect(tools.assess_fit).not.toHaveBeenCalled();
+    expect(tools.tailor_application)
+      .not.toHaveBeenCalled();
+  });
+
+  it("propagates cancellation to the active tool", async () => {
+    let receivedSignal: AbortSignal | undefined;
+
+    const tools = {
+      ...mockTools(),
+      search_jobs: vi.fn(
+        (_request: AgentRequest, signal: AbortSignal) => {
+          receivedSignal = signal;
+
+          return new Promise<{
+            jobs: AgentJob[];
+            partial: boolean;
+          }>(() => {});
+        },
+      ),
+    };
+
+    const result = await runAgent(
+      "cancel-test",
+      request,
+      resume,
+      tools,
+      {
+        ...DEFAULT_AGENT_BUDGET,
+        maxRuntimeMs: 50,
+      },
+    );
+
+    expect(receivedSignal?.aborted).toBe(true);
+    expect(result.state.status).toBe("failed");
+  });
+
+  it("blocks further execution after an assessment timeout", async () => {
+    const tools = mockTools([
+      makeJob("a", 95, "apply"),
+      makeJob("b", 85, "apply"),
+    ]);
+
+    tools.assess_fit.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    const result = await runAgent(
+      "assessment-timeout",
+      request,
+      resume,
+      tools,
+      {
+        ...DEFAULT_AGENT_BUDGET,
+        maxRuntimeMs: 50,
+      },
+    );
+
+    expect(result.state.status).toBe("partial");
+    expect(tools.assess_fit).toHaveBeenCalledTimes(1);
+    expect(tools.tailor_application)
+      .not.toHaveBeenCalled();
+
+    expect(result.state.events.some(
+      (event) =>
+        event.status === "failed" &&
+        event.message === "Execution deadline exceeded",
+    )).toBe(true);
+  });
+
+  it("preserves usable results from a partial search", async () => {
+    const tools = mockTools();
+
+    tools.search_jobs.mockResolvedValueOnce({
+      jobs: [makeJob("a", 95, "apply")],
+      partial: true,
+    });
+
+    const result = await runAgent(
+      "partial-search",
+      request,
+      resume,
+      tools,
+    );
+
+    expect(result.state.status).toBe("partial");
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs[0].draft).toBeDefined();
+  });
+});
+
+describe("Structured assessment safeguards", () => {
+  it.each(["review", "reject"] as const)(
+    "blocks drafting when the verdict is %s",
+    async (verdict) => {
+      const tools = mockTools([
+        makeJob("a", 95, "apply"),
+      ]);
+
+      tools.assess_fit.mockResolvedValueOnce({
+        assessment: "Additional concerns identified",
+        verdict,
+      });
+
+      const result = await runAgent(
+        "verdict-test", request, resume, tools,
+      );
+
+      expect(result.state.status).toBe("completed");
+      expect(result.jobs[0].assessment?.verdict)
+        .toBe(verdict);
+      expect(result.jobs[0].draft).toBeUndefined();
+      expect(tools.tailor_application)
+        .not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks drafting when the verdict is missing", async () => {
+    const tools = {
+      ...mockTools([makeJob("a", 95, "apply")]),
+      assess_fit: vi.fn(async () => ({
+        assessment: "Unstructured assessment",
+      } as unknown as import(
+        "../supabase/functions/run-agent/tools"
+      ).AssessmentResult)),
+    };
+
+    const result = await runAgent(
+      "missing-verdict", request, resume, tools,
+    );
+
+    expect(result.jobs[0].draft).toBeUndefined();
+    expect(tools.tailor_application)
+      .not.toHaveBeenCalled();
+  });
+
+  it("blocks drafting when the verdict is invalid", async () => {
+    const tools = {
+      ...mockTools([makeJob("a", 95, "apply")]),
+      assess_fit: vi.fn(async () => ({
+        assessment: "Invalid provider response",
+        verdict: "approved",
+      } as unknown as import(
+        "../supabase/functions/run-agent/tools"
+      ).AssessmentResult)),
+    };
+
+    const result = await runAgent(
+      "invalid-verdict", request, resume, tools,
+    );
+
+    expect(result.jobs[0].draft).toBeUndefined();
+    expect(tools.tailor_application)
+      .not.toHaveBeenCalled();
+  });
+
+  it("cannot override a maybe recommendation", async () => {
+    const tools = mockTools([
+      makeJob("a", 70, "maybe"),
+    ]);
+
+    const result = await runAgent(
+      "maybe-test", request, resume, tools,
+    );
+
+    expect(result.jobs[0].assessment?.verdict)
+      .toBe("proceed");
+    expect(result.jobs[0].draft).toBeUndefined();
+    expect(tools.tailor_application)
+      .not.toHaveBeenCalled();
   });
 });

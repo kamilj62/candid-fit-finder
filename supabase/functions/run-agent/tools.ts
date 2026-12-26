@@ -19,8 +19,14 @@ export interface SearchResult {
   partial: boolean;
 }
 
+export type AssessmentVerdict =
+  | "proceed"
+  | "review"
+  | "reject";
+
 export interface AssessmentResult {
   assessment: string;
+  verdict: AssessmentVerdict;
 }
 
 export interface DraftResult {
