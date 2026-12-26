@@ -133,7 +133,7 @@ jobs:
             --expected-image-id "$(cat "$RUNNER_TEMP/pinned-postgres-image-id")" \
             --container "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
-      - name: Apply and verify all five application migrations
+      - name: Apply and verify all six application migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -153,13 +153,18 @@ jobs:
               '20261225000200',
               '20261226000100',
               '20261226000200',
-              '20261226000300'
+              '20261226000300',
+              '20261226000400'
             )")"
-          if [[ "$applied" != "5" ]]; then
-            echo "Expected five application migrations to be recorded; found ${applied}."
+          if [[ "$applied" != "6" ]]; then
+            echo "Expected six application migrations to be recorded; found ${applied}."
             exit 1
           fi
-          echo "All five application migrations are recorded in the isolated database."
+          echo "All six application migrations are recorded in the isolated database."
+
+      - name: Verify the résumé migration preserves existing profiles
+        shell: bash
+        run: bash scripts/ci/test-resume-migration-compat.sh "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
       - name: Run the three SQL integration suites
         shell: bash

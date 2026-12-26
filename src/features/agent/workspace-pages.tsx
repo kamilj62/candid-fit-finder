@@ -28,6 +28,7 @@ export function Dashboard() {
         <PageHeading title={profile.data?.full_name ? `Welcome back, ${profile.data.full_name}` : "Your career overview"} description="A clear view of your job search, applications, and next steps." />
         <Button asChild className="rounded-xl"><Link to="/agent"><Sparkles className="size-4" />Open AI Agent</Link></Button>
       </div>
+      {!profile.isPending && !resumes.isPending && !profile.error && !resumes.error && (profile.data === null || resumes.data?.length === 0) && <Panel title="Build your profile from a résumé"><p className="text-sm text-muted-foreground">Upload an original résumé to prepare a profile draft. You can edit every suggestion and confirm it before anything is saved.</p><div className="flex flex-wrap gap-2"><Button asChild size="sm"><Link to="/onboarding"><FileText className="size-4" />Start with a résumé</Link></Button><Button asChild variant="outline" size="sm"><Link to="/profile">Enter profile manually</Link></Button></div></Panel>}
       <Panel title="Recommended opportunities">
         <LoadState loading={matches.isPending} error={matches.error} />
         {matches.data?.length ? <JobResultsList jobs={matches.data.slice(0, 4)} actions={(job) => <JobActions job={job} />} />

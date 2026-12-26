@@ -24,7 +24,8 @@ $$;
 
 insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-000000000001', 'owner@example.test'),
-  ('00000000-0000-4000-8000-000000000002', 'other@example.test');
+  ('00000000-0000-4000-8000-000000000002', 'other@example.test'),
+  ('00000000-0000-4000-8000-000000000003', 'parser-quota@example.test');
 
 set local role anon;
 select pg_temp.expect_error('select * from public.candidate_profiles', '42501');
@@ -36,6 +37,8 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
 insert into public.candidate_profiles (user_id, full_name, work_authorization)
 values (auth.uid(), 'Owner Example', 'Private candidate notes');
+select pg_temp.check_true((select certifications = '[]'::jsonb and projects = '[]'::jsonb
+  from public.candidate_profiles where user_id = auth.uid()), 'new structured profile sections default to empty arrays');
 select pg_temp.expect_error($code$
   insert into public.candidate_profiles (user_id, full_name)
   values ('00000000-0000-4000-8000-000000000002', 'Wrong owner')
@@ -78,6 +81,8 @@ declare
   first jsonb;
   denied jsonb;
   second jsonb;
+  parser_run jsonb;
+  parser_denied jsonb;
   daily_first jsonb;
   daily_denied jsonb;
   p_user constant uuid := '00000000-0000-4000-8000-000000000001';
@@ -94,8 +99,13 @@ begin
   second := public.reserve_agent_run(o_user, 'search-jobs', 1, 5);
   daily_first := public.reserve_agent_run(p_user, 'tailor-application', 10, 1);
   daily_denied := public.reserve_agent_run(p_user, 'tailor-application', 10, 1);
+  parser_run := public.reserve_agent_run('00000000-0000-4000-8000-000000000003', 'parse-resume', 1, 5);
+  parser_denied := public.reserve_agent_run('00000000-0000-4000-8000-000000000003', 'parse-resume', 1, 5);
   perform pg_temp.check_true(first ? 'run_id' and (denied->>'retry_after')::integer > 0 and second ? 'run_id', 'per-user minute quota');
   perform pg_temp.check_true(daily_first ? 'run_id' and (daily_denied->>'retry_after')::integer > 0, 'per-user daily quota');
+  perform pg_temp.check_true(parser_run ? 'run_id' and (parser_denied->>'retry_after')::integer > 0,
+    'résumé parsing enforces its own per-user minute quota');
+  perform public.finish_agent_run('00000000-0000-4000-8000-000000000003', (parser_run->>'run_id')::uuid, 'completed');
   perform public.finish_agent_run(p_user, (first->>'run_id')::uuid, 'partial');
 
   first := public.record_job_search(p_user, current_setting('test.resume_first')::uuid, input);

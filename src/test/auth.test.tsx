@@ -40,7 +40,7 @@ const session: Session = {
 function workspace(cache = new QueryClient()) {
   return render(
     <QueryClientProvider client={cache}>
-      <MemoryRouter initialEntries={["/applications"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={["/applications"]}>
         <Routes>
           <Route element={<AuthGate />}>
             <Route path="/applications" element={<h1>Private applications</h1>} />

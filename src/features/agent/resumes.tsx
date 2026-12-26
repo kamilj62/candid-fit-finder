@@ -1,10 +1,12 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { extractResumeText, type ExtractionProgress, MAX_RESUME_FILE_SIZE, MAX_RESUME_TEXT_LENGTH } from "@/lib/resume-extraction";
 import { messageFor, useAccount, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, Field, LoadState, PageHeading, Panel } from "./presentation";
 
@@ -13,8 +15,8 @@ const fileTypes = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   txt: "text/plain",
 };
-const fileLimit = 8 * 1024 * 1024;
-const textLimit = 20000;
+const fileLimit = MAX_RESUME_FILE_SIZE;
+const textLimit = MAX_RESUME_TEXT_LENGTH;
 type Resume = Tables<"resumes">;
 
 export default function ResumesPage() {
@@ -30,11 +32,21 @@ export default function ResumesPage() {
   const [uploadPath, setUploadPath] = useState<string | null>(null);
   const [inputVersion, setInputVersion] = useState(0);
   const latestFileChoice = useRef(0);
+  const extractionController = useRef<AbortController | null>(null);
   const [reading, setReading] = useState(false);
+  const [extractionProgress, setExtractionProgress] = useState<ExtractionProgress | null>(null);
+  const [extractionError, setExtractionError] = useState("");
+  const [extractionWarning, setExtractionWarning] = useState("");
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const [extractionComplete, setExtractionComplete] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => () => extractionController.current?.abort(), []);
 
   function chooseVersion(resume: Resume | null) {
     latestFileChoice.current += 1;
+    extractionController.current?.abort();
+    extractionController.current = null;
     setReading(false);
     setPrevious(resume);
     setName(resume?.label ?? "");
@@ -42,43 +54,61 @@ export default function ResumesPage() {
     setText(resume?.resume_text ?? "");
     setFile(null);
     setUploadPath(null);
+    setExtractionProgress(null);
+    setExtractionError("");
+    setExtractionWarning("");
+    setReviewAcknowledged(false);
+    setExtractionComplete(false);
     setInputVersion((version) => version + 1);
   }
 
   async function chooseFile(picked: File | undefined) {
+    extractionController.current?.abort();
     const choice = ++latestFileChoice.current;
     setReading(false);
     setFile(null);
     setUploadPath(null);
+    setText("");
+    setExtractionProgress(null);
+    setExtractionError("");
+    setExtractionWarning("");
+    setReviewAcknowledged(false);
+    setExtractionComplete(false);
     if (!picked) return;
     const extension = picked.name.split(".").pop()?.toLowerCase();
     if (!extension || !(extension in fileTypes) || !picked.size || picked.size > fileLimit || picked.name.length > 255) {
-      toast({ variant: "destructive", title: "Choose a PDF, DOCX, or TXT file up to 8 MB" });
+      setExtractionError("Choose a non-empty PDF, DOCX, or TXT résumé that is 8 MB or smaller.");
       setInputVersion((version) => version + 1);
       return;
     }
-    if (extension === "txt") {
-      setReading(true);
-      try {
-        const content = await picked.text();
-        if (choice !== latestFileChoice.current) return;
-        if (content.length > textLimit) throw new Error("TXT exceeds the 20,000-character limit.");
-        setText(content);
-      } catch (error) {
-        if (choice !== latestFileChoice.current) return;
-        toast({ variant: "destructive", title: "Could not read the text file", description: messageFor(error, "Please paste the text instead.") });
-        setInputVersion((version) => version + 1);
-        return;
-      } finally {
-        if (choice === latestFileChoice.current) setReading(false);
+    setFile(picked);
+    const controller = new AbortController();
+    extractionController.current = controller;
+    setReading(true);
+    try {
+      const result = await extractResumeText(picked, (progress) => {
+        if (choice === latestFileChoice.current) setExtractionProgress(progress);
+      }, controller.signal);
+      if (choice !== latestFileChoice.current) return;
+      setText(result.text);
+      setExtractionWarning(result.warning ?? "");
+      setReviewAcknowledged(false);
+      setExtractionComplete(true);
+    } catch (error) {
+      if (choice !== latestFileChoice.current) return;
+      setExtractionError(messageFor(error, "Text extraction failed. Enter and review the résumé text manually."));
+      setInputVersion((version) => version + 1);
+    } finally {
+      if (choice === latestFileChoice.current) {
+        setReading(false);
+        extractionController.current = null;
       }
     }
-    setFile(picked);
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (reading || !name.trim() || !category.trim() || (!text.trim() && !file)) return;
+    if (reading || !name.trim() || !category.trim() || !text.trim() || text.length > textLimit || (extractionWarning && !reviewAcknowledged)) return;
 
     setBusy(true);
     try {
@@ -140,12 +170,22 @@ export default function ResumesPage() {
               <Input key={inputVersion} disabled={busy} type="file" accept=".pdf,.docx,.txt"
                 onChange={(event) => { void chooseFile(event.target.files?.[0]); }} />
             </Field>
+            {reading && <div role="status" aria-live="polite" className="space-y-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
+              <p className="flex items-center gap-2"><LoaderCircle className="size-4 shrink-0 animate-spin text-primary" aria-hidden="true" />{extractionProgress?.message ?? "Preparing résumé text extraction…"}</p>
+              {extractionProgress?.total && <progress aria-label="PDF text extraction progress" className="h-2 w-full accent-primary" max={extractionProgress.total} value={extractionProgress.current ?? 0} />}
+            </div>}
+            {extractionComplete && !reading && <p role="status" className="text-sm text-emerald-700">Text extracted. Review and edit it below before saving. The original file will be preserved.</p>}
+            {extractionWarning && <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
+              <p>{extractionWarning}</p>
+              <label className="flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1 accent-primary" checked={reviewAcknowledged} onChange={(event) => setReviewAcknowledged(event.target.checked)} />I compared the extracted text with the original and added any missing information.</label>
+            </div>}
+            {extractionError && <p role="alert" className="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-sm text-destructive">{extractionError} The original file is still selected; saving requires non-empty searchable text.</p>}
             <Field label="Searchable text">
-              <Textarea maxLength={textLimit} value={text} rows={9} onChange={(event) => setText(event.target.value)} />
+              <Textarea maxLength={textLimit} disabled={reading || busy} value={text} rows={9} onChange={(event) => { setText(event.target.value); if (extractionWarning) setReviewAcknowledged(false); }} aria-describedby="resume-text-help" />
             </Field>
-            <p className="text-xs text-muted-foreground">TXT is imported as text. For PDF or DOCX, paste verified text if you want to use the version for search or tailoring.</p>
+            <p id="resume-text-help" className="text-xs text-muted-foreground">Text is extracted on this device and is not sent to a document-processing service. Review it for accuracy before saving. Scanned PDFs need manually verified text because OCR is not included.</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={busy || reading || !name.trim() || !category.trim() || (!text.trim() && !file)}>Save original version</Button>
+              <Button type="submit" disabled={busy || reading || !name.trim() || !category.trim() || !text.trim() || text.length > MAX_RESUME_TEXT_LENGTH || Boolean(extractionWarning && !reviewAcknowledged)}>Save original version</Button>
               {previous && <Button type="button" variant="outline" disabled={busy} onClick={() => chooseVersion(null)}>Start a separate résumé</Button>}
             </div>
           </form>

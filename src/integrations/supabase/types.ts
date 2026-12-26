@@ -272,6 +272,7 @@ export type Database = {
       }
       candidate_profiles: {
         Row: {
+          certifications: Json
           contact_email: string
           created_at: string
           education: Json
@@ -285,6 +286,7 @@ export type Database = {
           minimum_salary: number | null
           phone: string
           portfolio_url: string
+          projects: Json
           preferred_location: string
           preferred_titles: string[]
           salary_currency: string
@@ -295,6 +297,7 @@ export type Database = {
           work_authorization: string
         }
         Insert: {
+          certifications?: Json
           contact_email?: string
           created_at?: string
           education?: Json
@@ -308,6 +311,7 @@ export type Database = {
           minimum_salary?: number | null
           phone?: string
           portfolio_url?: string
+          projects?: Json
           preferred_location?: string
           preferred_titles?: string[]
           salary_currency?: string
@@ -318,6 +322,7 @@ export type Database = {
           work_authorization?: string
         }
         Update: {
+          certifications?: Json
           contact_email?: string
           created_at?: string
           education?: Json
@@ -331,6 +336,7 @@ export type Database = {
           minimum_salary?: number | null
           phone?: string
           portfolio_url?: string
+          projects?: Json
           preferred_location?: string
           preferred_titles?: string[]
           salary_currency?: string

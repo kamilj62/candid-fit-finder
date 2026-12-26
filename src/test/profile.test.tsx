@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import ProfilePage from "@/features/agent/profile";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
@@ -18,7 +19,7 @@ vi.mock("@/features/agent/data", () => ({
 }));
 
 it("requires verification again after editing a verified history record", () => {
-  render(<ProfilePage />);
+  render(<MemoryRouter><ProfilePage /></MemoryRouter>);
   const education = within(screen.getByRole("group", { name: "Education record 1" }));
   const employment = within(screen.getByRole("group", { name: "Employment record 1" }));
   const educationVerified = education.getByRole("checkbox", { name: "I verified these details" });

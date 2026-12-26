@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,6 +12,8 @@ import { Field, LoadState, PageHeading, Panel, selectClass } from "./presentatio
 
 type Profile = Tables<"candidate_profiles">;
 type HistoryEntry = { organization: string; title: string; start: string; end: string; verified: boolean };
+type CertificationEntry = { name: string; issuer: string; date: string; verified: boolean };
+type ProjectEntry = { name: string; description: string; technologies: string; url: string; kind: "independent" | "coursework" | "unknown"; verified: boolean };
 const blankEntry = { organization: "", title: "", start: "", end: "", verified: false };
 
 function history(value?: Json): HistoryEntry[] {
@@ -22,6 +25,29 @@ function history(value?: Json): HistoryEntry[] {
     return [{
       organization, title, start: typeof start === "string" ? start : "",
       end: typeof end === "string" ? end : "", verified: verified === true,
+    }];
+  });
+}
+
+function certifications(value?: Json): CertificationEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.name !== "string") return [];
+    return [{ name: entry.name, issuer: typeof entry.issuer === "string" ? entry.issuer : "", date: typeof entry.date === "string" ? entry.date : "", verified: entry.verified === true }];
+  });
+}
+
+function projects(value?: Json): ProjectEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.name !== "string") return [];
+    return [{
+      name: entry.name,
+      description: typeof entry.description === "string" ? entry.description : "",
+      technologies: Array.isArray(entry.technologies) ? entry.technologies.filter((item): item is string => typeof item === "string").join(", ") : "",
+      url: typeof entry.url === "string" ? entry.url : "",
+      kind: entry.kind === "independent" || entry.kind === "coursework" ? entry.kind : "unknown",
+      verified: entry.verified === true,
     }];
   });
 }
@@ -94,6 +120,8 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
   });
   const [education, setEducation] = useState(() => history(profile?.education));
   const [employment, setEmployment] = useState(() => history(profile?.employment));
+  const [certificationRecords, setCertificationRecords] = useState(() => certifications(profile?.certifications));
+  const [projectRecords, setProjectRecords] = useState(() => projects(profile?.projects));
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((old) => ({ ...old, [key]: value }));
 
   const input = (key: keyof typeof form, label: string, type = "text", limits?: { min: number; max: number }) => (
@@ -116,7 +144,7 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
     try {
       const list = (value: string) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
       const { error } = await supabase.from("candidate_profiles").upsert({
-        ...form, user_id: user.id, education, employment, minimum_salary, maximum_salary,
+        ...form, user_id: user.id, education, employment, certifications: certificationRecords, projects: projectRecords, minimum_salary, maximum_salary,
         preferred_titles: list(form.preferred_titles), technical_skills: list(form.technical_skills),
         experience_level: form.experience_level || null,
         max_commute_minutes: form.max_commute_minutes ? Number(form.max_commute_minutes) : null,
@@ -147,6 +175,18 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <HistoryEditor kind="Education" entries={education} onChange={setEducation} />
         <HistoryEditor kind="Employment" entries={employment} onChange={setEmployment} />
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Panel title="Certifications">
+          <p className="text-sm text-muted-foreground">Only include credentials you have actually been awarded. Coursework belongs under education or projects.</p>
+          {certificationRecords.map((entry, index) => <fieldset key={index} className="space-y-3 rounded-md border p-3"><legend className="px-1 text-xs text-muted-foreground">Certification {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={entry.name} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, name: event.target.value, verified: false } : item))} /></Field><Field label="Issuer"><Input value={entry.issuer} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, issuer: event.target.value, verified: false } : item))} /></Field><Field label="Date"><Input value={entry.date} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, date: event.target.value, verified: false } : item))} /></Field></div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.verified} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, verified: event.target.checked } : item))} />I verified this credential</label><Button type="button" variant="ghost" size="sm" onClick={() => setCertificationRecords((old) => old.filter((_, position) => position !== index))}>Remove</Button></fieldset>)}
+          <Button type="button" variant="outline" size="sm" onClick={() => setCertificationRecords((old) => [...old, { name: "", issuer: "", date: "", verified: false }])}>Add certification</Button>
+        </Panel>
+        <Panel title="Projects">
+          <p className="text-sm text-muted-foreground">Keep independent projects and coursework separate from paid employment.</p>
+          {projectRecords.map((entry, index) => <fieldset key={index} className="space-y-3 rounded-md border p-3"><legend className="px-1 text-xs text-muted-foreground">Project {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={entry.name} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, name: event.target.value, verified: false } : item))} /></Field><Field label="Project type"><select className={selectClass} value={entry.kind} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, kind: event.target.value as ProjectEntry["kind"], verified: false } : item))}><option value="independent">Independent project</option><option value="coursework">Coursework</option><option value="unknown">Unspecified</option></select></Field><Field label="Technologies"><Input value={entry.technologies} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, technologies: event.target.value, verified: false } : item))} /></Field><Field label="Project URL"><Input type="url" value={entry.url} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, url: event.target.value, verified: false } : item))} /></Field></div><Field label="Description"><Textarea maxLength={2000} value={entry.description} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, description: event.target.value, verified: false } : item))} /></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.verified} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, verified: event.target.checked } : item))} />I verified these details</label><Button type="button" variant="ghost" size="sm" onClick={() => setProjectRecords((old) => old.filter((_, position) => position !== index))}>Remove</Button></fieldset>)}
+          <Button type="button" variant="outline" size="sm" onClick={() => setProjectRecords((old) => [...old, { name: "", description: "", technologies: "", url: "", kind: "unknown", verified: false }])}>Add project</Button>
+        </Panel>
       </div>
       <Panel title="Job preferences">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -192,6 +232,7 @@ export default function ProfilePage() {
   return (
     <>
       <PageHeading title="Profile" description="Keep your verified background and search preferences up to date." />
+      <div className="mb-4"><Button asChild variant="outline"><Link to="/onboarding">Import résumé to profile</Link></Button></div>
       <LoadState loading={profile.isPending} error={profile.error} />
       {profile.data !== undefined && <ProfileForm key={profile.data?.updated_at ?? "new"} profile={profile.data} />}
     </>

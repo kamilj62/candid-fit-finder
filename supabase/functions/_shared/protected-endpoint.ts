@@ -5,6 +5,7 @@ const limits = {
   "assess-fit": { bytes: 128 * 1024, minute: 4, day: 30 },
   "tailor-application": { bytes: 128 * 1024, minute: 3, day: 20 },
   "run-agent": { bytes: 16 * 1024, minute: 1, day: 5 },
+  "parse-resume": { bytes: 96 * 1024, minute: 1, day: 5 },
 };
 
 type Operation = keyof typeof limits;

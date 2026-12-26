@@ -14,6 +14,7 @@ const Settings = lazy(() => import("@/features/agent/workspace-pages").then((mod
 const FindJobs = lazy(() => import("./pages/Index"));
 const Profile = lazy(() => import("@/features/agent/profile"));
 const Resumes = lazy(() => import("@/features/agent/resumes"));
+const ResumeOnboarding = lazy(() => import("@/features/agent/resume-onboarding"));
 const Applications = lazy(() => import("@/features/agent/applications"));
 
 const queryClient = new QueryClient();
@@ -34,6 +35,7 @@ export default function App() {
                 <Route path="saved" element={<SavedJobs />} />
                 <Route path="applications" element={<Applications />} />
                 <Route path="resumes" element={<Resumes />} />
+                <Route path="onboarding" element={<ResumeOnboarding />} />
                 <Route path="profile" element={<Profile />} />
                 <Route path="settings" element={<Settings />} />
                 <Route path="*" element={<NotFound />} />
