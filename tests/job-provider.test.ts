@@ -70,4 +70,21 @@ describe("job provider foundation", () => {
     expect(requestUrl.searchParams.get("where")).toBe("Marina del Rey, CA");
     expect(requestUrl.searchParams.get("distance")).toBe("40");
   });
+
+  it("uses documented title, alternate-keyword, and relevance parameters for entry-level retrieval", async () => {
+    const budget: ProviderBudget = { reserve: vi.fn(async () => ({ allowed: true })), cooldown: vi.fn(async () => {}) };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ results: [] }));
+    const provider = new AdzunaProvider("synthetic-id", "synthetic-key", fetcher);
+    await provider.search({ title: "Software Engineer", location: "remote", experienceLevel: "entry" }, budget);
+    const requestUrl = new URL(String(fetcher.mock.calls[0][0]));
+    expect(requestUrl.searchParams.get("what")).toBe("Software Engineer");
+    expect(requestUrl.searchParams.get("title_only")).toBe("Software Engineer");
+    expect(requestUrl.searchParams.get("what_or")).toBe("Software Engineer junior associate graduate intern entry-level entry");
+    // Generic matching titles satisfy the documented OR group even if their
+    // descriptions contain none of the entry-level keywords.
+    expect(requestUrl.searchParams.get("what_or")).toContain("Software Engineer");
+    expect(requestUrl.searchParams.get("sort_by")).toBe("relevance");
+    expect(requestUrl.searchParams.get("results_per_page")).toBe("20");
+    expect(requestUrl.searchParams.has("what_exclude")).toBe(false);
+  });
 });

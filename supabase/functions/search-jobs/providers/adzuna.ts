@@ -1,4 +1,4 @@
-import { workplaceFor } from "../fit.ts";
+import { senioritySearchKeywords, workplaceFor } from "../fit.ts";
 import {
   JobProviderError,
   type JobProvider,
@@ -66,14 +66,18 @@ export class AdzunaProvider implements JobProvider {
 
   private buildUrl(query: ProviderSearchQuery): URL {
     const url = new URL("https://api.adzuna.com/v1/api/jobs/us/search/1");
+    const levelKeywords = senioritySearchKeywords(query.experienceLevel ?? null, query.title);
     url.search = new URLSearchParams({
       app_id: this.appId,
       app_key: this.appKey,
       what: query.title,
+      title_only: query.title,
       where: query.location,
-      results_per_page: "10",
+      results_per_page: "20",
+      sort_by: "relevance",
       "content-type": "application/json",
       ...(query.radiusKm ? { distance: String(query.radiusKm) } : {}),
+      ...(levelKeywords ? { what_or: levelKeywords } : {}),
     }).toString();
     return url;
   }

@@ -141,7 +141,7 @@ describe("search-jobs", () => {
       expect(url.searchParams.get("where")).toBe("remote");
       expect(url.searchParams.get("app_id")).toBe("fixture-app-id");
       expect(url.searchParams.get("app_key")).toBe("fixture-app-key");
-      expect(url.searchParams.get("results_per_page")).toBe("10");
+      expect(url.searchParams.get("results_per_page")).toBe("20");
     }
     expect(await response.json()).toMatchObject({
       jobs: [{
@@ -254,7 +254,104 @@ describe("search-jobs", () => {
     const senior = await (await post(searchJobs, {
       resumeText: "Python developer.", targetTitles: ["Software Engineer"], seniority: "entry", searchMode: "remote",
     })).json();
-    expect(senior.jobs).toContainEqual(expect.objectContaining({ externalId: "senior-role", recommendation: "skip" }));
+    expect(senior.jobs).not.toContainEqual(expect.objectContaining({ externalId: "senior-role" }));
+    expect(senior.excludedJobs).toContainEqual(expect.objectContaining({ externalId: "senior-role", recommendation: "skip" }));
+  });
+
+  it("steers entry-level retrieval and excludes explicitly senior titles without spending extra queries", async () => {
+    mockAdzunaCredentials();
+    const roles = [
+      { ...sampleListing, id: "senior-full-stack", title: "Senior Full Stack Java Developer" },
+      { ...sampleListing, id: "pasadena-java-python-a", title: "Sr. Java / Python Developer", company: { display_name: "Same Recruiter" }, location: { display_name: "Pasadena, CA" } },
+      { ...sampleListing, id: "pasadena-java-python-b", title: "Sr. Java / Python Developer", company: { display_name: "Same Recruiter" }, location: { display_name: "Pasadena, CA" } },
+      { ...sampleListing, id: "staff-engineer", title: "Staff Software Engineer" },
+      { ...sampleListing, id: "principal-engineer", title: "Principal Engineer" },
+      { ...sampleListing, id: "lead-developer", title: "Lead Java / Python Developer" },
+      { ...sampleListing, id: "generic-engineer", title: "Software Engineer", description: "Required: Python. Staff collaboration and lead generation are part of the work." },
+      { ...sampleListing, id: "junior-engineer", title: "Junior Software Engineer" },
+      { ...sampleListing, id: "associate-engineer", title: "Associate Software Engineer" },
+      { ...sampleListing, id: "engineer-one", title: "Software Engineer I" },
+    ];
+    providerFetch.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      return Response.json({ results: url.searchParams.get("what") === "Software Engineer" ? roles : [] });
+    });
+
+    const response = await post(searchJobs, {
+      resumeText: "Python, React, SQL, and independent software projects.",
+      targetTitles: ["AI/ML Engineer", "Python Developer", "Software Engineer"],
+      location: "Pasadena, CA", searchMode: "both", seniority: "entry",
+    });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(providerFetch).toHaveBeenCalledTimes(6);
+    expect(providerFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("what"))).toEqual([
+      "AI/ML Engineer", "AI/ML Engineer", "Python Developer", "Python Developer", "Software Engineer", "Software Engineer",
+    ]);
+    for (const [input] of providerFetch.mock.calls) {
+      const url = new URL(String(input));
+      expect(url.searchParams.get("sort_by")).toBe("relevance");
+      expect(url.searchParams.get("title_only")).toBe(url.searchParams.get("what"));
+      expect(url.searchParams.get("what_or")).toBe(`${url.searchParams.get("what")} junior associate graduate intern entry-level entry`);
+      expect(url.searchParams.get("what_or")).toContain(url.searchParams.get("what"));
+      expect(url.searchParams.has("what_exclude")).toBe(false);
+    }
+    expect(data.meta).toMatchObject({ totalQueries: 6, seniority: "entry", experienceFilterApplied: true, excludedIncompatibleCount: 6 });
+    expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual([
+      "associate-engineer", "engineer-one", "generic-engineer", "junior-engineer",
+    ]);
+    expect(data.excludedJobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual([
+      "lead-developer", "pasadena-java-python-a", "pasadena-java-python-b", "principal-engineer", "senior-full-stack", "staff-engineer",
+    ]);
+    expect(data.excludedJobs.filter((job: { title: string }) => job.title === "Sr. Java / Python Developer")).toHaveLength(2);
+    expect(storedIds.has("pasadena-java-python-a")).toBe(false);
+    expect(storedIds.has("pasadena-java-python-b")).toBe(false);
+  });
+
+  it("scores up to 120 retrieved candidates but persists and returns only the top 20", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const scope = url.searchParams.get("where") === "remote" ? "remote" : "nearby";
+      return Response.json({ results: Array.from({ length: 20 }, (_, index) => ({
+        ...sampleListing,
+        id: `${url.searchParams.get("what")}-${scope}-${index}`,
+        title: "Software Engineer",
+        location: { display_name: "Remote" },
+        description: `Required: Python. Synthetic ranking candidate ${index}.`,
+      })) });
+    });
+
+    const response = await post(searchJobs, {
+      resumeText: "Python developer.", targetTitles: ["AI/ML Engineer", "Python Developer", "Software Engineer"],
+      location: "Marina del Rey, CA", searchMode: "both", seniority: "entry",
+    });
+    const data = await response.json();
+    expect(providerFetch).toHaveBeenCalledTimes(6);
+    expect(data.meta).toMatchObject({ totalQueries: 6, totalFetched: 120, totalDeduped: 120 });
+    expect(data.jobs).toHaveLength(20);
+    expect(storedIds.size).toBe(20);
+  });
+
+  it("distinguishes no suitable seniority matches from a provider returning no listings", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [
+      { ...sampleListing, id: "only-senior", title: "Senior Software Engineer" },
+    ] }));
+    const filtered = await (await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Software Engineer"], seniority: "entry", searchMode: "remote",
+    })).json();
+    expect(filtered.jobs).toEqual([]);
+    expect(filtered.excludedJobs).toHaveLength(1);
+    expect(filtered.meta).toMatchObject({ totalFetched: 1, excludedIncompatibleCount: 1, experienceFilterApplied: true });
+
+    providerFetch.mockImplementation(async () => Response.json({ results: [] }));
+    const empty = await (await post(searchJobs, {
+      resumeText: "Python", targetTitles: ["Software Engineer"], seniority: "entry", searchMode: "remote",
+    })).json();
+    expect(empty.jobs).toEqual([]);
+    expect(empty.excludedJobs).toEqual([]);
+    expect(empty.meta).toMatchObject({ totalFetched: 0, excludedIncompatibleCount: 0 });
   });
 
   it("reports titles not searched when all per-title reservations are blocked by shared budgets", async () => {

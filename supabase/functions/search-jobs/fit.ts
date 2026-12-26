@@ -63,11 +63,34 @@ export function inferSeniority(resume: string): Seniority | null {
   return titleSeniority(heading);
 }
 
-function titleSeniority(title: string): Seniority | null {
-  if (/\b(intern|internship|junior|jr|entry.level|associate|new grad)\b/i.test(title)) return "entry";
-  if (/\b(senior|sr|staff|principal|lead|architect|director|vp|head of)\b/i.test(title)) return "senior";
-  if (/\b(mid.level|intermediate)\b/i.test(title)) return "mid";
+export function titleSeniority(title: string): Seniority | null {
+  if (/\b(?:senior|sr)(?:\.|\b)|\b(?:staff|principal|architect|director|vp|head of)\b/i.test(title) || isLeadLevelTitle(title)) return "senior";
+  if (/\b(intern|internship|junior|jr|entry.level|associate|new grad|graduate)\b/i.test(title) ||
+    /\b(?:engineer|developer)\s+(?:i|1)\b/i.test(title)) return "entry";
+  if (/\b(mid.level|intermediate)\b/i.test(title) || /\b(?:engineer|developer)\s+(?:ii|2)\b/i.test(title)) return "mid";
   return null;
+}
+
+function isLeadLevelTitle(title: string): boolean {
+  if (!/\blead\b/i.test(title) || /\blead generation\b/i.test(title)) return false;
+  return /\b(?:engineer|developer|programmer|scientist|architect|analyst|designer|technician|administrator|qa|sdet|team lead|engineering lead|software lead|technical lead|technology lead)\b/i.test(title);
+}
+
+export function senioritySearchKeywords(seniority: Seniority | null, title: string): string | undefined {
+  const levelTerms = seniority === "entry" ? "junior associate graduate intern entry-level entry"
+    : seniority === "mid" ? "mid-level intermediate"
+    : seniority === "senior" ? "senior staff principal lead"
+    : "";
+  // what_or is documented as an any-keyword group. Including the selected
+  // title words means a generic matching title remains eligible even when its
+  // description does not say "junior" or "entry level".
+  if (!levelTerms) return undefined;
+  return `${title.trim()} ${levelTerms}`.trim();
+}
+
+export function isSeniorityIncompatible(title: string, preferred: Seniority | null): boolean {
+  const listing = titleSeniority(title);
+  return Boolean(preferred && preferred !== "senior" && listing === "senior");
 }
 
 export function inferTitles(skills: string[]): string[] {

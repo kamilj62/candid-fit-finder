@@ -27,6 +27,7 @@ export interface ProviderSearchQuery {
   location: string;
   /** Provider-neutral maximum search radius in kilometers, when supported. */
   radiusKm?: number;
+  experienceLevel?: "entry" | "mid" | "senior" | null;
 }
 
 export interface ProviderBudgetDecision {

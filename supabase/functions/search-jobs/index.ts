@@ -1,7 +1,7 @@
 import { isRecord, isStringArray, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint, type ProviderBudgetContext } from "../_shared/protected-endpoint.ts";
 import {
-  extractSkills, inferSeniority, inferTitles, matchesSearchMode, scoreFit,
+  extractSkills, inferSeniority, inferTitles, isSeniorityIncompatible, matchesSearchMode, scoreFit,
 } from "./fit.ts";
 import { createGeographicPlan, distanceFromOriginMiles, requiresLocationRegion, SEARCH_RADIUS_MILES, type SearchRadiusMiles } from "./locations.ts";
 import { AdzunaProvider } from "./providers/adzuna.ts";
@@ -58,9 +58,9 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const initialQueries: ScopedQuery[] = searchTitles.flatMap((title) => {
     const queries: ScopedQuery[] = [];
     if (mode !== "remote" && preferredLocation && geography) {
-      queries.push({ title, location: geography.primaryLocation, radiusKm: geography.primaryRadiusKm, scope: "nearby" });
+      queries.push({ title, location: geography.primaryLocation, radiusKm: geography.primaryRadiusKm, experienceLevel: seniority, scope: "nearby" });
     }
-    if (mode !== "nearby") queries.push({ title, location: "remote", scope: "remote" });
+    if (mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, scope: "remote" });
     return queries;
   });
   const initialBatches = await runProviderQueries(provider, initialQueries, providerBudget(context));
@@ -89,6 +89,11 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   });
   const titleSearches = summarizeTitleSearches(searchTitles, batches, modeMatches);
   const uniqueJobs = dedupeListings(modeMatches);
+  const excludedForSeniority = seniority === "entry" || seniority === "mid"
+    ? uniqueJobs.filter((job) => isSeniorityIncompatible(job.title, seniority)) : [];
+  const primaryJobs = excludedForSeniority.length
+    ? uniqueJobs.filter((job) => !isSeniorityIncompatible(job.title, seniority))
+    : uniqueJobs;
   const verifiedDistanceResults = uniqueJobs.filter((job) => job.locationDistanceStatus === "verified").length;
   const unknownDistanceResults = uniqueJobs.filter((job) => job.locationDistanceStatus === "unknown").length;
 
@@ -106,7 +111,9 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   }
   if (failedQueries) context.markPartial();
 
-  const ranked = rankAndScore(uniqueJobs, { resume, resumeSkills, targets: searchTitles, seniority, nearby: mode !== "remote" });
+  const rankingInput = { resume, resumeSkills, targets: searchTitles, seniority, nearby: mode !== "remote" };
+  const ranked = rankAndScore(primaryJobs, rankingInput);
+  const excludedRanked = rankAndScore(excludedForSeniority, rankingInput).slice(0, 20);
   const saved = ranked.length ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: ranked }) : [];
   const persisted = parsePersistedMatches(saved, ranked.length);
   if (!persisted) throw new Error("Search results could not be fully persisted");
@@ -117,10 +124,13 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
       const match = persisted.get(job.externalId);
       return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
     }),
+    excludedJobs: excludedRanked.map((job) => ({ ...job, url: job.url ?? undefined })),
     meta: {
       providerStatus, provider: "Adzuna", inferredTitles: searchTitles, autoInferredTitles, expandedTitles: searchTitles,
       titleSearches, seniority, resumeSkills,
       totalFetched: allJobs.length, totalDeduped: uniqueJobs.length,
+      excludedIncompatibleCount: excludedForSeniority.length,
+      experienceFilterApplied: seniority === "entry" || seniority === "mid",
       location: mode === "remote" ? null : {
         original: preferredLocation, radiusMiles,
         providerLocation: geography?.primaryLocation ?? preferredLocation,
@@ -344,6 +354,7 @@ interface ScopedQuery {
   title: string;
   location: string;
   radiusKm?: number;
+  experienceLevel: "entry" | "mid" | "senior" | null;
   scope: "nearby" | "remote";
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { extractQualifications, extractSkills, scoreFit, workplaceFor } from "../supabase/functions/search-jobs/fit";
+import { extractQualifications, extractSkills, isSeniorityIncompatible, scoreFit, senioritySearchKeywords, titleSeniority, workplaceFor } from "../supabase/functions/search-jobs/fit";
 
 describe("fit facts", () => {
   it("matches standalone skills without substring false positives", () => {
@@ -71,6 +71,30 @@ describe("fit facts", () => {
     expect(score("Software Engineer").recommendation).not.toBe("skip");
     expect(score("Staff Software Engineer").recommendation).toBe("skip");
     expect(score("Staff Software Engineer").fitScore).toBeLessThan(43);
+  });
+
+  it("recognizes explicit seniority markers without interpreting unrelated lead wording as a level", () => {
+    for (const title of ["Senior Full Stack Java Developer", "Sr. Java / Python Developer", "Staff Software Engineer", "Principal Engineer", "Lead Java / Python Developer", "Engineering Team Lead"]) {
+      expect(titleSeniority(title), title).toBe("senior");
+      expect(isSeniorityIncompatible(title, "entry")).toBe(true);
+      expect(isSeniorityIncompatible(title, "mid")).toBe(true);
+    }
+    expect(titleSeniority("Lead Generation Specialist")).toBeNull();
+    expect(titleSeniority("Staffing Coordinator")).toBeNull();
+    expect(titleSeniority("Software Engineer")).toBeNull();
+    expect(titleSeniority("Associate Software Engineer")).toBe("entry");
+    expect(titleSeniority("Graduate Software Engineer")).toBe("entry");
+    expect(titleSeniority("New Grad Software Engineer")).toBe("entry");
+    expect(titleSeniority("Entry-Level Software Engineer")).toBe("entry");
+    expect(titleSeniority("Software Engineer I")).toBe("entry");
+    expect(isSeniorityIncompatible("Senior Software Engineer", "senior")).toBe(false);
+  });
+
+  it("provides bounded alternate retrieval terms for the selected experience level", () => {
+    expect(senioritySearchKeywords("entry", "Software Engineer")).toBe("Software Engineer junior associate graduate intern entry-level entry");
+    expect(senioritySearchKeywords("mid", "Software Engineer")).toBe("Software Engineer mid-level intermediate");
+    expect(senioritySearchKeywords("senior", "Software Engineer")).toBe("Software Engineer senior staff principal lead");
+    expect(senioritySearchKeywords(null, "Software Engineer")).toBeUndefined();
   });
 
   it("does not recommend applying from an incomplete job-description excerpt", () => {

@@ -36,6 +36,7 @@ function isJob(value: unknown): value is Job {
   );
 }
 
-export function isJobSearchResponse(value: unknown): value is { jobs: Job[] } {
-  return isRecord(value) && Array.isArray(value.jobs) && value.jobs.every(isJob);
+export function isJobSearchResponse(value: unknown): value is { jobs: Job[]; excludedJobs?: Job[] } {
+  return isRecord(value) && Array.isArray(value.jobs) && value.jobs.every(isJob) &&
+    (value.excludedJobs === undefined || (Array.isArray(value.excludedJobs) && value.excludedJobs.every(isJob)));
 }

@@ -2,8 +2,8 @@ import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import ResumeInput, { type SearchOptions } from "@/components/ResumeInput";
 import JobResultsList from "@/components/JobResultsList";
+import JobCard, { type Job } from "@/components/JobCard";
 import ManualJobAssessment, { type ManualAssessmentInput } from "@/components/ManualJobAssessment";
-import type { Job } from "@/components/JobCard";
 import { useToast } from "@/hooks/use-toast";
 import { isJobSearchResponse, isRecord } from "@/lib/function-responses";
 import { invokeMessage, useProfile, useRefreshWorkspace, useResumes } from "@/features/agent/data";
@@ -12,6 +12,8 @@ import { JobActions } from "@/features/agent/job-actions";
 
 export default function FindJobs() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [excludedJobs, setExcludedJobs] = useState<Job[]>([]);
+  const [emptyMessage, setEmptyMessage] = useState("No matching listings were found. Try different titles or search settings, or paste a job description for an independent assessment.");
   const [query, setQuery] = useState<Pick<SearchOptions, "resumeText" | "resumeId"> | null>(null);
   const [partialMessage, setPartialMessage] = useState("");
   const [loading, setLoading] = useState(false);
@@ -33,6 +35,7 @@ export default function FindJobs() {
   async function submitAssessment(body: Record<string, unknown>, selectedResumeText: string, selectedResumeId?: string) {
     setLoading(true);
     setJobs(null);
+    setExcludedJobs([]);
     setPartialMessage("");
 
     try {
@@ -55,6 +58,16 @@ export default function FindJobs() {
       }
       setQuery({ resumeText: selectedResumeText, resumeId: selectedResumeId });
       setJobs(data.jobs);
+      setExcludedJobs(data.excludedJobs ?? []);
+      if (!data.jobs.length) {
+        const totalFetched = isRecord(meta) && typeof meta.totalFetched === "number" ? meta.totalFetched : 0;
+        const excludedCount = isRecord(meta) && typeof meta.excludedIncompatibleCount === "number" ? meta.excludedIncompatibleCount : 0;
+        setEmptyMessage(totalFetched === 0
+          ? "Adzuna returned no listings for these titles and search settings."
+          : excludedCount > 0
+          ? "No suitable matches were found. Listings explicitly marked with incompatible seniority were kept out of recommendations; you can inspect them below."
+          : "Adzuna returned listings, but none met the selected location and workplace filters.");
+      }
       void refresh();
     } catch (error) {
       const failure = await searchFailure(error);
@@ -83,7 +96,16 @@ export default function FindJobs() {
       {jobs?.length ? (
         <JobResultsList jobs={jobs} resume={query?.resumeText} resumeId={query?.resumeId}
           actions={(job) => <JobActions job={job} onChange={(status) => update(job.id, status)} />} />
-      ) : jobs && <div className="mt-5"><EmptyState>No matching listings were found. You can try different titles or search settings, or paste a job description for an independent assessment.</EmptyState></div>}
+      ) : jobs && <div className="mt-5"><EmptyState>{emptyMessage}</EmptyState></div>}
+      {excludedJobs.length > 0 && <details className="mt-6 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-slate-800">
+          View {excludedJobs.length} excluded senior-level {excludedJobs.length === 1 ? "opportunity" : "opportunities"}
+        </summary>
+        <p className="pb-3 text-sm text-muted-foreground">These listings had an explicit seniority marker in the title and are not included in your primary recommendations. Review the employer listing to confirm the level.</p>
+        <div className="space-y-3">
+          {excludedJobs.map((job, index) => <JobCard key={job.externalId ?? `${job.title}-${job.company}-${index}`} job={job} rank={index + 1} resume={query?.resumeText} resumeId={query?.resumeId} />)}
+        </div>
+      </details>}
     </div>
   );
 }
