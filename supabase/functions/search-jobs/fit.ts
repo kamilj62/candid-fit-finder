@@ -5,6 +5,7 @@ export type Recommendation = "apply" | "maybe" | "skip";
 
 const knownSkills = [
   "python", "javascript", "typescript", "java", "c++", "c#", "go", "ruby", "php",
+  "ci/cd",
   "react", "react native", "node", "node.js", "next.js", "vue", "angular",
   "html", "css", "tailwind", "sql", "postgres", "mysql", "mongodb", "firebase",
   "supabase", "aws", "gcp", "azure", "docker", "kubernetes", "terraform",
@@ -16,6 +17,7 @@ const knownSkills = [
 
 const aliases: Record<string, string> = {
   go: "go(?:lang)?",
+  "ci/cd": "(?:ci\\s*[/&+]\\s*cd|cicd)",
   postgres: "postgres(?:ql)?",
   react: "react(?!\\s+native\\b)",
 };
@@ -32,6 +34,22 @@ export function extractSkills(text: string): string[] {
   // A Node.js mention is a single skill, and plain C# or C++ must keep the punctuation.
   return skills.filter((skill) => skill !== "node" || !skills.includes("node.js"))
     .map((skill) => skill === "node" ? "node.js" : skill);
+}
+
+function skillMentions(text: string): Array<{ skill: string; start: number; end: number }> {
+  const mentions = skillPatterns.flatMap(([skill, pattern]) => {
+    const globalPattern = new RegExp(pattern.source, `${pattern.flags}g`);
+    return [...text.matchAll(globalPattern)].flatMap((match) => {
+      const prefix = match[1] ?? "";
+      const start = (match.index ?? 0) + prefix.length;
+      return [{ skill, start, end: start + match[0].length - prefix.length }];
+    });
+  }).sort((a, b) => a.start - b.start || b.end - a.end);
+
+  return mentions.filter((item, index) => {
+    if (item.skill === "node" && mentions.some((other) => other.skill === "node.js" && other.start === item.start)) return false;
+    return !mentions.slice(0, index).some((prior) => prior.start === item.start && prior.end >= item.end);
+  });
 }
 
 export function inferSeniority(resume: string): Seniority | null {
@@ -135,21 +153,79 @@ export function matchesSearchMode(mode: SearchMode, workplace: Workplace, nearby
 }
 
 export function extractQualifications(description: string) {
-  const required = new Set<string>();
-  const preferred = new Set<string>();
+  const requiredGroups: string[][] = [];
+  const preferredGroups: string[][] = [];
+  const ambiguousGroups: string[][] = [];
   let section: "required" | "preferred" | null = null;
   const clauses = description.split(/\r?\n|;|[.!?](?=\s|$)|(?=\b(?:preferred|nice to have|bonus):)/i);
   for (const clause of clauses) {
     if (/^\s*(?:about us|responsibilities|benefits|compensation)\b/i.test(clause)) section = null;
     const preference = /\b(preferred|ideally|a plus|nice.to.have|bonus|desirable|optional|not required)\b/i.test(clause);
     const requirement = /\b(required|requirements|must have|mandatory|minimum qualifications|essential)\b/i.test(clause);
-    const classification: "required" | "preferred" | null = preference ? "preferred" : requirement ? "required" : section;
-    if (!classification) continue;
+    const classification: "required" | "preferred" | "ambiguous" = preference ? "preferred" : requirement ? "required" : section ?? "ambiguous";
     // Standalone headings apply to subsequent list items. Inline labels apply only to this clause.
-    if ((preference || requirement) && /^\s*[^:]+:\s*$/.test(clause)) section = classification;
-    for (const skill of extractSkills(clause)) (classification === "required" ? required : preferred).add(skill);
+    if ((preference || requirement) && /^\s*[^:]+:\s*$/.test(clause)) {
+      section = classification === "ambiguous" ? null : classification;
+      continue;
+    }
+    const groups = skillGroups(clause);
+    if (classification === "ambiguous" &&
+        !/\b(?:experience|proficiency|knowledge|familiarity|expertise)\b/i.test(clause) &&
+        !groups.some((group) => group.length > 1)) continue;
+    const destination = classification === "required" ? requiredGroups : classification === "preferred" ? preferredGroups : ambiguousGroups;
+    destination.push(...groups);
   }
-  return { required: [...required], preferred: [...preferred].filter((skill) => !required.has(skill)) };
+  const uniqueRequired = uniqueGroups(requiredGroups);
+  const uniquePreferred = uniqueGroups(preferredGroups).filter((group) => !uniqueRequired.some((requiredGroup) => sameGroup(requiredGroup, group)));
+  const uniqueAmbiguous = uniqueGroups(ambiguousGroups).filter((group) =>
+    !uniqueRequired.some((requiredGroup) => sameGroup(requiredGroup, group)) &&
+    !uniquePreferred.some((preferredGroup) => sameGroup(preferredGroup, group))
+  );
+  return {
+    requiredGroups: uniqueRequired,
+    preferredGroups: uniquePreferred,
+    ambiguousGroups: uniqueAmbiguous,
+  };
+}
+
+function skillGroups(clause: string): string[][] {
+  const mentions = skillMentions(clause);
+  const groups: string[][] = [];
+  for (let index = 0; index < mentions.length;) {
+    const chain = [mentions[index].skill];
+    let hasAlternative = false;
+    let next = index + 1;
+    while (next < mentions.length) {
+      const connector = clause.slice(mentions[next - 1].end, mentions[next].start);
+      if (!/^\s*(?:(?:,\s*)|(?:,?\s+or\s+)|(?:\/))$/i.test(connector)) break;
+      if (/\bor\b|\//i.test(connector)) hasAlternative = true;
+      chain.push(mentions[next].skill);
+      next += 1;
+    }
+    const unique = [...new Set(chain)];
+    if (hasAlternative && unique.length > 1) groups.push(unique);
+    else groups.push(...unique.map((skill) => [skill]));
+    index = next;
+  }
+  return groups;
+}
+
+function sameGroup(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((skill) => right.includes(skill));
+}
+
+function uniqueGroups(groups: string[][]): string[][] {
+  const seen = new Set<string>();
+  return groups.filter((group) => {
+    const key = [...group].sort().join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function displayGroup(group: string[]): string {
+  return group.length > 1 ? `one of: ${group.join(", ")}` : group[0];
 }
 
 function titlePoints(title: string, targets: string[]): number {
@@ -166,7 +242,7 @@ function titlePoints(title: string, targets: string[]): number {
 }
 
 export function scoreFit({
-  title, description, resume, resumeSkills, targets, seniority, workplace, nearby,
+  title, description, resume, resumeSkills, targets, seniority, workplace, nearby, descriptionIncomplete = false,
 }: {
   title: string;
   description: string;
@@ -176,32 +252,40 @@ export function scoreFit({
   seniority: Seniority | null;
   workplace: Workplace;
   nearby: boolean;
+  descriptionIncomplete?: boolean;
 }) {
   const candidate = new Set(resumeSkills);
-  const { required, preferred } = extractQualifications(description);
+  const { requiredGroups, preferredGroups, ambiguousGroups } = extractQualifications(description);
   const matched = extractSkills(description).filter((skill) => candidate.has(skill));
-  const missing = required.filter((skill) => !candidate.has(skill));
-  const requiredPoints = required.length ? 40 * (required.length - missing.length) / required.length : matched.length ? 14 : 0;
+  const satisfied = (group: string[]) => group.some((skill) => candidate.has(skill));
+  const missing = requiredGroups.filter((group) => !satisfied(group)).map(displayGroup);
+  const requiredPoints = requiredGroups.length
+    ? 40 * requiredGroups.filter(satisfied).length / requiredGroups.length
+    : matched.length ? 14 : 0;
   const titleMatch = titlePoints(title, targets);
   const level = titleSeniority(title);
   const levelMatch = level && seniority && level === seniority;
+  const seniorityMismatch = Boolean(level && seniority && !levelMatch);
   const locationMatch = workplace === "remote" || nearby;
-  const preferredMatches = preferred.filter((skill) => candidate.has(skill)).length;
+  const preferredMatches = preferredGroups.filter(satisfied).length;
+  const ambiguousMissing = ambiguousGroups.filter((group) => !satisfied(group)).map(displayGroup);
 
   const reasons: string[] = [];
   const gaps: string[] = [];
   const uncertainties: string[] = [];
   if (titleMatch >= 18) reasons.push("Title aligns with your target roles");
   if (matched.length) reasons.push(`Résumé mentions ${matched.slice(0, 6).join(", ")}`);
-  if (required.length && !missing.length) reasons.push("Résumé mentions all identified required technical skills");
+  if (requiredGroups.length && !missing.length) reasons.push("Résumé evidence satisfies each identified required skill group");
   if (preferredMatches) reasons.push(`Résumé mentions ${preferredMatches} preferred technical skill(s)`);
   if (levelMatch) reasons.push("Listed seniority matches your preference");
   if (locationMatch) reasons.push(workplace === "remote" ? "Listing indicates remote work" : "Listing matches the requested area");
   if (missing.length) gaps.push(`Required skills not evidenced in the résumé: ${missing.join(", ")}`);
-  if (!required.length) uncertainties.push("Required technical skills could not be identified from the listing");
+  if (ambiguousMissing.length) uncertainties.push(`Requirement status is unclear for: ${ambiguousMissing.join(", ")}`);
+  if (!requiredGroups.length) uncertainties.push("Required technical skills could not be identified from the listing");
   if (workplace === "unknown") uncertainties.push("Workplace arrangement is unspecified");
   if (!level || !seniority) uncertainties.push("Seniority fit could not be confirmed");
   if (level && seniority && !levelMatch) gaps.push(`Listing indicates ${level} level and your selected or inferred level is ${seniority}`);
+  if (descriptionIncomplete) uncertainties.push("Adzuna returned a job-description excerpt; additional qualifications may not be shown");
 
   const clearanceMentioned = /\b(security clearance|secret clearance|top secret|ts\/sci)\b/i.test(description);
   const clearanceRequired = description.split(/\r?\n|[.!?]/).some((clause) =>
@@ -216,8 +300,17 @@ export function scoreFit({
 
   const points = titleMatch + requiredPoints + Math.min(14, matched.length * 4) +
     (levelMatch ? 9 : 0) + (locationMatch ? 8 : 0) + Math.min(4, preferredMatches * 2);
-  const fitScore = Math.round(Math.min(points, disqualifier ? 35 : missing.length || clearanceMentioned ? 72 : 100));
+  const fitScore = Math.round(Math.min(points,
+    disqualifier ? 35
+      : seniorityMismatch && seniority === "entry" && level === "senior" ? 42
+      : missing.length || clearanceMentioned || descriptionIncomplete || seniorityMismatch ? 72
+      : 100
+  ));
   const recommendation: Recommendation = disqualifier || fitScore < 43 ? "skip"
-    : fitScore >= 74 && !missing.length && !clearanceMentioned ? "apply" : "maybe";
-  return { fitScore, recommendation, reasons, gaps, uncertainties, requiredSkills: required, preferredSkills: preferred };
+    : fitScore >= 74 && !missing.length && !clearanceMentioned && !descriptionIncomplete && !seniorityMismatch ? "apply" : "maybe";
+  return {
+    fitScore, recommendation, reasons, gaps, uncertainties,
+    requiredSkills: uniqueGroups(requiredGroups).map(displayGroup),
+    preferredSkills: uniqueGroups(preferredGroups).map(displayGroup),
+  };
 }

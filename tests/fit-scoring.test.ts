@@ -12,12 +12,76 @@ describe("fit facts", () => {
 
   it("keeps requirements separate from preferences and prioritizes a repeated requirement", () => {
     expect(extractQualifications("Requirements:\nPython and SQL\nPreferred:\nDocker and Python\nResponsibilities:\nUse React"))
-      .toEqual({ required: ["python", "sql"], preferred: ["docker"] });
+      .toMatchObject({
+        requiredGroups: [["python"], ["sql"]],
+        preferredGroups: [["docker"]],
+        ambiguousGroups: [],
+      });
   });
 
   it("does not apply an inline qualification label to the next sentence", () => {
     expect(extractQualifications("Required: Python. We deploy with Kubernetes. Preferred: Docker. Our site uses React."))
-      .toEqual({ required: ["python"], preferred: ["docker"] });
+      .toMatchObject({
+        requiredGroups: [["python"]],
+        preferredGroups: [["docker"]],
+        ambiguousGroups: [],
+      });
+  });
+
+  it("treats explicit OR alternatives as one satisfied requirement instead of cumulative gaps", () => {
+    const qualification = extractQualifications("Required: Java or Python or C++ and SQL.");
+    expect(qualification.requiredGroups).toEqual([["java", "python", "c++"], ["sql"]]);
+
+    const result = scoreFit({
+      title: "Junior Software Engineer", description: "Required: Java or Python or C++ and SQL.",
+      resume: "Python and SQL", resumeSkills: ["python", "sql"], targets: ["Software Engineer"],
+      seniority: "entry", workplace: "remote", nearby: false,
+    });
+    expect(result.gaps).toEqual([]);
+    expect(result.requiredSkills).toEqual(["one of: java, python, c++", "sql"]);
+  });
+
+  it("tracks preferred and ambiguous mentions without turning them into required gaps", () => {
+    const qualification = extractQualifications(
+      "Required: Python. Preferred: Docker or Kubernetes. Experience with Terraform is helpful.",
+    );
+    expect(qualification.requiredGroups).toEqual([["python"]]);
+    expect(qualification.preferredGroups).toEqual([["docker", "kubernetes"]]);
+    expect(qualification.ambiguousGroups).toEqual([["terraform"]]);
+    const result = scoreFit({
+      title: "Software Engineer", description: "Required: Python. Preferred: Docker or Kubernetes. Experience with Terraform is helpful.",
+      resume: "Python", resumeSkills: ["python"], targets: ["Software Engineer"],
+      seniority: "entry", workplace: "remote", nearby: false,
+    });
+    expect(result.gaps).toEqual([]);
+    expect(result.uncertainties).toContain("Requirement status is unclear for: terraform");
+  });
+
+  it("recognizes CI/CD requirements", () => {
+    expect(extractSkills("CI/CD, CI & CD, CICD")).toEqual(["ci/cd"]);
+    expect(extractQualifications("Must have CI/CD experience").requiredGroups).toEqual([["ci/cd"]]);
+  });
+
+  it("keeps generic titles eligible while downgrading explicit senior titles for an entry preference", () => {
+    const score = (title: string) => scoreFit({
+      title, description: "Python, React and SQL.", resume: "Python, React and SQL.",
+      resumeSkills: ["python", "react", "sql"], targets: ["Software Engineer"],
+      seniority: "entry", workplace: "remote", nearby: false,
+    });
+    expect(score("Software Engineer").recommendation).not.toBe("skip");
+    expect(score("Staff Software Engineer").recommendation).toBe("skip");
+    expect(score("Staff Software Engineer").fitScore).toBeLessThan(43);
+  });
+
+  it("does not recommend applying from an incomplete job-description excerpt", () => {
+    const result = scoreFit({
+      title: "Software Engineer", description: "Python, React and SQL.", resume: "Python, React and SQL.",
+      resumeSkills: ["python", "react", "sql"], targets: ["Software Engineer"],
+      seniority: "entry", workplace: "remote", nearby: false, descriptionIncomplete: true,
+    });
+    expect(result.recommendation).toBe("maybe");
+    expect(result.fitScore).toBeLessThanOrEqual(72);
+    expect(result.uncertainties).toContain("Adzuna returned a job-description excerpt; additional qualifications may not be shown");
   });
 
   it("avoids high fit scores when a generic listing omits requirements", () => {
