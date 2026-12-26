@@ -1,0 +1,174 @@
+name: Database verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-verification-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-integration:
+    name: PostgreSQL migrations, RLS, persistence, and concurrency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SUPABASE_CI_PROJECT_ID: ci${{ github.run_id }}a${{ github.run_attempt }}
+      SUPABASE_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install pinned Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.8.0
+
+      - name: Configure an isolated local project
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${SUPABASE_ACCESS_TOKEN:-}" ]]; then
+            echo "Refusing to run database verification with a hosted Supabase access token in the environment."
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          config = Path("supabase/config.toml")
+          text = config.read_text()
+          project_id = os.environ["SUPABASE_CI_PROJECT_ID"]
+          text, replacements = re.subn(
+              r'(?m)^project_id\s*=\s*"[^"]+"\s*$',
+              f'project_id = "{project_id}"',
+              text,
+              count=1,
+          )
+          if replacements != 1:
+              raise SystemExit("Could not isolate the Supabase project ID for this run.")
+          db_header = re.search(r"(?m)^\[db\]\s*$", text)
+          if db_header is None:
+              text += "\n\n[db]\nmajor_version = 17\n"
+          else:
+              next_header = re.search(r"(?m)^\[[^\]]+\]\s*$", text[db_header.end():])
+              section_end = db_header.end() + next_header.start() if next_header else len(text)
+              db_section = text[db_header.end():section_end]
+              version, count = re.subn(
+                  r"(?m)^major_version\s*=\s*['\"]?\d+['\"]?\s*$",
+                  "major_version = 17",
+                  db_section,
+                  count=1,
+              )
+              if count:
+                  text = text[:db_header.end()] + version + text[section_end:]
+              else:
+                  text = text[:db_header.end()] + "\nmajor_version = 17" + text[db_header.end():]
+          config.write_text(text)
+
+          Path("supabase/.temp").mkdir(parents=True, exist_ok=True)
+          Path("supabase/.temp/postgres-version").write_text("17.6.1.155")
+          PY
+
+      - name: Pull the verified PostgreSQL image by immutable digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="public.ecr.aws/supabase/postgres"
+          # Tag 17.6.1.155 builds supautils 3.4.0; this is the OCI index digest.
+          digest="sha256:3866d94d8426927e8db3f1c5d790752292bfbe27b5f1f46e199ae1b7d3c1710b"
+          docker pull --platform linux/amd64 "${image}@${digest}"
+          docker tag "${image}@${digest}" "${image}:17.6.1.155"
+          docker image inspect "${image}:17.6.1.155" --format '{{.Id}}' >"$RUNNER_TEMP/pinned-postgres-image-id"
+          echo "Prepared pinned PostgreSQL image 17.6.1.155 (linux/amd64, digest ${digest})."
+
+      - name: Start only the isolated database service
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/supabase-start.log"
+          if ! supabase start --exclude gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >"$log" 2>&1; then
+            echo "Supabase database startup failed; sanitized CLI output follows."
+            python3 scripts/ci/print-sanitized-log.py "$log"
+            docker ps -a --format 'Container state: {{.Names}} — {{.Status}}'
+            exit 1
+          fi
+          echo "Isolated Supabase PostgreSQL service started."
+          expected_image_id="$(cat "$RUNNER_TEMP/pinned-postgres-image-id")"
+          actual_image_id="$(docker inspect --format '{{.Image}}' "supabase_db_${SUPABASE_CI_PROJECT_ID}")"
+          if [[ "$actual_image_id" != "$expected_image_id" ]]; then
+            echo "The running database container does not use the PostgreSQL image pinned by this workflow."
+            exit 1
+          fi
+          echo "Running database container matches the digest-pinned image."
+
+      - name: Verify the loaded supautils fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(docker exec --user postgres "supabase_db_${SUPABASE_CI_PROJECT_ID}" psql -X -U postgres -d postgres -Atqc 'show supautils.version')"
+          echo "Loaded supautils version: ${version}"
+          if [[ "$version" != "3.4.0" ]]; then
+            echo "Expected the patched image's supautils 3.4.0; refusing to run permission-denial tests."
+            exit 1
+          fi
+
+      - name: Apply and verify all five application migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/db-reset.log"
+          if ! supabase db reset --no-seed >"$log" 2>&1; then
+            echo "Local migration reset failed; sanitized CLI output follows."
+            python3 scripts/ci/print-sanitized-log.py "$log"
+            exit 1
+          fi
+          python3 scripts/ci/print-sanitized-log.py "$log"
+
+          applied="$(docker exec --user postgres "supabase_db_${SUPABASE_CI_PROJECT_ID}" psql -X -U postgres -d postgres -Atqc "
+            select count(*)
+            from supabase_migrations.schema_migrations
+            where version in (
+              '20261225000100',
+              '20261225000200',
+              '20261226000100',
+              '20261226000200',
+              '20261226000300'
+            )")"
+          if [[ "$applied" != "5" ]]; then
+            echo "Expected five application migrations to be recorded; found ${applied}."
+            exit 1
+          fi
+          echo "All five application migrations are recorded in the isolated database."
+
+      - name: Run the three SQL integration suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/db-tests.log"
+          if ! supabase test db --jobs 1 \
+            supabase/tests/agent_foundation.sql \
+            supabase/tests/agent_results.sql \
+            supabase/tests/agent_concurrency.sql >"$log" 2>&1; then
+            echo "A SQL integration suite failed; sanitized CLI output follows."
+            python3 scripts/ci/print-sanitized-log.py "$log"
+            exit 1
+          fi
+          python3 scripts/ci/print-sanitized-log.py "$log"
+
+      - name: Exercise simultaneous database connections
+        shell: bash
+        run: python3 scripts/ci/test-db-concurrency.py
+
+      - name: Stop the isolated local stack
+        if: always()
+        shell: bash
+        run: |
+          supabase stop --project-id "$SUPABASE_CI_PROJECT_ID" >/dev/null 2>&1 || true
