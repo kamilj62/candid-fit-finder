@@ -355,6 +355,7 @@ export type Database = {
           permission_status: string
           provider: string
           requests_per_day: number
+          requests_per_month: number
           requests_per_minute: number
           updated_at: string
         }
@@ -364,6 +365,7 @@ export type Database = {
           permission_status: string
           provider: string
           requests_per_day: number
+          requests_per_month?: number
           requests_per_minute: number
           updated_at?: string
         }
@@ -373,6 +375,7 @@ export type Database = {
           permission_status?: string
           provider?: string
           requests_per_day?: number
+          requests_per_month?: number
           requests_per_minute?: number
           updated_at?: string
         }
@@ -382,6 +385,8 @@ export type Database = {
         Row: {
           day_count: number
           day_window: string
+          month_count: number
+          month_window: string
           minute_count: number
           minute_window: string
           provider: string
@@ -390,6 +395,8 @@ export type Database = {
         Insert: {
           day_count?: number
           day_window: string
+          month_count?: number
+          month_window?: string
           minute_count?: number
           minute_window: string
           provider: string
@@ -398,6 +405,8 @@ export type Database = {
         Update: {
           day_count?: number
           day_window?: string
+          month_count?: number
+          month_window?: string
           minute_count?: number
           minute_window?: string
           provider?: string
