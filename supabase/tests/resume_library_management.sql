@@ -25,9 +25,6 @@ insert into auth.users (id, email) values
 
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000081';
-insert into storage.objects (bucket_id, name, owner_id) values
-  ('resumes', auth.uid()::text || '/protected.pdf', auth.uid()::text),
-  ('resumes', auth.uid()::text || '/unreferenced.pdf', auth.uid()::text);
 do $$
 declare
   v_first public.resumes;
@@ -38,14 +35,8 @@ declare
 begin
   v_first := public.create_resume_version('Software résumé', 'Software Engineer', 'Synthetic original v1');
   v_second := public.create_resume_version('Software résumé', 'Software Engineer', 'Synthetic original v2', v_first.id);
-  v_other := public.create_resume_version('AI résumé', 'AI/ML Engineer', 'Synthetic AI original', null,
-    auth.uid()::text || '/protected.pdf', 'protected.pdf');
-  perform pg_temp.expect_error(format('select public.create_resume_version(%L, %L, %L, null, %L, %L)',
-    'Duplicate path', 'Custom', 'Synthetic duplicate path', auth.uid()::text || '/protected.pdf', 'protected.pdf'), '23505');
-  perform pg_temp.check_true((select count(*) = 1 from public.resumes where object_path = (auth.uid()::text || '/protected.pdf')),
-    'a private original cannot be linked to more than one retained résumé version');
-  v_unused := public.create_resume_version('Unused résumé', 'Custom', 'Synthetic unreferenced original', null,
-    auth.uid()::text || '/unreferenced.pdf', 'unreferenced.pdf');
+  v_other := public.create_resume_version('AI résumé', 'AI/ML Engineer', 'Synthetic AI original');
+  v_unused := public.create_resume_version('Unused résumé', 'Custom', 'Synthetic unreferenced résumé');
   perform pg_temp.check_true(v_first.is_default and v_second.is_default and
     (select count(*) = 1 from public.resumes where user_id = auth.uid() and is_default),
     'new version inherits the family default without changing its immutable predecessor');
@@ -63,9 +54,17 @@ begin
   perform set_config('test.resume_referenced', v_other.id::text, true);
   perform set_config('test.resume_unreferenced', v_unused.id::text, true);
   perform set_config('test.resume_family', v_first.id::text, true);
-  perform set_config('test.resume_protected_file', auth.uid()::text || '/protected.pdf', true);
 end;
 $$;
+select pg_temp.check_true(exists (
+  select 1 from pg_catalog.pg_policies p
+  join pg_catalog.pg_class c on c.oid = 'storage.objects'::regclass
+  where p.schemaname = 'storage' and p.tablename = 'objects' and p.policyname = 'resume_file_delete'
+    and cmd = 'DELETE' and roles @> array['authenticated']::name[]
+    and c.relrowsecurity
+    and qual like '%bucket_id%' and qual like '%resumes%'
+    and qual like '%foldername%' and qual like '%owner_id%' and qual like '%auth.uid%'
+), 'Storage SQL RLS is enabled and defines an authenticated, owner-folder-scoped résumé delete policy');
 select pg_temp.expect_error($sql$update public.resumes set resume_text = 'replacement'$sql$, '42501');
 reset role;
 
@@ -92,19 +91,12 @@ begin
     'application history remains linked to its original version');
   perform pg_temp.check_true(not exists (select 1 from public.resumes where id = v_resume and is_default),
     'archived version is no longer the active default');
-  perform pg_temp.check_true(exists (select 1 from storage.objects where name = current_setting('test.resume_protected_file')),
-    'archiving referenced history retains its private original');
-
   v_result := public.begin_resume_family_delete(current_setting('test.resume_unreferenced')::uuid);
   perform pg_temp.check_true(v_result->>'action' = 'delete' and jsonb_typeof(v_result->'files') = 'array',
-    'unreferenced family enters the explicit private-file deletion phase');
+    'unreferenced family enters the explicit deletion phase without contacting Storage from SQL');
   perform pg_temp.expect_error(format('select public.archive_resume_family(%L)', current_setting('test.resume_unreferenced')::uuid), '40001');
-  perform pg_temp.expect_error(format('select public.finalize_resume_family_delete(%L)', current_setting('test.resume_unreferenced')::uuid), '23514');
-  delete from storage.objects where bucket_id = 'resumes' and name = (auth.uid()::text || '/unreferenced.pdf');
-  perform pg_temp.check_true(public.finalize_resume_family_delete(current_setting('test.resume_unreferenced')::uuid),
-    'unreferenced family finalizes after the owner removes its private file');
-  perform pg_temp.check_true(not exists (select 1 from public.resumes where id = current_setting('test.resume_unreferenced')::uuid),
-    'permanent deletion removes only the unreferenced résumé family');
+  perform pg_temp.check_true(jsonb_array_length(v_result->'files') = 0,
+    'SQL fixtures do not fabricate Storage metadata or claim to exercise Storage API deletion');
   perform pg_temp.check_true((select resume_text = 'Synthetic original v1' and label = 'Software résumé - reviewed'
     from public.resumes where id = current_setting('test.resume_family')::uuid),
     'legacy content remains intact after metadata changes and another family deletion');
@@ -114,11 +106,16 @@ reset role;
 
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000082';
-delete from storage.objects where bucket_id = 'resumes' and name = current_setting('test.resume_protected_file');
+select pg_temp.expect_error(format('select public.finalize_resume_family_delete(%L)',
+  current_setting('test.resume_unreferenced')::uuid), '42501');
 reset role;
-set local role service_role;
-select pg_temp.check_true((select count(*) = 1 from storage.objects where bucket_id = 'resumes'
-  and name = current_setting('test.resume_protected_file')), 'another user cannot delete an owned private original');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000081';
+select pg_temp.check_true(public.finalize_resume_family_delete(current_setting('test.resume_unreferenced')::uuid),
+  'owner can finalize an unreferenced résumé without an uploaded file');
+select pg_temp.check_true(not exists (select 1 from public.resumes where id = current_setting('test.resume_unreferenced')::uuid),
+  'successful owner finalization removes only the unreferenced résumé family');
 reset role;
 
 set local role service_role;

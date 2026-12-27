@@ -154,6 +154,22 @@ it("removes private files before finalizing permanent deletion of unreferenced v
   expect(await readResumeProposalCache(cachedProposal)).toBeNull();
 });
 
+it("does not finalize deletion when the Storage API rejects the owner’s file removal", async () => {
+  mocks.resumes = [savedResume()];
+  mocks.rpc.mockImplementation(async (name: string) => name === "begin_resume_family_delete"
+    ? { data: { action: "delete", files: [{ object_path: "owner-id/original.pdf" }] }, error: null }
+    : { data: true, error: null });
+  mocks.remove.mockResolvedValue({ error: new Error("Storage API rejected deletion") });
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Delete résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+
+  await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not finish résumé deletion" })));
+  expect(mocks.remove).toHaveBeenCalledWith(["owner-id/original.pdf"]);
+  expect(mocks.rpc).not.toHaveBeenCalledWith("finalize_resume_family_delete", expect.anything());
+  expect(mocks.refresh).toHaveBeenCalled();
+});
+
 it("safely retries an interrupted partial Storage deletion by listing only files that remain", async () => {
   mocks.resumes = [savedResume()];
   let fileStillExists = true;
