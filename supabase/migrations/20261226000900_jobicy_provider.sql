@@ -68,6 +68,14 @@ begin
     return jsonb_build_object('allowed', true, 'action', 'fresh', 'records', v_cache.records,
       'refreshed_at', v_cache.refreshed_at);
   end if;
+  -- An active lease must take precedence over next_refresh_at. The latter is
+  -- set when a lease is claimed and intentionally survives failures; while the
+  -- lease is live, concurrent callers should reuse/wait on that refresh rather
+  -- than be mistaken for a later hourly request.
+  if v_cache.refresh_lease_until is not null and v_cache.refresh_lease_until > v_now then
+    return jsonb_build_object('allowed', true, 'action', 'refreshing', 'records', v_cache.records,
+      'refreshed_at', v_cache.refreshed_at);
+  end if;
   if v_cache.next_refresh_at is not null and v_cache.next_refresh_at > v_now then
     if jsonb_array_length(v_cache.records) > 0 then
       return jsonb_build_object('allowed', true, 'action', 'stale', 'records', v_cache.records,
@@ -85,11 +93,6 @@ begin
     return jsonb_build_object('allowed', false, 'reason', 'rate_limited',
       'retry_after', ceil(extract(epoch from v_control.cooldown_until - v_now))::integer);
   end if;
-  if v_cache.refresh_lease_until is not null and v_cache.refresh_lease_until > v_now then
-    return jsonb_build_object('allowed', true, 'action', 'refreshing', 'records', v_cache.records,
-      'refreshed_at', v_cache.refreshed_at);
-  end if;
-
   update public.job_provider_feed_cache
   set refresh_lease_until = v_now + interval '2 minutes',
       refresh_lease_id = v_lease_id,

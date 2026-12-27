@@ -126,6 +126,23 @@ describe("Jobicy public provider adapter", () => {
     expect(quota.reserve).not.toHaveBeenCalled();
   });
 
+  it("does not reserve or fetch when another instance owns the refresh lease", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const quota = budget({}, { allowed: true, action: "refreshing", records: [] });
+    await expect(new JobicyProvider(fetcher).search(query(), quota)).rejects.toMatchObject({ reason: "unavailable" });
+    expect(quota.reserve).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("uses the prior snapshot while another instance refreshes", async () => {
+    const cached = normalizeJobicyListing(fixture);
+    const fetcher = vi.fn<typeof fetch>();
+    const quota = budget({}, { allowed: true, action: "refreshing", records: cached ? [cached] : [] });
+    await expect(new JobicyProvider(fetcher).search(query(), quota)).resolves.toHaveLength(1);
+    expect(quota.reserve).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("excludes explicit senior listings from entry searches but retains unknown seniority", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ success: true, jobs: [
       fixture,
