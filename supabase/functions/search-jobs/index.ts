@@ -137,7 +137,7 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   }
   if (failedQueries) context.markPartial();
 
-  const rankingInput = { resume, resumeSkills, targets: searchTitles, seniority, nearby: mode !== "remote" };
+  const rankingInput = { resume, resumeSkills, targets: searchTitles, seniority, nearby: mode !== "remote", searchMode: mode as "remote" | "nearby" | "both" };
   const policy = applySearchRankingPolicy(uniqueJobs, rankingInput, { titleFairness: true, separateNotRecommended: true, limit: 20 });
   const ranked = policy.primary;
   const excludedRanked = policy.excludedSeniority;

@@ -594,7 +594,7 @@ describe("search-jobs", () => {
         uncertainties: ["Adzuna returned a job-description excerpt; additional qualifications may not be shown",
           "Verify clearance requirements and eligibility directly"] }),
       expect.objectContaining({ externalId: "adzuna-missing", fitScore: 33, recommendation: "skip",
-        gaps: ["Required skills not evidenced in the résumé: aws, kubernetes"] }),
+        uncertainties: expect.arrayContaining(["Required skills are not evidenced in the résumé: aws, kubernetes"]) }),
     ]));
 
     const confirmed = await post(searchJobs, { ...options,
@@ -622,7 +622,7 @@ describe("search-jobs", () => {
     expect(response.status).toBe(200);
     expect(data.jobs.map((job: { externalId: string }) => job.externalId)).not.toContain("mandatory-five");
     expect(data.notRecommendedJobs).toContainEqual(expect.objectContaining({
-      externalId: "mandatory-five", recommendation: "skip", experienceAssessment: { requiredYears: 5, preferredYears: null, ambiguousYears: null, candidateYears: 1, status: "insufficient" },
+      externalId: "mandatory-five", recommendation: "skip", experienceAssessment: expect.objectContaining({ requiredYears: 5, preferredYears: null, ambiguousYears: null, candidateYears: 1, status: "insufficient" }),
     }));
     expect(data.reviewRequiredJobs.map((job: { externalId: string }) => job.externalId)).toEqual(expect.arrayContaining([
       "preferred-five", "ambiguous-five", "level-four",

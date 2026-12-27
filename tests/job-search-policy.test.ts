@@ -51,15 +51,16 @@ describe("production job-search policy", () => {
       .toMatchObject({ preferredYears: 5, requiredYears: null });
   });
 
-  it("keeps unknown mandatory years and ambiguous years in review-required results", () => {
+  it("separates entry-level conflicts from unknown years and ambiguous requirements", () => {
     const noYearsInput = { ...input, resume: "Python React SQL Docker", resumeSkills: ["python", "react", "sql", "docker"] };
     const result = applySearchRankingPolicy([
       listing({ externalId: "unknown-years", description: `${requirements}\nMinimum 5 years of professional experience.` }),
       listing({ externalId: "ambiguous-years", description: `${requirements}\nExperience: 5 years of engineering experience.` }),
     ], noYearsInput);
-    expect(result.notRecommended).toEqual([]);
-    expect(result.reviewRequired.map((item) => item.externalId)).toEqual(expect.arrayContaining(["unknown-years", "ambiguous-years"]));
-    expect(result.reviewRequired.find((item) => item.externalId === "unknown-years")?.experienceAssessment.status).toBe("candidate_years_unknown");
+    expect(result.notRecommended.map((item) => item.externalId)).toContain("unknown-years");
+    expect(result.notRecommended.find((item) => item.externalId === "unknown-years")?.experienceAssessment.status).toBe("entry_preference_conflict");
+    expect(result.notRecommended.find((item) => item.externalId === "unknown-years")?.gaps.join(" ")).toContain("does not establish the candidate's total professional experience");
+    expect(result.reviewRequired.map((item) => item.externalId)).toContain("ambiguous-years");
   });
 
   it("does not treat employer-specific numeric levels as universal seniority", () => {

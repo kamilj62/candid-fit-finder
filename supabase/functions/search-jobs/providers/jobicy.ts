@@ -209,8 +209,11 @@ export function htmlToPlainText(html: string): string {
     .replace(/<(script|style|iframe|object|embed|svg|math|template|noscript)\b[^>]*\/?>/gi, " ");
   const withBreaks = withoutActiveContent
     .replace(/<\s*br\b[^>]*\/?\s*>/gi, "\n")
-    .replace(/<\s*\/(p|div|li|h[1-6]|section|article|tr)\s*>/gi, "\n")
-    .replace(/<\s*li\b[^>]*>/gi, "• ")
+    // Preserve both sides of block boundaries. Closing-only breaks merge a
+    // heading with the first paragraph/list item in flattened provider HTML.
+    .replace(/<\s*li\b[^>]*>/gi, "\n• ")
+    .replace(/<\s*(p|div|ul|ol|h[1-6]|section|article|table|tr|blockquote)\b[^>]*>/gi, "\n")
+    .replace(/<\s*\/(p|div|ul|ol|li|h[1-6]|section|article|table|tr|blockquote)\s*>/gi, "\n")
     .replace(/<[^>]*>/g, " ");
   return decodeEntities(withBreaks)
     .replace(/[\t\f\v ]+/g, " ")

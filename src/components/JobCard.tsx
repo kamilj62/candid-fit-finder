@@ -29,6 +29,12 @@ export interface Job {
   geographicEligibility?: string | null;
   requiredSkills?: string[];
   preferredSkills?: string[];
+  bonusSkills?: string[];
+  technologyContext?: string[];
+  capabilityMatches?: string[];
+  capabilityEvidenceMissing?: string[];
+  evidenceCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number };
+  experienceAssessment?: { requirements?: Array<{ years: number; maximumYears: number | null; plus: boolean; section: string; scope: string }> };
   title: string;
   company: string;
   location: string;
@@ -221,6 +227,10 @@ const JobCard = ({
           )}
           {!!job.requiredSkills?.length && <p className="text-xs text-muted-foreground">Required skills · {job.requiredSkills.join(", ")}</p>}
           {!!job.preferredSkills?.length && <p className="text-xs text-muted-foreground">Preferred skills · {job.preferredSkills.join(", ")}</p>}
+          {!!job.bonusSkills?.length && <p className="text-xs text-muted-foreground">Bonus qualifications · {job.bonusSkills.join(", ")}</p>}
+          {!!job.technologyContext?.length && <p className="text-xs text-muted-foreground">Technologies mentioned in the role · {job.technologyContext.join(", ")}. These are not treated as mandatory qualifications.</p>}
+          {job.evidenceCompleteness && <p className="text-xs text-muted-foreground">Requirement evidence · {job.evidenceCompleteness.status}{job.evidenceCompleteness.unresolvedSignals ? ` (${job.evidenceCompleteness.unresolvedSignals} unresolved signal${job.evidenceCompleteness.unresolvedSignals === 1 ? "" : "s"})` : ""}</p>}
+          {!!job.experienceAssessment?.requirements?.length && <p className="text-xs text-muted-foreground">Experience stated in listing · {job.experienceAssessment.requirements.map((item) => `${item.years}${item.maximumYears !== null ? `–${item.maximumYears}` : ""}${item.plus ? "+" : ""} years ${item.scope} (${item.section})`).join("; ")}</p>}
 
           <p className="text-xs text-muted-foreground">Estimated fit is a heuristic score based on available résumé evidence and listing details, not a probability of getting hired.</p>
 
