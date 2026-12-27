@@ -349,6 +349,12 @@ describe("Agent execution resilience", () => {
         event.status === "failed" &&
         event.message === "Execution deadline exceeded",
     )).toBe(true);
+    expect(result.state.events.some(
+      (event) =>
+        event.tool === "assess_fit" &&
+        event.status === "skipped" &&
+        event.message === "Runtime budget exhausted",
+    )).toBe(true);
   });
 
   it("preserves usable results from a partial search", async () => {

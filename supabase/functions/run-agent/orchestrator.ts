@@ -42,7 +42,8 @@ export async function runAgent(
 ): Promise<AgentResult> {
   const state = createAgentState(runId);
   const jobs: EvaluatedJob[] = [];
-  const deadline = Date.now() + budget.maxRuntimeMs;
+  const deadline = performance.now() + budget.maxRuntimeMs;
+  let deadlineExceeded = false;
 
   let partial = false;
 
@@ -50,7 +51,6 @@ export async function runAgent(
     tool: AgentTool,
     action: (signal: AbortSignal) => Promise<T>,
   ): Promise<T | undefined> {
-    const decision = reserveToolCall(tool, state, budget);
     const started = Date.now();
 
     function record(
@@ -67,13 +67,21 @@ export async function runAgent(
       });
     }
 
+    if (deadlineExceeded || performance.now() >= deadline) {
+      partial = true;
+      record("skipped", "Runtime budget exhausted");
+      return undefined;
+    }
+
+    const decision = reserveToolCall(tool, state, budget);
+
     if (!decision.allowed) {
       partial = true;
       record("skipped", decision.reason);
       return undefined;
     }
 
-    const remaining = deadline - Date.now();
+    const remaining = deadline - performance.now();
 
     if (remaining <= 0) {
       partial = true;
@@ -86,6 +94,7 @@ export async function runAgent(
 
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
+        deadlineExceeded = true;
         controller.abort();
         reject(new Error("Execution deadline exceeded"));
       }, remaining);
@@ -97,17 +106,22 @@ export async function runAgent(
         timeout,
       ]);
 
-      if (controller.signal.aborted || Date.now() >= deadline) {
+      if (deadlineExceeded || controller.signal.aborted || performance.now() >= deadline) {
         throw new Error("Execution deadline exceeded");
       }
 
       record("completed", "Tool completed successfully");
       return result;
     } catch {
+      const expired = deadlineExceeded || performance.now() >= deadline;
+      if (expired && !controller.signal.aborted) {
+        deadlineExceeded = true;
+        controller.abort();
+      }
       partial = true;
       record(
         "failed",
-        controller.signal.aborted
+        expired || controller.signal.aborted
           ? "Execution deadline exceeded"
           : "Tool execution failed",
       );
