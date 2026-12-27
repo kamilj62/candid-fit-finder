@@ -37,6 +37,20 @@ export function useResumes() {
   return useQuery({
     queryKey: ["workspace", id, "resumes"],
     queryFn: async () => {
+      const { data, error } = await supabase.from("resumes").select("*").eq("user_id", id)
+        .is("archived_at", null).is("deletion_pending_at", null).order("created_at", { ascending: false });
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+/** Includes archived originals for historical application/version display only. */
+export function useAllResumes() {
+  const { id } = useAccount();
+  return useQuery({
+    queryKey: ["workspace", id, "all-resumes"],
+    queryFn: async () => {
       const { data, error } = await supabase.from("resumes").select("*").eq("user_id", id).order("created_at", { ascending: false });
       if (error) throw error;
       return data;

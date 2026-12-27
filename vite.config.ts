@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from "vite";
+import { createHash } from "node:crypto";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
@@ -12,6 +13,18 @@ export default defineConfig(({ mode }) => {
   const providerKind = isDevelopment
     ? resolveAIProviderConfig(env, { defaultProvider: "ollama", requireOllamaLoopback: true }).kind
     : env.VITE_RESUME_AI_PROVIDER === "ollama" ? "ollama" : "anthropic";
+  // Never include credentials. Local inference settings are hashed from the
+  // active environment; hosted model/settings changes use this public revision
+  // and must bump it as part of the matching frontend build.
+  const parserConfigRevision = createHash("sha256").update(JSON.stringify(isDevelopment ? {
+    providerKind,
+    model: providerKind === "ollama" ? env.OLLAMA_MODEL ?? "llama3.2:3b" : env.ANTHROPIC_MODEL ?? "provider-default",
+    context: env.OLLAMA_NUM_CTX ?? "default",
+    output: env.AI_MAX_OUTPUT_TOKENS ?? "default",
+  } : {
+    providerKind,
+    managedRevision: env.VITE_RESUME_AI_PARSER_CONFIG_REVISION ?? "managed-config-v1",
+  })).digest("hex").slice(0, 20);
   return {
     worker: {
       format: "es",
@@ -32,7 +45,10 @@ export default defineConfig(({ mode }) => {
       ],
     },
     plugins: [react(), mode === "development" && componentTagger(), isDevelopment && localAIPlugin(env)].filter(Boolean),
-    define: { __CFF_AI_PROVIDER__: JSON.stringify(providerKind) },
+    define: {
+      __CFF_AI_PROVIDER__: JSON.stringify(providerKind),
+      __CFF_AI_PARSER_CONFIG_REVISION__: JSON.stringify(parserConfigRevision),
+    },
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),

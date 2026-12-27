@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ClipboardCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,7 +27,7 @@ export default function ManualJobAssessment({
   isLoading: boolean;
   onSubmit: (input: ManualAssessmentInput) => void;
 }) {
-  const [resumeId, setResumeId] = useState("");
+  const [resumeId, setResumeId] = useState(() => resumes.find((item) => item.is_default && item.resume_text.trim())?.id ?? "");
   const [resumeText, setResumeText] = useState("");
   const [title, setTitle] = useState("");
   const [company, setCompany] = useState("");
@@ -35,6 +35,11 @@ export default function ManualJobAssessment({
   const [url, setUrl] = useState("");
   const [description, setDescription] = useState("");
   const selectedResume = resumes.find((item) => item.id === resumeId && item.resume_text.trim());
+  useEffect(() => {
+    if (!resumes.some((item) => item.id === resumeId && item.resume_text.trim())) {
+      setResumeId(resumes.find((item) => item.is_default && item.resume_text.trim())?.id ?? "");
+    }
+  }, [resumeId, resumes]);
   const manualResume = selectedResume?.resume_text ?? resumeText.trim();
   const ready = title.trim() && company.trim() && description.trim().length >= 40 && manualResume;
 

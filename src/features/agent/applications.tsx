@@ -7,7 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { isRecord } from "@/lib/function-responses";
-import { invokeMessage, messageFor, resumeLabel, useAccount, useApplications, useRefreshWorkspace, useResumes } from "./data";
+import { invokeMessage, messageFor, resumeLabel, useAccount, useAllResumes, useApplications, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 import { nextStatuses, statusLabel } from "./labels";
 
@@ -24,7 +24,7 @@ function ApplicationCreator({ initialJob, resumes, onCreate }: {
   const { toast } = useToast();
   const refresh = useRefreshWorkspace();
   const [jobId, setJobId] = useState(initialJob);
-  const [resumeId, setResumeId] = useState("");
+  const [resumeId, setResumeId] = useState(resumes.find((resume) => resume.is_default)?.id ?? resumes[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const matches = useQuery({
     queryKey: ["workspace", id, "application-job-choices"],
@@ -134,7 +134,7 @@ function ApplicationHistory({ application }: { application: Application }) {
   );
 }
 
-function ApplicationEditor({ application, resumes }: { application: Application; resumes: Resume[] }) {
+function ApplicationEditor({ application, resumes, activeResumes }: { application: Application; resumes: Resume[]; activeResumes: Resume[] }) {
   const refresh = useRefreshWorkspace();
   const { toast } = useToast();
   const [resumeId, setResumeId] = useState(application.resume_id);
@@ -143,6 +143,7 @@ function ApplicationEditor({ application, resumes }: { application: Application;
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const original = resumes.find((resume) => resume.id === resumeId);
+  const originalAvailable = Boolean(original && !original.archived_at && !original.deletion_pending_at);
   const canEdit = ["discovered", "shortlisted", "preparing", "ready_for_review", "approved"].includes(application.status);
   const dirty = resumeId !== application.resume_id || draftResume !== application.draft_resume || draftLetter !== application.draft_cover_letter;
   const complete = Boolean(draftResume.trim() && draftLetter.trim());
@@ -199,7 +200,8 @@ function ApplicationEditor({ application, resumes }: { application: Application;
               setDraftResume("");
               setDraftLetter("");
             }}>
-            {resumes.map((resume) => <option value={resume.id} key={resume.id}>{resumeLabel(resume)}</option>)}
+            {original?.archived_at && <option value={original.id} disabled>{resumeLabel(original)} · archived historical version</option>}
+            {activeResumes.map((resume) => <option value={resume.id} key={resume.id}>{resumeLabel(resume)}</option>)}
           </select>
         </Field>
         {!!original?.resume_text && (
@@ -208,8 +210,9 @@ function ApplicationEditor({ application, resumes }: { application: Application;
             <p className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words">{original.resume_text}</p>
           </details>
         )}
+        {original && !originalAvailable && <p className="text-sm text-muted-foreground">This résumé version is archived and remains attached to this application history. Choose an active version to create a new draft.</p>}
         {canEdit && (
-          <Button type="button" variant="outline" size="sm" disabled={busy || !original?.resume_text.trim() || !application.jobs}
+          <Button type="button" variant="outline" size="sm" disabled={busy || !originalAvailable || !original?.resume_text.trim() || !application.jobs}
             onClick={generate}>Generate draft from selected original</Button>
         )}
         <Field label="Draft résumé">
@@ -264,13 +267,14 @@ export default function ApplicationsPage() {
   const initialJob = params.get("job") ?? "";
   const applications = useApplications();
   const resumes = useResumes();
+  const allResumes = useAllResumes();
   const active = applications.data?.find((application) => application.id === selected) ?? applications.data?.[0];
 
   return (
     <>
       <PageHeading title="Applications" description="Draft and approve materials for specific jobs. Record a submission after you send it yourself." />
       <div className="space-y-4">
-        <LoadState loading={applications.isPending || resumes.isPending} error={applications.error || resumes.error} />
+        <LoadState loading={applications.isPending || resumes.isPending || allResumes.isPending} error={applications.error || resumes.error || allResumes.error} />
         {resumes.data && <ApplicationCreator key={initialJob} initialJob={initialJob} resumes={resumes.data}
           onCreate={(id) => setParams({ id })} />}
         {!!applications.data?.length && (
@@ -288,7 +292,7 @@ export default function ApplicationsPage() {
             </ul>
           </Panel>
         )}
-        {active && resumes.data && <ApplicationEditor key={`${active.id}:${active.revision}`} application={active} resumes={resumes.data} />}
+        {active && allResumes.data && resumes.data && <ApplicationEditor key={`${active.id}:${active.revision}`} application={active} resumes={allResumes.data} activeResumes={resumes.data} />}
       </div>
     </>
   );

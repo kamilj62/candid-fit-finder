@@ -226,7 +226,10 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       if (!isRecord(reservation) || !isUuid(reservation.run_id)) throw new Error("Invalid quota response");
 
       const readResume = async (id: string): Promise<string | null> => {
-        const query = new URLSearchParams({ select: "resume_text", id: `eq.${id}`, user_id: `eq.${userId}` });
+        const query = new URLSearchParams({
+          select: "resume_text", id: `eq.${id}`, user_id: `eq.${userId}`,
+          archived_at: "is.null", deletion_pending_at: "is.null",
+        });
         const response = await fetch(`${url}/rest/v1/resumes?${query}`, {
           headers: userHeaders,
           redirect: "error",

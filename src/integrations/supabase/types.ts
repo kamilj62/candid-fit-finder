@@ -600,9 +600,12 @@ export type Database = {
       }
       resumes: {
         Row: {
+          archived_at: string | null
           category: string
           created_at: string
+          deletion_pending_at: string | null
           id: string
+          is_default: boolean
           label: string
           object_path: string | null
           original_filename: string | null
@@ -612,9 +615,12 @@ export type Database = {
           version: number
         }
         Insert: {
+          archived_at?: string | null
           category: string
           created_at?: string
+          deletion_pending_at?: string | null
           id?: string
+          is_default?: boolean
           label: string
           object_path?: string | null
           original_filename?: string | null
@@ -624,9 +630,12 @@ export type Database = {
           version: number
         }
         Update: {
+          archived_at?: string | null
           category?: string
           created_at?: string
+          deletion_pending_at?: string | null
           id?: string
+          is_default?: boolean
           label?: string
           object_path?: string | null
           original_filename?: string | null
@@ -640,6 +649,26 @@ export type Database = {
     }
     Views: { [_ in never]: never }
     Functions: {
+      archive_resume_family: {
+        Args: { p_resume_id: string }
+        Returns: undefined
+      }
+      begin_resume_family_delete: {
+        Args: { p_resume_id: string }
+        Returns: Json
+      }
+      finalize_resume_family_delete: {
+        Args: { p_resume_id: string }
+        Returns: boolean
+      }
+      set_default_resume: {
+        Args: { p_resume_id: string }
+        Returns: undefined
+      }
+      update_resume_family_metadata: {
+        Args: { p_category: string; p_label: string; p_resume_id: string }
+        Returns: undefined
+      }
       reserve_job_provider_request: {
         Args: { p_provider: string; p_user_id: string }
         Returns: Json

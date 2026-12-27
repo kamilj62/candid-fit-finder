@@ -18,11 +18,20 @@ CONTAINER = f"supabase_db_{PROJECT_ID}"
 OWNER_ID = str(uuid.uuid4())
 RESUME_ID = str(uuid.uuid4())
 SERIES_ID = str(uuid.uuid4())
+LIBRARY_RESUME_ID = str(uuid.uuid4())
+LIBRARY_SERIES_ID = str(uuid.uuid4())
+REFERENCE_RESUME_ID = str(uuid.uuid4())
+REFERENCE_SERIES_ID = str(uuid.uuid4())
+REFERENCE_JOB_ID = str(uuid.uuid4())
 JOB_ID = str(uuid.uuid4())
 EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
 JOBICY_BARRIER_ID = str(uuid.uuid4())
+RESUME_VERSION_BARRIER_ID = str(uuid.uuid4())
+DEFAULT_RESUME_BARRIER_ID = str(uuid.uuid4())
+ARCHIVE_DELETE_BARRIER_ID = str(uuid.uuid4())
+REFERENCE_DELETE_BARRIER_ID = str(uuid.uuid4())
 
 
 def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
@@ -86,6 +95,12 @@ def main() -> int:
     insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
     values (:'resume_id', :'owner_id', :'series_id', 1, 'CI original', 'Custom', 'Synthetic test résumé');
 
+    insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
+    values (:'library_resume_id', :'owner_id', :'library_series_id', 1, 'CI library original', 'Custom', 'Synthetic library résumé');
+
+    insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
+    values (:'reference_resume_id', :'owner_id', :'reference_series_id', 1, 'CI reference race original', 'Custom', 'Synthetic reference race résumé');
+
     insert into public.jobs (
       id, source, external_id, title, company, location, description, url, workplace
     ) values (
@@ -99,6 +114,16 @@ def main() -> int:
       :'owner_id', :'job_id', :'resume_id', 70, 'maybe', array['synthetic match'], array[]::text[]
     );
 
+    insert into public.jobs (
+      id, source, external_id, title, company, location, description, url, workplace
+    ) values (
+      :'reference_job_id', 'CI', :'reference_external_id', 'Synthetic Reference Engineer', 'Example Test Company',
+      'Remote', 'Synthetic reference race listing', 'https://example.test/reference-race', 'remote'
+    );
+
+    insert into public.job_matches (user_id, job_id, fit_score, recommendation, reasons, gaps)
+    values (:'owner_id', :'reference_job_id', 70, 'maybe', array['synthetic reference fixture'], array[]::text[]);
+
     create table public.ci_concurrency_barrier (
       barrier_id uuid not null,
       worker integer not null,
@@ -110,6 +135,12 @@ def main() -> int:
         "owner_id": OWNER_ID,
         "resume_id": RESUME_ID,
         "series_id": SERIES_ID,
+        "library_resume_id": LIBRARY_RESUME_ID,
+        "library_series_id": LIBRARY_SERIES_ID,
+        "reference_resume_id": REFERENCE_RESUME_ID,
+        "reference_series_id": REFERENCE_SERIES_ID,
+        "reference_job_id": REFERENCE_JOB_ID,
+        "reference_external_id": f"ci-reference-{uuid.uuid4()}",
         "job_id": JOB_ID,
         "external_id": EXTERNAL_ID,
     }
@@ -204,6 +235,212 @@ def main() -> int:
             for output in application_outputs:
                 print(output[-2000:])
             return 1
+
+        code, output = psql(
+            "set role authenticated; select set_config('request.jwt.claim.sub', :'owner_id', false); select public.set_default_resume(:'library_resume_id'::uuid);",
+            {"owner_id": OWNER_ID, "library_resume_id": LIBRARY_RESUME_ID},
+        )
+        if code:
+            print("Could not prepare résumé-library concurrency fixtures:")
+            print(output[-3000:])
+            return code
+
+        resume_version_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds'; v_version integer;
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent résumé version barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          select (public.create_resume_version('CI library update', 'Custom', 'Synthetic concurrent version',
+            current_setting('candid_ci.resume_id')::uuid)).version into v_version;
+          raise notice 'CI_RESUME_VERSION=%', v_version;
+        end;
+        $$;
+        """
+        version_outputs = run_pair(
+            resume_version_sql,
+            {"owner_id": OWNER_ID, "resume_id": LIBRARY_RESUME_ID},
+            RESUME_VERSION_BARRIER_ID,
+        )
+        if marker_count(version_outputs, "CI_RESUME_VERSION=2") != 1 or marker_count(
+            version_outputs, "CI_RESUME_VERSION=3"
+        ) != 1:
+            print("Concurrent résumé version uploads did not create distinct ordered versions.")
+            for output in version_outputs:
+                print(output[-2000:])
+            return 1
+
+        code, output = psql(
+            "select count(*), count(distinct version), count(*) filter (where is_default), max(version) filter (where is_default) from public.resumes where user_id = :'owner_id' and series_id = :'library_series_id';",
+            {"owner_id": OWNER_ID, "library_series_id": LIBRARY_SERIES_ID},
+        )
+        if code or output.strip() != "3|3|1|3":
+            print("Concurrent version creation did not preserve one default on the newest version.")
+            print(output[-2000:])
+            return code or 1
+
+        code, newest_resume_id = psql(
+            "select id from public.resumes where user_id = :'owner_id' and series_id = :'library_series_id' and version = 3;",
+            {"owner_id": OWNER_ID, "library_series_id": LIBRARY_SERIES_ID},
+        )
+        if code or not re.fullmatch(r"[0-9a-f-]{36}\s*", newest_resume_id):
+            print("Could not identify the latest synthetic résumé version for default-selection testing.")
+            print(newest_resume_id[-2000:])
+            return code or 1
+
+        default_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        select set_config('candid_ci.other_resume_id', :'other_resume_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent default résumé barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform public.set_default_resume(case when current_setting('candid_ci.worker')::integer = 1
+            then current_setting('candid_ci.resume_id')::uuid else current_setting('candid_ci.other_resume_id')::uuid end);
+          raise notice 'CI_RESUME_DEFAULT=selected';
+        end;
+        $$;
+        """
+        default_outputs = run_pair(
+            default_sql,
+            {"owner_id": OWNER_ID, "resume_id": LIBRARY_RESUME_ID, "other_resume_id": newest_resume_id.strip()},
+            DEFAULT_RESUME_BARRIER_ID,
+        )
+        if marker_count(default_outputs, "CI_RESUME_DEFAULT=selected") != 2:
+            print("Concurrent default résumé selections did not both complete safely.")
+            for output in default_outputs:
+                print(output[-2000:])
+            return 1
+        code, output = psql(
+            "select count(*) from public.resumes where user_id = :'owner_id' and is_default;",
+            {"owner_id": OWNER_ID},
+        )
+        if code or output.strip() != "1":
+            print("Concurrent default résumé selection did not leave exactly one default.")
+            print(output[-2000:])
+            return code or 1
+
+        reference_delete_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        select set_config('candid_ci.job_id', :'job_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds'; v_result jsonb;
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent reference/delete barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          if current_setting('candid_ci.worker')::integer = 1 then
+            begin
+              perform public.create_application(current_setting('candid_ci.job_id')::uuid,
+                current_setting('candid_ci.resume_id')::uuid);
+              raise notice 'CI_REFERENCE=created';
+            exception when sqlstate '42501' then raise notice 'CI_REFERENCE=blocked'; end;
+          else
+            v_result := public.begin_resume_family_delete(current_setting('candid_ci.resume_id')::uuid);
+            if v_result->>'action' = 'archived' then raise notice 'CI_REFERENCE=delete-archived';
+            elsif v_result->>'action' = 'delete' then raise notice 'CI_REFERENCE=delete-pending';
+            else raise exception 'Unexpected concurrent résumé deletion result'; end if;
+          end if;
+        end;
+        $$;
+        """
+        reference_outputs = run_pair(
+            reference_delete_sql,
+            {"owner_id": OWNER_ID, "resume_id": REFERENCE_RESUME_ID, "job_id": REFERENCE_JOB_ID},
+            REFERENCE_DELETE_BARRIER_ID,
+        )
+        reference_created = marker_count(reference_outputs, "CI_REFERENCE=created")
+        reference_blocked = marker_count(reference_outputs, "CI_REFERENCE=blocked")
+        delete_archived = marker_count(reference_outputs, "CI_REFERENCE=delete-archived")
+        delete_pending = marker_count(reference_outputs, "CI_REFERENCE=delete-pending")
+        if not ((reference_created == 1 and delete_archived == 1) or (reference_blocked == 1 and delete_pending == 1)):
+            print("Concurrent application creation and résumé deletion did not preserve reference integrity.")
+            for output in reference_outputs:
+                print(output[-2000:])
+            return 1
+        if delete_pending:
+            code, output = psql(
+                "set role authenticated; select set_config('request.jwt.claim.sub', :'owner_id', false); select public.finalize_resume_family_delete(:'resume_id'::uuid);",
+                {"owner_id": OWNER_ID, "resume_id": REFERENCE_RESUME_ID},
+            )
+            if code:
+                print("Could not finalize the résumé after the reference insertion was safely blocked:")
+                print(output[-3000:])
+                return code
+
+        archive_delete_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds'; v_result jsonb;
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent archive/delete barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          if current_setting('candid_ci.worker')::integer = 1 then
+            begin
+              perform public.archive_resume_family(current_setting('candid_ci.resume_id')::uuid);
+              raise notice 'CI_LIBRARY=archived';
+            exception when sqlstate '40001' then raise notice 'CI_LIBRARY=archive-blocked'; end;
+          else
+            v_result := public.begin_resume_family_delete(current_setting('candid_ci.resume_id')::uuid);
+            if v_result->>'action' <> 'delete' then raise exception 'Unexpected library deletion result'; end if;
+            raise notice 'CI_LIBRARY=delete-pending';
+          end if;
+        end;
+        $$;
+        """
+        archive_delete_outputs = run_pair(
+            archive_delete_sql,
+            {"owner_id": OWNER_ID, "resume_id": LIBRARY_RESUME_ID},
+            ARCHIVE_DELETE_BARRIER_ID,
+        )
+        if marker_count(archive_delete_outputs, "CI_LIBRARY=delete-pending") != 1 or not (
+            marker_count(archive_delete_outputs, "CI_LIBRARY=archived") == 1 or
+            marker_count(archive_delete_outputs, "CI_LIBRARY=archive-blocked") == 1
+        ):
+            print("Concurrent résumé archival and deletion did not serialize safely.")
+            for output in archive_delete_outputs:
+                print(output[-2000:])
+            return 1
+        code, output = psql(
+            "set role authenticated; select set_config('request.jwt.claim.sub', :'owner_id', false); select public.finalize_resume_family_delete(:'resume_id'::uuid);",
+            {"owner_id": OWNER_ID, "resume_id": LIBRARY_RESUME_ID},
+        )
+        if code:
+            print("Could not finalize the isolated résumé-library concurrency fixture:")
+            print(output[-3000:])
+            return code
 
         provider_sql = """
         set role service_role;
@@ -359,6 +596,8 @@ def main() -> int:
         print("PASS: two simultaneous authenticated sessions produced one application and one duplicate rejection.")
         print("PASS: simultaneous service sessions enforced minute, daily, and monthly provider budgets independently.")
         print("PASS: simultaneous Jobicy refresh claims produced one lease and one cache-reuse response.")
+        print("PASS: simultaneous version creation and default selection preserved sequence and single-default invariants.")
+        print("PASS: simultaneous archival and deletion serialized without unsafe file or history removal.")
         print("PASS: persistent rows confirm exactly one run, one application, and one final monthly provider reservation.")
         return 0
     finally:

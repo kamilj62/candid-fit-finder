@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
 import { isRecord } from "@/lib/function-responses";
 import type { ResumeExperienceType } from "@/lib/resume-profile";
+import { findExistingProfileDuplicates, importRecordValues, mergeReviewedDuplicates, reviewImportFields, type ExistingProfileDuplicate, type ImportRecordKind } from "./profile-import-dedupe";
 import { messageFor, useAccount, useProfile, useRefreshWorkspace } from "./data";
 import { Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 
@@ -22,6 +23,7 @@ type ProfileEligibility = {
   recent_graduate: { status: ClaimStatus; degree_level: string; field_of_study: string; graduation_date: string };
   professional_experience_years: { status: ClaimStatus; years: string };
 };
+type DuplicateDecision = { merge: boolean; choices: Record<string, "existing" | "import">; confirmImported?: boolean };
 const blankEntry: HistoryEntry = { organization: "", title: "", start: "", end: "", verified: false, confirmation_status: "unconfirmed", experience_type: "unknown", summary: "", technologies: "", date_text: "", credential_type: "unknown", completion_status: "not_stated", evidence: "", degree_level: "unknown", field_of_study: "", enrollment_status: "unknown", graduation_date: "" };
 const blankEligibility: ProfileEligibility = { education_history_complete: false, current_enrollment: { status: "unknown", degree_level: "unknown", field_of_study: "" }, recent_graduate: { status: "unknown", degree_level: "unknown", field_of_study: "", graduation_date: "" }, professional_experience_years: { status: "unknown", years: "" } };
 
@@ -185,7 +187,30 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
   const [certificationRecords, setCertificationRecords] = useState(() => certifications(profile?.certifications));
   const [projectRecords, setProjectRecords] = useState(() => projects(profile?.projects));
   const [eligibility, setEligibility] = useState(() => profileEligibility(profile?.eligibility));
+  const [duplicateReviewOpen, setDuplicateReviewOpen] = useState(false);
+  const [duplicateDecisions, setDuplicateDecisions] = useState<Record<string, DuplicateDecision>>({});
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((old) => ({ ...old, [key]: value }));
+
+  const profileRecords = {
+    education: education.map((entry) => ({ ...entry, institution: entry.organization, program: entry.title })),
+    employment: employment.map((entry) => ({ ...entry, employer: entry.organization })),
+    certification: certificationRecords,
+    project: projectRecords,
+  };
+  const profileDuplicates = (Object.entries(profileRecords) as [ImportRecordKind, Record<string, unknown>[]][])
+    .flatMap(([kind, entries]) => findExistingProfileDuplicates({ [kind]: entries }));
+
+  const duplicateKey = (item: ExistingProfileDuplicate) => `${item.kind}:${item.firstIndex}:${item.secondIndex}`;
+  const duplicateTitle = (kind: ImportRecordKind, record: Record<string, unknown>) => {
+    const values = importRecordValues(kind, record);
+    return kind === "education" ? `${values.program || "Education record"} · ${values.institution}`
+      : kind === "employment" ? `${values.title || "Experience record"} · ${values.employer}`
+        : `${values.name || (kind === "project" ? "Project" : "Certification")}${kind === "certification" && values.issuer ? ` · ${values.issuer}` : ""}`;
+  };
+
+  function reviewedEntries(kind: ImportRecordKind, entries: Record<string, unknown>[]): Record<string, unknown>[] {
+    return mergeReviewedDuplicates(kind, entries, duplicateDecisions);
+  }
 
   const input = (key: keyof typeof form, label: string, type = "text", limits?: { min: number; max: number }) => (
     <Field label={label}>
@@ -212,11 +237,17 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
     setBusy(true);
     try {
       const list = (value: string) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
+      const mergedEducation = reviewedEntries("education", profileRecords.education).map((entry) => ({
+        ...(entry as unknown as HistoryEntry), organization: String(entry.institution ?? entry.organization ?? ""), title: String(entry.program ?? entry.title ?? ""),
+      }));
+      const mergedEmployment = reviewedEntries("employment", profileRecords.employment).map((entry) => ({
+        ...(entry as unknown as HistoryEntry), organization: String(entry.employer ?? entry.organization ?? ""), title: String(entry.title ?? ""),
+      }));
       const { error } = await supabase.from("candidate_profiles").upsert({
         ...form, user_id: user.id,
-        education: education.map((entry) => ({ institution: entry.organization, program: entry.title, start: entry.start || null, end: entry.end || null, date_text: entry.date_text || null, credential_type: entry.credential_type, completion_status: entry.completion_status, degree_level: entry.degree_level, field_of_study: entry.field_of_study.trim(), enrollment_status: entry.enrollment_status, graduation_date: entry.graduation_date || null, evidence: entry.evidence, verified: entry.confirmation_status === "confirmed", confirmation_status: entry.confirmation_status })),
-        employment: employment.map((entry) => ({ organization: entry.organization, title: entry.title, start: entry.start || null, end: entry.end || null, summary: entry.summary, technologies: list(entry.technologies), experience_type: entry.experience_type, evidence: entry.evidence, verified: entry.confirmation_status === "confirmed", confirmation_status: entry.confirmation_status })),
-        certifications: certificationRecords, projects: projectRecords.map((entry) => ({ ...entry, technologies: list(entry.technologies), capabilities: list(entry.capabilities) })), eligibility: {
+        education: mergedEducation.map((entry) => ({ institution: entry.organization, program: entry.title, start: entry.start || null, end: entry.end || null, date_text: entry.date_text || null, credential_type: entry.credential_type, completion_status: entry.completion_status, degree_level: entry.degree_level, field_of_study: entry.field_of_study.trim(), enrollment_status: entry.enrollment_status, graduation_date: entry.graduation_date || null, evidence: entry.evidence, verified: entry.confirmation_status === "confirmed", confirmation_status: entry.confirmation_status })),
+        employment: mergedEmployment.map((entry) => ({ organization: entry.organization, title: entry.title, start: entry.start || null, end: entry.end || null, summary: entry.summary, technologies: list(entry.technologies), experience_type: entry.experience_type, evidence: entry.evidence, verified: entry.confirmation_status === "confirmed", confirmation_status: entry.confirmation_status })),
+        certifications: reviewedEntries("certification", profileRecords.certification) as unknown as CertificationEntry[], projects: (reviewedEntries("project", profileRecords.project) as unknown as ProjectEntry[]).map((entry) => ({ ...entry, technologies: list(entry.technologies), capabilities: list(entry.capabilities) })), eligibility: {
           education_history_complete: eligibility.education_history_complete,
           current_enrollment: { ...eligibility.current_enrollment, field_of_study: eligibility.current_enrollment.field_of_study.trim() },
           recent_graduate: { ...eligibility.recent_graduate, field_of_study: eligibility.recent_graduate.field_of_study.trim(), graduation_date: eligibility.recent_graduate.graduation_date || null },
@@ -265,6 +296,39 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
         <HistoryEditor kind="Education" entries={education} onChange={setEducation} />
         <HistoryEditor kind="Experience" entries={employment} onChange={setEmployment} />
       </div>
+      {profileDuplicates.length > 0 && <Panel title="Existing profile duplicates">
+        <p className="text-sm text-muted-foreground">Possible matches are suggestions. Review each pair and select a merge explicitly. No records change until you choose “Save profile.” Cancel closes this review without merging anything.</p>
+        {!duplicateReviewOpen ? <Button type="button" variant="outline" onClick={() => setDuplicateReviewOpen(true)}>Review {profileDuplicates.length} possible duplicate{profileDuplicates.length === 1 ? "" : "s"}</Button> : <div className="space-y-3">
+          {profileDuplicates.map((duplicate) => {
+            const key = duplicateKey(duplicate);
+            const firstValues = importRecordValues(duplicate.kind, duplicate.first);
+            const secondValues = importRecordValues(duplicate.kind, duplicate.second);
+            const reviewFields = reviewImportFields(duplicate.kind, duplicate.first, secondValues);
+            const firstConfirmed = duplicate.first.confirmation_status === "confirmed" || duplicate.first.verified === true;
+            const secondConfirmed = duplicate.second.confirmation_status === "confirmed" || duplicate.second.verified === true;
+            const plan = duplicateDecisions[key] ?? { merge: false, choices: {} };
+            const choiceFor = (field: string) => plan.choices[field] ?? (secondConfirmed && !firstConfirmed ? "import" : "existing");
+            const requiresImportedConfirmation = Boolean(firstConfirmed || secondConfirmed) && reviewFields.some((field) => {
+              const selectedIsConfirmed = choiceFor(field.key) === "import" ? secondConfirmed : firstConfirmed;
+              return !selectedIsConfirmed;
+            });
+            return <fieldset key={key} className="space-y-3 rounded-lg border border-border p-3">
+              <legend className="px-1 text-xs font-semibold capitalize">Possible {duplicate.kind} duplicate</legend>
+              <p className="text-sm">First record: {duplicateTitle(duplicate.kind, duplicate.first)}</p>
+              <p className="text-sm">Second record: {duplicateTitle(duplicate.kind, duplicate.second)}</p>
+              {reviewFields.length > 0 && <div className="space-y-2 rounded-md bg-amber-50 p-3 text-xs text-amber-950">
+                <p className="font-semibold">Review missing or differing values</p>
+                {reviewFields.map(({ key: field, kind: fieldKind, existing, incoming }) => <label key={field} className="block">{field.replace(/_/g, " ")} · {fieldKind === "missing" ? `missing from first record; second has “${incoming}”` : fieldKind === "refinement" ? `first record has “${existing}”; second has the more precise “${incoming}”` : `“${existing}” / “${incoming}”`}
+                  <select aria-label={`Value to keep for ${field} in ${key}`} className={`${selectClass} mt-1`} value={choiceFor(field)} onChange={(event) => setDuplicateDecisions((old) => ({ ...old, [key]: { ...plan, choices: { ...plan.choices, [field]: event.target.value as "existing" | "import" } } }))}><option value="existing">Keep first record / leave missing</option><option value="import">Use second record’s value</option></select>
+                </label>)}
+              </div>}
+              {requiresImportedConfirmation && <label className="flex items-start gap-2 rounded-md border border-amber-300 p-2 text-xs"><input type="checkbox" className="mt-0.5" checked={plan.confirmImported === true} onChange={(event) => setDuplicateDecisions((old) => ({ ...old, [key]: { ...plan, confirmImported: event.target.checked } }))} />I reviewed the selected second-record values and confirm adding them to this confirmed record.</label>}
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={requiresImportedConfirmation && !plan.confirmImported} checked={plan.merge} onChange={(event) => setDuplicateDecisions((old) => ({ ...old, [key]: { ...plan, merge: event.target.checked } }))} />Merge this pair when I save the profile</label>
+            </fieldset>;
+          })}
+          <Button type="button" variant="ghost" onClick={() => { setDuplicateDecisions({}); setDuplicateReviewOpen(false); }}>Cancel duplicate review</Button>
+        </div>}
+      </Panel>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Panel title="Certifications">
           <p className="text-sm text-muted-foreground">Only include credentials you have actually been awarded. Coursework belongs under education or projects.</p>
@@ -278,17 +342,22 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
         </Panel>
       </div>
       <Panel title="Eligibility details">
-        <p className="text-sm text-muted-foreground">Only confirmed declarations are used to assess eligibility. Unknown or unconfirmed information sends a listing to review. These details stay in your private profile.</p>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={eligibility.education_history_complete} onChange={(event) => setEligibility((old) => ({ ...old, education_history_complete: event.target.checked }))} />I have listed all completed degrees in my education history</label>
+        <p className="text-sm text-muted-foreground">Answer only what you know. Unknown or unconfirmed answers remain unresolved and will not be treated as confirmed qualifications. Certificates and professional training are separate from college or university degrees.</p>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={eligibility.education_history_complete} onChange={(event) => setEligibility((old) => ({ ...old, education_history_complete: event.target.checked }))} /><span>Have you listed all your completed college or university degrees?</span></label>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Current enrollment declaration"><select className={selectClass} value={eligibility.current_enrollment.status} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, status: event.target.value as ClaimStatus } }))}><option value="unknown">Unknown / not stated</option><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed enrolled</option><option value="contradicted">Confirmed not currently enrolled</option></select></Field>
-          <Field label="Current degree level"><select className={selectClass} value={eligibility.current_enrollment.degree_level} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, degree_level: event.target.value, status: old.current_enrollment.status === "confirmed" || old.current_enrollment.status === "contradicted" ? "unconfirmed" : old.current_enrollment.status } }))}><option value="unknown">Unspecified</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
-          <Field label="Current field of study"><Input maxLength={120} value={eligibility.current_enrollment.field_of_study} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, field_of_study: event.target.value, status: old.current_enrollment.status === "confirmed" || old.current_enrollment.status === "contradicted" ? "unconfirmed" : old.current_enrollment.status } }))} /></Field>
-          <Field label="Recent graduate declaration"><select className={selectClass} value={eligibility.recent_graduate.status} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, status: event.target.value as ClaimStatus } }))}><option value="unknown">Unknown / not stated</option><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed recent graduate</option><option value="contradicted">Confirmed not recently graduated</option></select></Field>
-          <Field label="Recently completed degree level"><select className={selectClass} value={eligibility.recent_graduate.degree_level} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, degree_level: event.target.value, status: old.recent_graduate.status === "confirmed" || old.recent_graduate.status === "contradicted" ? "unconfirmed" : old.recent_graduate.status } }))}><option value="unknown">Unspecified</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
-          <Field label="Graduation date"><Input type="date" value={eligibility.recent_graduate.graduation_date} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, graduation_date: event.target.value, status: old.recent_graduate.status === "confirmed" ? "unconfirmed" : old.recent_graduate.status } }))} /></Field>
-          <Field label="Professional experience duration status"><select className={selectClass} value={eligibility.professional_experience_years.status} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { ...old.professional_experience_years, status: event.target.value as ClaimStatus } }))}><option value="unknown">Unknown / not stated</option><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed years</option><option value="contradicted">Explicitly contradicted</option></select></Field>
-          <Field label="Confirmed professional years"><Input type="number" min={0} max={60} step={0.5} value={eligibility.professional_experience_years.years} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { years: event.target.value, status: old.professional_experience_years.status === "confirmed" ? "unconfirmed" : old.professional_experience_years.status } }))} /></Field>
+          <Field label="Are you currently enrolled in a college or university degree program?"><select className={selectClass} value={eligibility.current_enrollment.status} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, status: event.target.value as ClaimStatus } }))}><option value="unknown">I’m not sure / prefer not to say</option><option value="unconfirmed">Suggested, but I haven’t confirmed</option><option value="confirmed">Yes, I’m currently enrolled</option><option value="contradicted">No, I’m not currently enrolled</option></select></Field>
+          {(eligibility.current_enrollment.status === "confirmed" || eligibility.current_enrollment.status === "unconfirmed") && <>
+            <Field label="What level is your current degree program?"><select className={selectClass} value={eligibility.current_enrollment.degree_level} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, degree_level: event.target.value, status: old.current_enrollment.status === "confirmed" ? "unconfirmed" : old.current_enrollment.status } }))}><option value="unknown">I’m not sure</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
+            <Field label="What is your field of study?"><Input maxLength={120} value={eligibility.current_enrollment.field_of_study} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, field_of_study: event.target.value, status: old.current_enrollment.status === "confirmed" ? "unconfirmed" : old.current_enrollment.status } }))} /></Field>
+          </>}
+          <Field label="Have you recently graduated from a degree program?"><select className={selectClass} value={eligibility.recent_graduate.status} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, status: event.target.value as ClaimStatus } }))}><option value="unknown">I’m not sure / prefer not to say</option><option value="unconfirmed">Suggested, but I haven’t confirmed</option><option value="confirmed">Yes, I recently graduated</option><option value="contradicted">No, I did not recently graduate</option></select></Field>
+          {(eligibility.recent_graduate.status === "confirmed" || eligibility.recent_graduate.status === "unconfirmed") && <>
+            <Field label="What level was the completed degree?"><select className={selectClass} value={eligibility.recent_graduate.degree_level} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, degree_level: event.target.value, status: old.recent_graduate.status === "confirmed" ? "unconfirmed" : old.recent_graduate.status } }))}><option value="unknown">I’m not sure</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
+            <Field label="What was your field of study?"><Input maxLength={120} value={eligibility.recent_graduate.field_of_study} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, field_of_study: event.target.value, status: old.recent_graduate.status === "confirmed" ? "unconfirmed" : old.recent_graduate.status } }))} /></Field>
+            <Field label="When did you graduate? (optional)"><Input type="date" value={eligibility.recent_graduate.graduation_date} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, graduation_date: event.target.value, status: old.recent_graduate.status === "confirmed" ? "unconfirmed" : old.recent_graduate.status } }))} /></Field>
+          </>}
+          <Field label="How many years of relevant professional experience do you have?"><select className={selectClass} value={eligibility.professional_experience_years.status} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { ...old.professional_experience_years, status: event.target.value as ClaimStatus } }))}><option value="unknown">I’m not sure / prefer not to say</option><option value="unconfirmed">I have a number, but haven’t confirmed it</option><option value="confirmed">I can confirm the number below</option><option value="contradicted">Conflicting information needs review</option></select></Field>
+          {(eligibility.professional_experience_years.status === "confirmed" || eligibility.professional_experience_years.status === "unconfirmed") && <Field label="Years (enter 0 if none; leave unknown if you’re unsure)"><Input type="number" min={0} max={60} step={0.5} value={eligibility.professional_experience_years.years} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { ...old.professional_experience_years, years: event.target.value, status: old.professional_experience_years.status === "confirmed" ? "unconfirmed" : old.professional_experience_years.status } }))} /></Field>}
         </div>
       </Panel>
       <Panel title="Job preferences">

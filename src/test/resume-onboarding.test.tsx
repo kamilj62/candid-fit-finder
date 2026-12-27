@@ -53,6 +53,7 @@ vi.mock("@/features/agent/data", () => ({
 }));
 
 beforeEach(() => {
+  sessionStorage.clear();
   vi.stubGlobal("fetch", state.localParse);
   state.profile = null;
   state.profileError = null;
@@ -120,7 +121,7 @@ it("saves only user-selected independent projects and renders the saved projects
   expect(JSON.stringify(diagnostic.mock.calls)).toContain("selectedProjects");
   expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("Vision Coach");
 
-  const suggestions = screen.getAllByRole("checkbox", { name: "Include this new suggestion" });
+  const suggestions = screen.getAllByRole("checkbox", { name: /^Add / });
   expect(suggestions).toHaveLength(3); // Education and two independent projects.
   fireEvent.click(suggestions[2]!);
   fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed these details/ }));
@@ -224,7 +225,7 @@ it("explains local inference timeouts and provider failures with retry guidance"
   }
 });
 
-it("preserves existing confirmed fields and exposes duplicate history as a separate optional item", async () => {
+it("preserves confirmed fields and lets the user skip possible duplicate résumé records", async () => {
   state.profile = {
     user_id: "owner-id", updated_at: "2026-12-01T00:00:00Z", full_name: "Confirmed Name", contact_email: "confirmed@example.test",
     phone: "", portfolio_url: "", github_url: "", linkedin_url: "", preferred_location: "Los Angeles", preferred_titles: [],
@@ -234,9 +235,15 @@ it("preserves existing confirmed fields and exposes duplicate history as a separ
   await prepareUploadedProposal();
   expect(screen.getByDisplayValue("Confirmed Name")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Use résumé value: Taylor Example/ })).toBeInTheDocument();
-  expect(screen.getAllByText(/similar item already exists/)).toHaveLength(2);
-  expect(screen.getAllByRole("checkbox", { name: "Include this new suggestion" })).toHaveLength(2);
-  expect(screen.getAllByRole("checkbox", { name: "Include this new suggestion" })[0]).not.toBeChecked();
+  expect(screen.getByText(/Your existing profile and job preferences stay in place by default/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /Conflicts to review/ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /Already represented in your profile/ })).toBeInTheDocument();
+  expect(screen.getByText(/keep existing information for 2 matched record/)).toBeInTheDocument();
+  const projectSummary = screen.getAllByText(/Vision Lab/)[0]!;
+  expect(projectSummary.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(projectSummary);
+  expect(screen.getByRole("combobox", { name: "Import action for project-0" })).toHaveValue("skip");
+  expect(screen.queryByRole("combobox", { name: "Import action for education-0" })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed these details/ }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm and save profile" }));
@@ -244,7 +251,8 @@ it("preserves existing confirmed fields and exposes duplicate history as a separ
   const saved = state.profileWrite.mock.calls[0]?.[0] as Record<string, unknown>;
   expect(saved.full_name).toBe("Confirmed Name");
   expect(saved.contact_email).toBe("confirmed@example.test");
-  expect(saved.education).toEqual(state.profile?.education);
+  expect(saved.education).toHaveLength(1);
+  expect(saved.education).toEqual([expect.objectContaining({ institution: "University of Michigan", verified: true })]);
   expect(saved.projects).toEqual(state.profile?.projects);
 });
 
@@ -269,6 +277,35 @@ it("supports importing an existing immutable résumé category without uploading
   await waitFor(() => expect(state.profileWrite).toHaveBeenCalled());
   expect(state.upload).not.toHaveBeenCalled();
   expect(state.createResume).not.toHaveBeenCalled();
+});
+
+it("reuses cached suggestions but redetects duplicates against the latest profile", async () => {
+  const resumeText = state.extracted;
+  state.resumes = [{ id: "resume-cached", label: "AI/ML Engineer", category: "AI/ML Engineer", version: 2, resume_text: resumeText, object_path: null, original_filename: null }];
+  const first = renderOnboarding();
+  fireEvent.change(screen.getByLabelText("Saved résumé"), { target: { value: "resume-cached" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Extract profile details" }));
+  await screen.findByRole("heading", { name: "Résumé profile suggestions" });
+  expect(state.localParse).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  state.profile = {
+    user_id: "owner-id", updated_at: "2026-12-27T00:00:00Z", full_name: "Taylor Example", contact_email: "taylor@example.test",
+    preferred_titles: [], technical_skills: [], education: [{ institution: "University of Michigan", program: "BS Zoology", verified: true }],
+    employment: [], certifications: [], projects: [{ name: "Vision Lab", description: "Independent project: Vision Lab with Python and FastAPI.", technologies: ["Python", "FastAPI"], kind: "independent", verified: true }],
+  };
+  renderOnboarding();
+  fireEvent.change(screen.getByLabelText("Saved résumé"), { target: { value: "resume-cached" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /I consent to sending this résumé text/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Extract profile details" }));
+
+  expect(await screen.findByText(/Reused validated suggestions.*Duplicate checks were refreshed/)).toBeInTheDocument();
+  expect(state.localParse).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { name: /Already represented in your profile \(2\)/ })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /New information/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reanalyze résumé" }));
+  await waitFor(() => expect(state.localParse).toHaveBeenCalledTimes(2));
 });
 
 it("requires renewed Anthropic consent after résumé text is edited", async () => {

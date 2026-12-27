@@ -78,7 +78,7 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
   const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(25);
   const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(profile?.search_mode ?? "both");
   const [seniority, setSeniority] = useState(profile?.experience_level ?? "");
-  const [resumeId, setResumeId] = useState(resumes[0]?.id ?? "");
+  const [resumeId, setResumeId] = useState(resumes.find((resume) => resume.is_default)?.id ?? resumes[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [quota, setQuota] = useState<QuotaSnapshot | null>(null);
   const titleTags = titles.split(",").map((title) => title.trim()).filter(Boolean);

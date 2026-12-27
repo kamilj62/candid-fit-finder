@@ -30,6 +30,9 @@ const resume = {
   object_path: null,
   original_filename: null,
   created_at: "2026-12-26T12:00:00Z",
+  archived_at: null,
+  deletion_pending_at: null,
+  is_default: true,
 } satisfies Tables<"resumes">;
 
 const profile = {

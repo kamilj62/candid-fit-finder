@@ -6,3 +6,4 @@ interface ImportMetaEnv {
 }
 
 declare const __CFF_AI_PROVIDER__: "ollama" | "anthropic";
+declare const __CFF_AI_PARSER_CONFIG_REVISION__: string;

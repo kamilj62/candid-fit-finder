@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +24,7 @@ export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
   profile: Profile | null;
   resumes: Tables<"resumes">[];
 }) {
-  const [resumeId, setResumeId] = useState("");
+  const [resumeId, setResumeId] = useState(() => resumes.find((item) => item.is_default && item.resume_text.trim())?.id ?? "");
   const [paste, setPaste] = useState("");
   const [location, setLocation] = useState(profile?.preferred_location ?? "");
   const [titles, setTitles] = useState(profile?.preferred_titles.join(", ") ?? "");
@@ -33,6 +33,9 @@ export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
   const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(25);
 
   const originals = resumes.filter((item) => item.resume_text.trim());
+  useEffect(() => {
+    if (!originals.some((item) => item.id === resumeId)) setResumeId(originals.find((item) => item.is_default)?.id ?? originals[0]?.id ?? "");
+  }, [resumeId, originals]);
   const selectedResume = originals.find((item) => item.id === resumeId);
   const resumeText = selectedResume?.resume_text ?? paste.trim();
   const missingLocation = searchMode === "nearby" && !location.trim();

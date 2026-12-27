@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronUp, LoaderCircle, Sparkles, UserRoundCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,14 +9,19 @@ import type { Json, Tables } from "@/integrations/supabase/types";
 import { extractResumeText, ResumeExtractionError, type ExtractionProgress } from "@/lib/resume-extraction";
 import { isRecord } from "@/lib/function-responses";
 import { extractContactHints, validateResumeProfileProposal, type ResumeExperienceType, type ResumeProfileProposal } from "@/lib/resume-profile";
+import { RESUME_PARSER_REVISION } from "../../../shared/resume-parser-version";
+import { findExistingProfileDuplicates, findImportDuplicate, importRecordValues, mergeImportedRecord, reviewImportFields, type ImportRecordKind } from "./profile-import-dedupe";
+import { readResumeProposalCache, writeResumeProposalCache } from "./resume-proposal-cache";
 import { invokeMessage, messageFor, useAccount, useProfile, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 
 type Profile = Tables<"candidate_profiles">;
-type RecordKind = "education" | "employment" | "certification" | "project";
-type ReviewRecord = { id: string; kind: RecordKind; values: Record<string, string>; evidence: string; selected: boolean; conflict: boolean };
+type RecordKind = ImportRecordKind;
+type ReviewRecord = { id: string; kind: RecordKind; values: Record<string, string>; evidence: string; selected: boolean; resolution: "add" | "merge" | "skip"; duplicateOf?: { index: number; values: Record<string, string>; confirmed: boolean }; mergeChoices: Record<string, "existing" | "import">; confirmImported?: boolean };
+type ExistingMergePlan = { merge: boolean; choices: Record<string, "existing" | "import">; confirmImported?: boolean };
 type ProfileFields = Pick<Profile, "full_name" | "contact_email" | "phone" | "portfolio_url" | "github_url" | "linkedin_url" | "preferred_location">;
 const configuredResumeAIProvider = typeof __CFF_AI_PROVIDER__ === "undefined" ? "anthropic" : __CFF_AI_PROVIDER__;
+const parserConfigRevision = typeof __CFF_AI_PARSER_CONFIG_REVISION__ === "undefined" ? "development-default" : __CFF_AI_PARSER_CONFIG_REVISION__;
 const recordKeys: Record<RecordKind, { key: string; label: string }[]> = {
   education: [{ key: "institution", label: "School or institution" }, { key: "program", label: "Degree or program" }, { key: "degree_level", label: "Degree level" }, { key: "field_of_study", label: "Field of study" }, { key: "enrollment_status", label: "Enrollment status" }, { key: "graduation_date", label: "Graduation date" }, { key: "date_text", label: "Date as shown in résumé" }, { key: "credential_type", label: "Record type" }, { key: "completion_status", label: "Completion status" }, { key: "start", label: "Start year" }, { key: "end", label: "End year" }],
   employment: [{ key: "experience_type", label: "Experience category" }, { key: "employer", label: "Organization or context" }, { key: "title", label: "Role or project title" }, { key: "start", label: "Start" }, { key: "end", label: "End" }, { key: "summary", label: "Résumé description" }, { key: "technologies", label: "Technologies" }],
@@ -69,14 +74,17 @@ function recordsFromProposal(proposal: ResumeProfileProposal, profile: Profile |
     project: proposal.projects.map((item) => item.evidence),
   };
   return (Object.keys(values) as RecordKind[]).flatMap((kind) => values[kind].map((item, index) => {
-    const identity = kind === "education" ? `${item.institution}|${item.program}`
-      : kind === "employment" ? `${item.employer}|${item.title}` : item.name;
-    const exists = current(kind).some((old) => {
-      const oldIdentity = kind === "education" ? `${String(old.institution ?? "")}|${String(old.program ?? "")}`
-        : kind === "employment" ? `${String(old.organization ?? old.employer ?? "")}|${String(old.title ?? "")}` : String(old.name ?? "");
-      return oldIdentity.trim().toLocaleLowerCase() === identity.trim().toLocaleLowerCase();
-    });
-    return { id: `${kind}-${index}`, kind, values: item, evidence: evidence[kind][index] ?? "", selected: !exists, conflict: exists };
+    const match = findImportDuplicate(kind, item, current(kind));
+    const duplicateOf = match ? {
+      index: match.index,
+      values: importRecordValues(kind, match.record),
+      confirmed: match.record.confirmation_status === "confirmed" || match.record.verified === true,
+    } : undefined;
+    return {
+      id: `${kind}-${index}`, kind, values: item, evidence: evidence[kind][index] ?? "",
+      selected: !duplicateOf, resolution: duplicateOf ? "skip" as const : "add" as const,
+      ...(duplicateOf ? { duplicateOf } : {}), mergeChoices: {},
+    };
   }));
 }
 
@@ -127,9 +135,53 @@ function makeImportedRecord(record: ReviewRecord): Record<string, Json> {
   };
 }
 
+type ReviewCategory = "new" | "update" | "conflict" | "exact";
+function reviewCategory(item: ReviewRecord): ReviewCategory {
+  if (!item.duplicateOf) return "new";
+  const fields = reviewImportFields(item.kind, item.duplicateOf.values, item.values);
+  if (!fields.length) return "exact";
+  return fields.some((field) => field.kind === "conflict") ? "conflict" : "update";
+}
+
+function proposalRecordLabel(item: ReviewRecord): string {
+  const values = item.values;
+  if (item.kind === "education") return [values.program, values.institution].filter(Boolean).join(" · ") || "Education record";
+  if (item.kind === "employment") return [values.title, values.employer].filter(Boolean).join(" · ") || "Experience record";
+  if (item.kind === "certification") return [values.name, values.issuer].filter(Boolean).join(" · ") || "Certification";
+  return values.name || "Project";
+}
+
+function ImportRecordDisclosure({ item, category, onChange }: {
+  item: ReviewRecord;
+  category: ReviewCategory;
+  onChange: (patch: Partial<ReviewRecord>) => void;
+}) {
+  const fieldsToReview = item.duplicateOf ? reviewImportFields(item.kind, item.duplicateOf.values, item.values) : [];
+  const choiceFor = (field: string) => item.mergeChoices[field] ?? "existing";
+  const requiresConfirmation = Boolean(item.duplicateOf?.confirmed) && fieldsToReview.some((field) => choiceFor(field.key) === "import");
+  const existingLabel = item.duplicateOf ? item.duplicateOf.values.program || item.duplicateOf.values.title || item.duplicateOf.values.name || "existing record" : "";
+  return <div className="flex items-start gap-3 rounded-lg border border-border p-3">
+    {category === "new" && <label className="mt-1 flex shrink-0 items-center gap-2 text-xs"><input type="checkbox" aria-label={`Add ${proposalRecordLabel(item)}`} checked={item.selected} onChange={(event) => onChange({ selected: event.target.checked, resolution: event.target.checked ? "add" : "skip" })} />Add</label>}
+    <details className="min-w-0 flex-1">
+      <summary className="cursor-pointer text-sm font-medium">{proposalRecordLabel(item)} <span className="ml-1 text-xs font-normal text-muted-foreground">· {category === "new" ? "new information" : category === "update" ? "suggested update" : category === "conflict" ? "conflict to review" : "already represented; skipped"}{item.resolution === "merge" ? " · selected to update" : item.selected && category === "new" ? " · selected" : ""}</span></summary>
+      <div className="mt-3 space-y-3">
+        {category === "exact" ? <p className="text-sm text-muted-foreground">This résumé record already matches your profile. The existing information is kept and the duplicate is automatically skipped.</p> : <>
+          {item.duplicateOf && <><p className="text-sm text-muted-foreground">Existing profile record: {existingLabel}. The default keeps the profile value.</p><Field label={category === "conflict" ? "Resolve this match" : "Suggested update"}><select className={selectClass} aria-label={`Import action for ${item.id}`} value={item.resolution === "merge" ? "merge" : "skip"} onChange={(event) => onChange({ resolution: event.target.value === "merge" ? "merge" : "skip", selected: event.target.value === "merge" })}><option value="skip">Keep existing information</option><option value="merge">Review and apply selected résumé fields</option></select></Field>
+            {item.resolution === "merge" && fieldsToReview.length > 0 && <div className="space-y-2 rounded-md bg-amber-50 p-3 text-xs text-amber-950"><p className="font-semibold">Choose which fields to keep</p>{fieldsToReview.map(({ key, kind, existing, incoming }) => <label key={key} className="block">{recordKeys[item.kind].find((entry) => entry.key === key)?.label ?? key} · {kind === "missing" ? `missing from profile; résumé has “${incoming}”` : kind === "refinement" ? `profile has “${existing}”; résumé has the more precise “${incoming}”` : `“${existing}” / “${incoming}”`}<select aria-label={`Merge value for ${key} in ${item.id}`} className={`${selectClass} mt-1`} value={choiceFor(key)} onChange={(event) => onChange({ mergeChoices: { ...item.mergeChoices, [key]: event.target.value as "existing" | "import" } })}><option value="existing">Keep existing / leave missing</option><option value="import">Use résumé value</option></select></label>)}</div>}
+            {item.resolution === "merge" && requiresConfirmation && <label className="flex items-start gap-2 rounded-md border border-amber-300 p-2 text-xs"><input type="checkbox" className="mt-0.5" checked={item.confirmImported === true} onChange={(event) => onChange({ confirmImported: event.target.checked })} />I reviewed and confirm the selected résumé values for this confirmed profile record.</label>}
+          </>}
+          <div className="grid gap-3 sm:grid-cols-2">{recordKeys[item.kind].map(({ key, label }) => { const options = reviewOptions(item.kind, key); return <Field key={key} label={label}>{options ? <select className={selectClass} value={item.values[key] ?? "unknown"} onChange={(event) => onChange({ values: { ...item.values, [key]: event.target.value } })}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : <Input value={item.values[key] ?? ""} maxLength={key === "summary" || key === "description" ? 800 : 300} type={key === "url" ? "url" : "text"} onChange={(event) => onChange({ values: { ...item.values, [key]: event.target.value } })} />}</Field>; })}</div>
+          <p className="border-l-2 border-sky-300 pl-2 text-xs text-muted-foreground">Résumé source: “{item.evidence}”</p>
+        </>}
+      </div>
+    </details>
+  </div>;
+}
+
 export default function ResumeOnboardingPage() {
   const user = useAccount();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const profileQuery = useProfile();
   const resumesQuery = useResumes();
   const refresh = useRefreshWorkspace();
@@ -154,11 +206,14 @@ export default function ResumeOnboardingPage() {
   const [error, setError] = useState("");
   const [parsing, setParsing] = useState(false);
   const [parsingElapsedMs, setParsingElapsedMs] = useState(0);
+  const [parsingMessage, setParsingMessage] = useState("");
+  const [analysisFromCache, setAnalysisFromCache] = useState(false);
   const [proposal, setProposal] = useState<ResumeProfileProposal | null>(null);
   const [proposalWarning, setProposalWarning] = useState("");
   const [step, setStep] = useState<"source" | "review" | "complete">("source");
   const [fields, setFields] = useState<ProfileFields | null>(null);
   const [records, setRecords] = useState<ReviewRecord[]>([]);
+  const [existingMergePlans, setExistingMergePlans] = useState<Record<string, ExistingMergePlan>>({});
   const [skills, setSkills] = useState("");
   const [titles, setTitles] = useState("");
   const [experience, setExperience] = useState<"" | "entry" | "mid" | "senior">("");
@@ -168,6 +223,8 @@ export default function ResumeOnboardingPage() {
   const [saving, setSaving] = useState(false);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [sendConsent, setSendConsent] = useState(false);
+  const requestedResumeId = useRef<string | null>(searchParams.get("resumeId"));
+  const autoSelectedResume = useRef(false);
   const localOllamaEnabled = import.meta.env.DEV && configuredResumeAIProvider === "ollama";
 
   useEffect(() => () => {
@@ -182,7 +239,8 @@ export default function ResumeOnboardingPage() {
   }, [parsing]);
 
   const profile = profileQuery.data ?? null;
-  const resumes = resumesQuery.data ?? [];
+  const resumes = useMemo(() => resumesQuery.data ?? [], [resumesQuery.data]);
+  const existingDuplicates = findExistingProfileDuplicates(profile as unknown as Record<string, unknown> | null);
 
   async function extract(fileToRead: File) {
     extractionController.current?.abort();
@@ -228,7 +286,7 @@ export default function ResumeOnboardingPage() {
     }
   }
 
-  async function chooseExistingResume(id: string) {
+  const chooseExistingResume = useCallback(async (id: string) => {
     extractionController.current?.abort();
     const request = ++extractionRequest.current;
     setExtracting(false);
@@ -279,28 +337,55 @@ export default function ResumeOnboardingPage() {
         extractionController.current = null;
       }
     }
-  }
+  }, [resumes]);
 
-  async function createProposal() {
+  useEffect(() => {
+    const requestedId = requestedResumeId.current;
+    if (autoSelectedResume.current || !requestedId || resumesQuery.isPending) return;
+    autoSelectedResume.current = true;
+    if (resumes.some((resume) => resume.id === requestedId)) void chooseExistingResume(requestedId);
+    else setError("That résumé version is not available for import. It may have been archived; choose an active version or upload another résumé.");
+  }, [chooseExistingResume, resumes, resumesQuery.isPending]);
+
+  async function createProposal(forceReanalysis = false) {
     if (parseInFlight.current || !resumeText.trim() || !sendConsent || (extractionWarning && !acknowledged)) return;
+    const sourceText = resumeText;
     parseInFlight.current = true;
     const controller = new AbortController();
     parseController.current = controller;
     parseStartedAt.current = Date.now();
     setParsingElapsedMs(0);
     setParsing(true);
+    setParsingMessage("Checking this résumé for reusable suggestions…");
     setError("");
     setProposalWarning("");
     try {
       let data: unknown;
-      if (import.meta.env.DEV) {
+      let fromCache = false;
+      if (!forceReanalysis) {
+        const cached = await readResumeProposalCache({
+          ownerId: user.id,
+          source: sourceText,
+          provider: configuredResumeAIProvider,
+          parserRevision: RESUME_PARSER_REVISION,
+          parserConfigRevision,
+        });
+        if (cached) {
+          data = cached;
+          fromCache = true;
+        }
+      }
+      if (!fromCache) {
+        setParsingMessage(forceReanalysis ? "Reanalyzing this résumé with the configured AI provider…" : localOllamaEnabled ? "Analyzing this résumé with local AI…" : "Analyzing this résumé with the configured AI provider…");
+      }
+      if (!fromCache && import.meta.env.DEV) {
         const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
         const accessToken = sessionData.session?.access_token;
         if (sessionError || !accessToken) throw new Error("Sign in again before asking for résumé suggestions.");
         const response = await fetch("/__local-ai/parse-resume", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({ resumeText, consent: sendConsent }),
+          body: JSON.stringify({ resumeText: sourceText, consent: sendConsent }),
           signal: controller.signal,
         });
         data = await response.json().catch(() => null);
@@ -312,14 +397,31 @@ export default function ResumeOnboardingPage() {
           const message = isRecord(data) && typeof data.error === "string" ? data.error : "Profile extraction failed. You can continue manually.";
           throw new Error(message);
         }
-      } else {
-        const result = await supabase.functions.invoke("parse-resume", { body: { resumeText, consent: sendConsent } });
+      } else if (!fromCache) {
+        const result = await supabase.functions.invoke("parse-resume", { body: { resumeText: sourceText, consent: sendConsent }, signal: controller.signal });
         if (result.error) throw new Error(await invokeMessage(result.error, "Profile extraction failed. You can continue manually."));
         data = result.data;
       }
       if (!isRecord(data) || !("proposal" in data)) throw new Error("The résumé parser returned an invalid response.");
-      const parsed = validateResumeProfileProposal(data.proposal, resumeText);
+      const parsed = validateResumeProfileProposal(data.proposal, sourceText);
       if (!parsed) throw new Error("The proposed details could not be verified against the résumé. Continue manually or try again.");
+      if (!fromCache) {
+        await writeResumeProposalCache({
+          ownerId: user.id,
+          source: sourceText,
+          provider: configuredResumeAIProvider,
+          parserRevision: RESUME_PARSER_REVISION,
+          parserConfigRevision,
+          result: {
+            proposal: parsed,
+            incomplete: data.incomplete === true,
+            incompleteFields: data.incompleteFields,
+            unresolvedCategories: data.unresolvedCategories,
+            notDetectedCategories: data.notDetectedCategories,
+          },
+        });
+      }
+      setAnalysisFromCache(fromCache);
       if (isRecord(data)) {
         const omitted = Array.isArray(data.incompleteFields) ? data.incompleteFields.length : 0;
         const unresolved = incompleteCategoryLabels(data.unresolvedCategories);
@@ -354,6 +456,7 @@ export default function ResumeOnboardingPage() {
         preferred_location: profile?.preferred_location ?? "",
       });
       const reviewRecords = recordsFromProposal(verifiedProposal, profile);
+      setExistingMergePlans({});
       if (import.meta.env.DEV) {
         console.info("[resume-import] review counts", {
           proposed: {
@@ -364,7 +467,7 @@ export default function ResumeOnboardingPage() {
           },
           reviewRows: reviewRecords.length,
           selected: reviewRecords.filter((item) => item.selected).length,
-          conflicts: reviewRecords.filter((item) => item.conflict).length,
+          conflicts: reviewRecords.filter((item) => item.duplicateOf).length,
           selectedProjects: reviewRecords.filter((item) => item.kind === "project" && item.selected).length,
         });
       }
@@ -436,20 +539,64 @@ export default function ResumeOnboardingPage() {
         throw new Error("Your profile changed while you were reviewing this import. Reload the profile and review the résumé again before saving.");
       }
       const current = latestProfile;
-      const append = (oldValue: Json | undefined, kind: RecordKind) => [
-        ...jsonArray(oldValue),
-        ...records.filter((item) => item.kind === kind && item.selected).map((item) => makeImportedRecord(item) as unknown as Json),
-      ];
-      const education = append(current?.education, "education");
-      const employment = append(current?.employment, "employment");
-      const certifications = append(current?.certifications, "certification");
-      const projects = append(current?.projects, "project");
+      const reconcile = (oldValue: Json | undefined, kind: RecordKind): Json[] => {
+        const values = jsonArray(oldValue).map((item) => isRecord(item) ? { ...item } as Json : item);
+        const dropped = new Set<number>();
+        const redirected = new Map<number, number>();
+        for (const duplicate of existingDuplicates.filter((item) => item.kind === kind)) {
+          const key = `${kind}:${duplicate.firstIndex}:${duplicate.secondIndex}`;
+          const plan = existingMergePlans[key];
+          if (!plan?.merge) continue;
+          const first = values[duplicate.firstIndex];
+          const second = values[duplicate.secondIndex];
+          if (!isRecord(first) || !isRecord(second)) continue;
+          const firstConfirmed = first.confirmation_status === "confirmed" || first.verified === true;
+          const secondConfirmed = second.confirmation_status === "confirmed" || second.verified === true;
+          const keeperIndex = secondConfirmed && !firstConfirmed ? duplicate.secondIndex : duplicate.firstIndex;
+          const discardedIndex = keeperIndex === duplicate.firstIndex ? duplicate.secondIndex : duplicate.firstIndex;
+          const keeper = values[keeperIndex];
+          const discarded = values[discardedIndex];
+          if (!isRecord(keeper) || !isRecord(discarded)) continue;
+          const orientedChoices = Object.fromEntries(Object.entries(plan.choices).map(([field, choice]) => {
+            const selectedIndex = choice === "import" ? duplicate.secondIndex : duplicate.firstIndex;
+            return [field, selectedIndex === keeperIndex ? "existing" : "import"];
+          })) as Record<string, "existing" | "import">;
+          values[keeperIndex] = mergeImportedRecord(keeper, discarded, {
+            confirmed: firstConfirmed || secondConfirmed,
+            choices: orientedChoices,
+            confirmImported: plan.confirmImported,
+          }) as Json;
+          dropped.add(discardedIndex);
+          redirected.set(discardedIndex, keeperIndex);
+        }
+        for (const record of records.filter((item) => item.kind === kind && item.resolution !== "skip")) {
+          const imported = makeImportedRecord(record) as unknown as Json;
+          if (record.resolution === "merge" && record.duplicateOf) {
+            const targetOriginal = redirected.get(record.duplicateOf.index) ?? record.duplicateOf.index;
+            const target = values[targetOriginal];
+            if (!isRecord(target)) continue;
+            const confirmed = target.confirmation_status === "confirmed" || target.verified === true;
+            values[targetOriginal] = mergeImportedRecord(target, imported as unknown as Record<string, unknown>, {
+              confirmed,
+              choices: record.mergeChoices,
+              confirmImported: record.confirmImported,
+            }) as Json;
+          } else {
+            values.push(imported);
+          }
+        }
+        return values.filter((_, index) => !dropped.has(index));
+      };
+      const education = reconcile(current?.education, "education");
+      const employment = reconcile(current?.employment, "employment");
+      const certifications = reconcile(current?.certifications, "certification");
+      const projects = reconcile(current?.projects, "project");
       const importCounts = {
         selected: {
-          education: records.filter((item) => item.kind === "education" && item.selected).length,
-          employment: records.filter((item) => item.kind === "employment" && item.selected).length,
-          certifications: records.filter((item) => item.kind === "certification" && item.selected).length,
-          projects: records.filter((item) => item.kind === "project" && item.selected).length,
+          education: records.filter((item) => item.kind === "education" && item.resolution !== "skip").length,
+          employment: records.filter((item) => item.kind === "employment" && item.resolution !== "skip").length,
+          certifications: records.filter((item) => item.kind === "certification" && item.resolution !== "skip").length,
+          projects: records.filter((item) => item.kind === "project" && item.resolution !== "skip").length,
         },
         existing: {
           education: jsonArray(current?.education).length,
@@ -531,12 +678,15 @@ export default function ResumeOnboardingPage() {
           {extractionWarning && <div role="alert" className="mt-3 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><p>{extractionWarning}</p><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-primary" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />I compared the text with the original and corrected missing details.</label></div>}
           <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><p className="text-sm font-medium">Optional AI profile suggestions</p>{configuredResumeAIProvider === "ollama" ? <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is processed by Ollama running locally on this device. It is not sent to an AI provider over the internet. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to processing this résumé text with Ollama running locally on this device.</label></> : <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is sent by our authenticated server to Anthropic for AI processing. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to sending this résumé text to Anthropic to prepare profile suggestions.</label></>}</div>
           <div className="mt-4 flex flex-wrap gap-2"><Button type="button" disabled={!resumeText.trim() || !sendConsent || extracting || parsing || Boolean(extractionWarning && !acknowledged)} onClick={() => { void createProposal(); }}>{parsing ? <><LoaderCircle className="mr-2 size-4 animate-spin" />Preparing profile…</> : <><Sparkles className="mr-2 size-4" />Extract profile details</>}</Button><Button type="button" variant="outline" onClick={() => navigate("/profile")}>Continue with manual profile</Button><Button type="button" variant="ghost" onClick={() => navigate("/")}>Skip for now</Button></div>
-          {parsing && localOllamaEnabled && <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm"><p className="text-muted-foreground">Local AI extraction may take several minutes. Elapsed: {String(Math.floor(parsingElapsedMs / 60_000)).padStart(2, "0")}:{String(Math.floor(parsingElapsedMs / 1_000) % 60).padStart(2, "0")}.</p><Button type="button" variant="outline" onClick={cancelProposal}>Cancel extraction</Button></div>}
+          {parsing && <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm"><p className="text-muted-foreground">{parsingMessage}{localOllamaEnabled && parsingMessage.includes("Analyzing") ? " Local AI may take several minutes." : ""} Elapsed: {String(Math.floor(parsingElapsedMs / 60_000)).padStart(2, "0")}:{String(Math.floor(parsingElapsedMs / 1_000) % 60).padStart(2, "0")}.</p><Button type="button" variant="outline" onClick={cancelProposal}>Cancel analysis</Button></div>}
         </Panel>
       </div>
       : fields && proposal ? <form onSubmit={confirmProfile} className="space-y-4">
+        {error && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{error}</p>}
+        {analysisFromCache && <p role="status" className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">Reused validated suggestions for this résumé. Duplicate checks were refreshed against your current profile. These suggestions remain unconfirmed until you review and save them.</p>}
         {proposalWarning && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{proposalWarning}</p>}
         {contactConflict && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{contactConflict}</p>}
+        {parsing && <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm"><p className="text-muted-foreground">{parsingMessage} Elapsed: {String(Math.floor(parsingElapsedMs / 60_000)).padStart(2, "0")}:{String(Math.floor(parsingElapsedMs / 1_000) % 60).padStart(2, "0")}.</p><Button type="button" variant="outline" onClick={cancelProposal}>Cancel analysis</Button></div>}
         <Panel title="Contact details"><div className="grid gap-3 sm:grid-cols-2">
           {(["full_name", "contact_email", "phone", "portfolio_url", "github_url", "linkedin_url"] as const).map((key) => {
             const labels = { full_name: "Full name", contact_email: "Contact email", phone: "Phone", portfolio_url: "Portfolio URL", github_url: "GitHub URL", linkedin_url: "LinkedIn URL" };
@@ -551,9 +701,46 @@ export default function ResumeOnboardingPage() {
             </Field>;
           })}
         </div></Panel>
-        <Panel title="Education, experience, certifications, and projects"><p className="text-xs text-muted-foreground">Existing profile records remain unchanged. New résumé suggestions are unverified until you review them; each includes a source excerpt. Experience category does not imply compensation.</p>
-          {records.length ? <div className="space-y-3">{records.map((item) => <fieldset key={item.id} className="space-y-3 rounded-lg border border-border p-3"><legend className="px-1 text-xs font-semibold capitalize text-muted-foreground">{item.kind === "employment" ? "Experience" : item.kind} · {item.conflict ? "Existing profile match" : "New résumé suggestion"}</legend>{item.conflict && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-950">A similar item already exists in your profile. This résumé suggestion will be added separately and is not selected by default.</p>}<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={item.selected} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, selected: event.target.checked } : record))} />Include this new suggestion</label><div className="grid gap-3 sm:grid-cols-2">{recordKeys[item.kind].map(({ key, label }) => { const options = reviewOptions(item.kind, key); return <Field key={key} label={label}>{options ? <select className={selectClass} value={item.values[key] ?? "unknown"} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, values: { ...record.values, [key]: event.target.value } } : record))}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : <Input value={item.values[key] ?? ""} maxLength={key === "summary" || key === "description" ? 800 : 300} type={key === "url" ? "url" : "text"} onChange={(event) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, values: { ...record.values, [key]: event.target.value } } : record))} />}</Field>; })}</div><p className="border-l-2 border-sky-300 pl-2 text-xs text-muted-foreground">Source: “{item.evidence}”</p></fieldset>)}</div> : <EmptyState>No verified records were extracted. Check the source-section message, then add any missing details manually.</EmptyState>}
+        {existingDuplicates.length > 0 && <Panel title="Possible duplicates already in your profile">
+          <p className="mb-3 text-sm text-muted-foreground">These records already saved in your profile may overlap. Expand a pair to review field-by-field choices. Nothing changes without an explicit merge selection and save.</p>
+          <div className="space-y-2">{existingDuplicates.map((duplicate) => {
+            const key = `${duplicate.kind}:${duplicate.firstIndex}:${duplicate.secondIndex}`;
+            const firstValues = importRecordValues(duplicate.kind, duplicate.first);
+            const secondValues = importRecordValues(duplicate.kind, duplicate.second);
+            const fieldsToReview = reviewImportFields(duplicate.kind, duplicate.first, secondValues);
+            const firstConfirmed = duplicate.first.confirmation_status === "confirmed" || duplicate.first.verified === true;
+            const secondConfirmed = duplicate.second.confirmation_status === "confirmed" || duplicate.second.verified === true;
+            const plan = existingMergePlans[key] ?? { merge: false, choices: {} };
+            const choiceFor = (field: string) => plan.choices[field] ?? (secondConfirmed && !firstConfirmed ? "import" : "existing");
+            const requiresImportedConfirmation = Boolean(firstConfirmed || secondConfirmed) && fieldsToReview.some((field) => {
+              const selectedIsConfirmed = choiceFor(field.key) === "import" ? secondConfirmed : firstConfirmed;
+              return !selectedIsConfirmed;
+            });
+            const titleKey = duplicate.kind === "education" ? "program" : duplicate.kind === "employment" ? "title" : "name";
+            const organizationKey = duplicate.kind === "education" ? "institution" : duplicate.kind === "employment" ? "employer" : "issuer";
+            return <details key={key} className="rounded-lg border border-border p-3">
+              <summary className="cursor-pointer text-sm font-medium">{firstValues[titleKey] || "Profile record"} · {firstValues[organizationKey] || ""} <span className="text-xs font-normal text-muted-foreground">· possible {duplicate.kind} duplicate</span></summary>
+              <div className="mt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">Second record: {secondValues[titleKey] || "Existing record"} · {secondValues[organizationKey] || ""}</p>
+              {fieldsToReview.length > 0 && <div className="space-y-2 rounded-md bg-amber-50 p-3 text-xs text-amber-950"><p className="font-medium">Review missing or differing values</p>{fieldsToReview.map(({ key: field, kind: fieldKind, existing, incoming }) => <label key={field} className="block"><span className="font-medium">{recordKeys[duplicate.kind].find((entry) => entry.key === field)?.label ?? field} · </span>{fieldKind === "missing" ? `missing from first record; second has “${incoming}”` : fieldKind === "refinement" ? `first record has “${existing}”; second has the more precise “${incoming}”` : `“${existing}” / “${incoming}”`}<select aria-label={`Value to keep for ${field} in ${key}`} className={`${selectClass} mt-1`} value={choiceFor(field)} onChange={(event) => setExistingMergePlans((old) => ({ ...old, [key]: { ...plan, choices: { ...plan.choices, [field]: event.target.value as "existing" | "import" } } }))}><option value="existing">Keep first record / leave missing</option><option value="import">Use second record’s value</option></select></label>)}</div>}
+              {requiresImportedConfirmation && <label className="flex items-start gap-2 rounded-md border border-amber-300 p-2 text-xs"><input type="checkbox" className="mt-0.5" checked={plan.confirmImported === true} onChange={(event) => setExistingMergePlans((old) => ({ ...old, [key]: { ...plan, confirmImported: event.target.checked } }))} />I reviewed and confirm the selected second-record values for this confirmed profile record.</label>}
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={plan.merge} disabled={requiresImportedConfirmation && !plan.confirmImported} onChange={(event) => setExistingMergePlans((old) => ({ ...old, [key]: { ...plan, merge: event.target.checked } }))} />Merge these existing records after review</label>
+              </div>
+            </details>;
+          })}</div>
+        </Panel>}
+        <Panel title="Résumé profile suggestions">
+          <p className="text-sm text-muted-foreground">Your existing profile and job preferences stay in place by default. New résumé suggestions remain unconfirmed. Expand an item only if you want to review or edit it.</p>
+          {(["new", "update", "conflict", "exact"] as const).map((category) => {
+            const group = records.filter((item) => reviewCategory(item) === category);
+            if (!group.length) return null;
+            const labels = { new: "New information", update: "Suggested updates", conflict: "Conflicts to review", exact: "Already represented in your profile" };
+            const description = { new: "Selected new records will be added as unconfirmed suggestions.", update: "Existing information is kept unless you select specific résumé fields to fill or refine.", conflict: "Resolve each differing value explicitly before applying an update.", exact: "Exact or equivalent duplicates are automatically skipped; existing profile information is kept." };
+            return <section key={category} className="space-y-2 border-t border-border pt-3 first:border-0 first:pt-0"><h3 className="text-sm font-semibold">{labels[category]} <span className="font-normal text-muted-foreground">({group.length})</span></h3><p className="text-xs text-muted-foreground">{description[category]}</p><div className="space-y-2">{group.map((item) => <ImportRecordDisclosure key={item.id} item={item} category={category} onChange={(patch) => setRecords((old) => old.map((record) => record.id === item.id ? { ...record, ...patch } : record))} />)}</div></section>;
+          })}
+          {!records.length && <EmptyState>No new records were proposed. Continue to review your skills and search preferences.</EmptyState>}
         </Panel>
+        <Panel title="Before you save"><p className="text-sm">You’ll add {records.filter((item) => reviewCategory(item) === "new" && item.selected).length} selected new record(s), keep existing information for {records.filter((item) => item.duplicateOf && item.resolution !== "merge").length} matched record(s), and apply {records.filter((item) => (reviewCategory(item) === "update" || reviewCategory(item) === "conflict") && item.resolution === "merge").length} reviewed update(s). {records.filter((item) => reviewCategory(item) === "new" && !item.selected).length ? `${records.filter((item) => reviewCategory(item) === "new" && !item.selected).length} new suggestion(s) are unchecked and will not be added.` : ""}</p><p className="text-xs text-muted-foreground">Profile details and job preferences are prefilled from existing information. Nothing is marked confirmed unless you explicitly review and confirm it.</p><Button type="button" size="sm" variant="outline" className="mt-2" disabled={parsing || saving} onClick={() => void createProposal(true)}><Sparkles className="mr-2 size-4" />Reanalyze résumé</Button></Panel>
         <Panel title="Skills and job preferences"><div className="grid gap-3 sm:grid-cols-2"><Field label="Technical skills (comma-separated)"><Textarea rows={3} maxLength={3000} value={skills} onChange={(event) => setSkills(event.target.value)} /></Field><Field label="Job titles to search for (comma-separated)"><Textarea rows={3} maxLength={1000} value={titles} onChange={(event) => setTitles(event.target.value)} /></Field><Field label="Experience level"><select className={selectClass} value={experience} onChange={(event) => setExperience(event.target.value as typeof experience)}><option value="">Unspecified</option><option value="entry">Entry</option><option value="mid">Mid-level</option><option value="senior">Senior</option></select></Field><Field label="Preferred location"><Input value={location} maxLength={180} onChange={(event) => setLocation(event.target.value)} placeholder="City, state, or remote" /></Field><Field label="Workplace preference"><select className={selectClass} value={searchMode} onChange={(event) => setSearchMode(event.target.value as Profile["search_mode"])}><option value="both">Remote and nearby</option><option value="remote">Remote only</option><option value="nearby">Nearby only</option></select></Field></div><p className="mt-2 text-xs text-muted-foreground">Suggested job titles and experience level are editable suggestions, not verified qualifications. Location and work preferences are yours to provide.</p></Panel>
         <label className="flex items-start gap-2 rounded-lg border border-border bg-card p-3 text-sm"><input required type="checkbox" className="mt-1 accent-primary" checked={reviewConfirmed} onChange={(event) => setReviewConfirmed(event.target.checked)} />I reviewed these details. Save the selected profile information and résumé version.</label>
         <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving || !reviewConfirmed}>{saving ? "Saving…" : "Confirm and save profile"}</Button><Button type="button" variant="outline" onClick={() => setStep("source")}>Back</Button></div>
