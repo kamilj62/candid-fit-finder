@@ -69,4 +69,7 @@ select pg_temp.expect_error($q$update public.candidate_profiles set eligibility 
 select pg_temp.expect_error($q$update public.candidate_profiles set eligibility = jsonb_build_object('details', repeat('x', 9000)) where user_id = auth.uid()$q$, '23514');
 reset role;
 
+-- Emit the single TAP assertion only after every ownership, RLS, preservation,
+-- and validation check above has completed successfully.
+select 'ok 1 - candidate eligibility ownership, legacy preservation, RLS, and bounded validation' as tap;
 rollback;
