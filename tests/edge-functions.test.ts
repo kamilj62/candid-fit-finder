@@ -138,6 +138,47 @@ describe("search-jobs", () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it("keeps workplace-conflicted provider records out of remote recommendations and separates nearby eligibility", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [{
+      ...sampleListing,
+      id: "workplace-conflict-fixture",
+      title: "Software Engineer",
+      description: "Remote role. Hybrid work is permitted pursuant to company policy. Required: Python.",
+      location: { display_name: "Los Angeles, CA", area: ["Los Angeles", "California"] },
+      latitude: 34.05,
+      longitude: -118.25,
+    }] }));
+
+    const remoteResponse = await post(searchJobs, {
+      resumeText: "Python, React, and software projects.",
+      targetTitles: ["Software Engineer"],
+      searchMode: "remote",
+      seniority: "entry",
+    });
+    const remote = await remoteResponse.json();
+    expect(remoteResponse.status).toBe(200);
+    expect(remote.jobs).toEqual([]);
+    expect(remote.notRecommendedJobs[0].recommendation).toBe("skip");
+    expect(remote.notRecommendedJobs[0].reasons).not.toContain("Listing indicates remote work");
+    expect(remote.notRecommendedJobs[0].uncertainties.filter((item: string) => item.includes("workplace metadata conflicts"))).toHaveLength(1);
+
+    const combinedResponse = await post(searchJobs, {
+      resumeText: "Python, React, and software projects.",
+      targetTitles: ["Software Engineer"],
+      searchMode: "both",
+      location: "Los Angeles, CA",
+      radiusMiles: 25,
+      seniority: "entry",
+    });
+    const combined = await combinedResponse.json();
+    const combinedResults = [...combined.jobs, ...combined.notRecommendedJobs];
+    expect(combinedResponse.status).toBe(200);
+    expect(combinedResults.length).toBeGreaterThan(0);
+    expect(combinedResults.every((job: { reasons: string[] }) => !job.reasons.includes("Listing indicates remote work"))).toBe(true);
+    expect(combinedResults.some((job: { workplaceAssessment: { remoteEligibility: string } }) => job.workplaceAssessment.remoteEligibility === "unverified")).toBe(true);
+  });
+
   it("uses Jobicy's shared snapshot for US-eligible remote jobs with Jobicy source links", async () => {
     env.set("JOBICY_ENABLED", "true");
     mockAdzunaCredentials();
@@ -818,10 +859,16 @@ describe("search-jobs", () => {
     expect(response.status).toBe(200);
     const data = await response.json();
     expect(data).toMatchObject({ meta: { providerStatus: "not_used", externalProvidersUsed: 0 }, jobs: [{ source: "User provided", sourceAttribution: "User-provided job description", descriptionCompleteness: "unknown" }] });
+    expect(data.jobs[0].candidateSkillEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ skill: "python", status: "supported", evidence: expect.stringContaining("Python") }),
+    ]));
     expect(providerFetch).not.toHaveBeenCalled();
     const persistedCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/record_job_search"));
     const persistedBody = JSON.parse(String(persistedCall?.[1]?.body));
     expect(persistedBody.p_matches[0]).toMatchObject({ source: "User provided", sourceAttribution: "User-provided job description", descriptionCompleteness: "unknown" });
+    expect(persistedBody.p_matches[0]).not.toHaveProperty("candidateSkillEvidence");
+    expect(persistedBody.p_matches[0]).not.toHaveProperty("candidateCapabilityEvidence");
+    expect(persistedBody.p_matches[0]).not.toHaveProperty("qualificationEvidenceAssessments");
   });
 
   it("rejects invalid manual listing URLs and undersized job descriptions", async () => {

@@ -6,6 +6,7 @@ export type JobDescriptionSection = "mandatory" | "preferred" | "bonus" | "respo
 export type ExperienceScope = "professional" | "production" | "academic" | "independent_project" | "general";
 export type EngineeringCapability =
   | "independent_projects"
+  | "project_development"
   | "applied_ai"
   | "api_development"
   | "testing"
@@ -34,14 +35,34 @@ export interface JobDescriptionAnalysis {
   illustrativeStatements: string[];
 }
 
+export interface CandidateSkillEvidence {
+  skill: string;
+  evidence: string;
+  status: "supported" | "explicitly_absent";
+}
+
+export interface CandidateCapabilityEvidence {
+  id: EngineeringCapability;
+  label: string;
+  evidence: string;
+}
+
+export interface QualificationEvidenceAssessment {
+  section: "required" | "preferred" | "ambiguous" | "bonus";
+  qualification: string;
+  status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved";
+  candidateEvidence: string[];
+}
+
 const capabilityDefinitions: Array<{ id: EngineeringCapability; label: string; candidatePattern: RegExp; requirementPattern: RegExp }> = [
   { id: "independent_projects", label: "independent software projects", candidatePattern: /\b(?:independent|personal|side)\s+(?:(?:software|ai|engineering)\s+)?projects?\b|\bprojects?\b.{0,45}\b(?:independent|personal|side)\b/i, requirementPattern: /\b(?:independent|personal|side)\s+(?:(?:software|ai|engineering)\s+)?projects?\b|\bprojects?\b.{0,45}\b(?:independent|personal|side)\b/i },
-  { id: "applied_ai", label: "applied AI or machine learning", candidatePattern: /\b(?:built|created|developed|implemented|shipped|deployed|applied|used)\b.{0,90}\b(?:applied\s+ai|ai(?:\/ml)?|artificial intelligence|machine learning|ml|llm|computer vision)\b|\b(?:ai|machine learning|ml|llm|computer vision)\s+(?:application|system|project|feature|model)\b/i, requirementPattern: /\b(?:applied\s+ai|applied\s+machine learning|application of (?:ai|machine learning)|ai project|machine learning project)\b/i },
-  { id: "api_development", label: "API development", candidatePattern: /\b(?:built|created|developed|implemented|designed|published|maintained)\b.{0,75}\b(?:rest\s+)?apis?\b|\b(?:rest\s+)?apis?\b.{0,60}\b(?:built|created|developed|implemented|designed|published)\b/i, requirementPattern: /\b(?:api|apis|rest api|rest apis|api development|api design)\b/i },
+  { id: "project_development", label: "software project development", candidatePattern: /\b(?:built|created|developed|implemented|shipped|launched|deployed|maintained)\b.{0,85}\b(?:software|app(?:lication)?|service|api|system|product|platform|tool|model|project)\b|\b(?:software|app(?:lication)?|service|api|system|product|platform|tool|model|project)\b.{0,60}\b(?:built|created|developed|implemented|shipped|launched|deployed|maintained)\b/i, requirementPattern: /\b(?:project|portfolio)\s+(?:experience|development|work)\b|\b(?:build|develop|deliver|ship)\w*\s+(?:an?\s+)?(?:software|app(?:lication)?|service|api|system|product|platform|tool|model|project)\b/i },
+  { id: "applied_ai", label: "applied AI or machine learning", candidatePattern: /\b(?:built|created|developed|implemented|shipped|deployed|applied|used|integrated|evaluated)\b.{0,100}\b(?:applied\s+ai|ai(?:\/ml)?|artificial intelligence|machine learning|ml|llm|large language models?|gemini|llama|ollama|computer vision)\b|\b(?:ai|machine learning|ml|llm|large language models?|computer vision)\s+(?:application|system|project|feature|model|integration|workflow)\b.{0,50}\b(?:built|created|developed|implemented|integrated|deployed)\b/i, requirementPattern: /\b(?:applied\s+ai|applied\s+machine learning|application of (?:ai|machine learning)|ai project|machine learning project)\b/i },
+  { id: "api_development", label: "API development", candidatePattern: /\b(?:built|created|developed|implemented|designed|published|maintained)\b.{0,90}\b(?:rest\s+)?apis?\b|\b(?:rest\s+)?apis?\b.{0,70}\b(?:built|created|developed|implemented|designed|published)\b|\b(?:built|created|developed|implemented|designed|published|maintained)\b.{0,90}\b(?:fastapi|django\s+rest\s+framework|flask(?:-restx|-restful)?|express(?:\.js)?|nestjs|graphql\s+api)\b|\b(?:built|created|developed|implemented)\b.{0,70}\b(?:rest|http|graphql)\s+endpoints?\b/i, requirementPattern: /\b(?:api|apis|rest api|rest apis|api development|api design|endpoints?)\b/i },
   { id: "testing", label: "software testing", candidatePattern: /\b(?:wrote|added|built|created|implemented|maintained|automated|performed)\b.{0,70}\b(?:unit|integration|automated|end.to.end|regression)?\s*tests?\b|\b(?:unit|integration|automated|end.to.end|regression)\s+testing\b|\btest suite\b/i, requirementPattern: /\b(?:test(?:ing|s)?|quality assurance|quality checks)\b/i },
-  { id: "agent_development", label: "agent development and orchestration", candidatePattern: /\bagent orchestration\b|\b(?:built|created|developed|implemented|orchestrated|shipped)\b.{0,80}\b(?:ai\s+)?agents?\b|\bagentic (?:workflow|system|application|software)\b/i, requirementPattern: /\b(?:ai\s+)?agents?\b|\bagentic (?:workflow|system|application|software)\b|\bagent orchestration\b/i },
-  { id: "evaluation", label: "model or software evaluation", candidatePattern: /\b(?:model|software|system|feature|llm|ai)\s+(?:evaluation|evaluations|validation|benchmarking)\b|\b(?:evaluated|benchmarked|validated)\b.{0,80}\b(?:model|software|system|feature|llm|ai)\b|\bevals?\b/i, requirementPattern: /\b(?:evaluation|evaluations|evals|benchmark(?:ing)?|model validation)\b/i },
-  { id: "deployment", label: "application deployment", candidatePattern: /\b(?:deployed|launched|released|shipped)\b.{0,85}\b(?:app(?:lication)?|service|api|product|platform|software|project|cloud|aws|azure|gcp|vercel)\b|\b(?:app(?:lication)?|service|api|product|platform|software|project)\b.{0,60}\b(?:deployed|launched|released|shipped)\b/i, requirementPattern: /\b(?:deploy(?:ment|ed|ing)?|release process|production rollout)\b/i },
+  { id: "agent_development", label: "agent development and orchestration", candidatePattern: /\b(?:built|created|developed|implemented|orchestrated|shipped|deployed)\b.{0,90}\b(?:multi[ -]?agent(?:\s+(?:systems?|workflows?|applications?))?|(?:ai\s+)?agents?|agent workflows?)\b|\b(?:multi[ -]?agent(?:\s+(?:systems?|workflows?|applications?))?|agent workflows?)\b.{0,75}\b(?:built|created|developed|implemented|orchestrated|shipped|deployed)\b|\b(?:implemented|built|created|developed|orchestrated)\b.{0,50}\bagent orchestration\b|\bagentic (?:workflow|system|application|software)\b.{0,50}\b(?:built|created|developed|implemented|deployed)\b/i, requirementPattern: /\b(?:ai\s+)?agents?\b|\b(?:multi[ -]?agent|agentic)\s+(?:systems?|workflows?|applications?|software)\b|\bagent orchestration\b/i },
+  { id: "evaluation", label: "model or software evaluation", candidatePattern: /\b(?:designed|built|created|developed|implemented|ran|conducted|performed|evaluated|benchmarked|validated)\b.{0,90}\b(?:model|software|system|feature|llm|ai|machine learning)\b.{0,45}\b(?:evaluation|evaluations|validation|benchmarking|evals?)\b|\b(?:model|software|system|feature|llm|ai|machine learning)\s+(?:evaluation|evaluations|validation|benchmarking|evals?)\b.{0,60}\b(?:designed|built|created|developed|implemented|ran|conducted|performed|evaluated|benchmarked|validated)\b/i, requirementPattern: /\b(?:evaluation|evaluations|evals|benchmark(?:ing)?|model validation)\b/i },
+  { id: "deployment", label: "application deployment", candidatePattern: /\b(?:deployed|launched|released|shipped)\b.{0,85}\b(?:app(?:lication)?|service|api|product|platform|software|project|cloud|aws|azure|gcp|vercel)\b|\b(?:app(?:lication)?|service|api|product|platform|software|project)\b.{0,60}\b(?:deployed|launched|released|shipped)\b/i, requirementPattern: /\b(?:deploy(?:ment|ed|ing)?|cloud deployment|deployment to (?:the )?cloud|ship(?:ping)? to cloud|release process|production rollout)\b/i },
   { id: "product_delivery", label: "product development and delivery", candidatePattern: /\b(?:built|created|developed|shipped|launched|released)\b.{0,70}\b(?:app(?:lication)?|product|software|platform|tool|service|project)\b|\b(?:app(?:lication)?|product|software|platform|tool|service|project)\b.{0,60}\b(?:built|created|developed|shipped|launched|released)\b/i, requirementPattern: /\b(?:build|building|develop|development|ship|shipping|launch|delivery)\b.{0,55}\b(?:product|software|application|app|project|tool|service)\b/i },
   { id: "real_user_delivery", label: "delivery to real users", candidatePattern: /\b(?:launched|shipped|released|deployed|built|developed)\b.{0,90}\b(?:real|external|end|customer) users?\b|\bserving\s+\d[\d,]*\s+(?:active\s+)?users?\b/i, requirementPattern: /\b(?:real|external|end|customer) users?\b|\busers? in production\b/i },
 ];
@@ -53,7 +74,7 @@ const knownSkills = [
   "html", "css", "tailwind", "sql", "postgres", "mysql", "mongodb", "firebase",
   "supabase", "aws", "gcp", "azure", "docker", "kubernetes", "terraform",
   "fastapi", "django", "flask", "express", "rest api", "graphql", "git", "linux",
-  "machine learning", "deep learning", "llm", "openai", "anthropic", "rag",
+  "machine learning", "deep learning", "llm", "openai", "anthropic", "gemini", "llama", "ollama", "rag",
   "langchain", "tensorflow", "pytorch", "scikit-learn", "pandas", "numpy",
   "xgboost", "opencv", "mediapipe", "vercel",
 ];
@@ -63,6 +84,10 @@ const aliases: Record<string, string> = {
   "ci/cd": "(?:ci\\s*[/&+]\\s*cd|cicd)",
   postgres: "postgres(?:ql)?",
   react: "react(?!\\s+native\\b)",
+  llm: "(?:llm|large\\s+language\\s+models?)",
+  gemini: "(?:google\\s+)?gemini",
+  llama: "(?:meta\\s+)?llama",
+  rag: "(?:rag|retrieval\\s+augmented\\s+generation)",
 };
 
 const skillPatterns = knownSkills.map((skill) => {
@@ -77,6 +102,35 @@ export function extractSkills(text: string): string[] {
   // A Node.js mention is a single skill, and plain C# or C++ must keep the punctuation.
   return skills.filter((skill) => skill !== "node" || !skills.includes("node.js"))
     .map((skill) => skill === "node" ? "node.js" : skill);
+}
+
+export function extractSkillEvidence(text: string): CandidateSkillEvidence[] {
+  const bySkill = new Map<string, CandidateSkillEvidence>();
+  for (const mention of skillMentions(text)) {
+    const sentenceStart = Math.max(text.lastIndexOf("\n", mention.start - 1), text.lastIndexOf(".", mention.start - 1), text.lastIndexOf(";", mention.start - 1)) + 1;
+    const sentenceEndCandidates = [text.indexOf("\n", mention.end), text.indexOf(".", mention.end), text.indexOf(";", mention.end)].filter((index) => index >= 0);
+    const sentenceEnd = sentenceEndCandidates.length ? Math.min(...sentenceEndCandidates) : text.length;
+    const before = text.slice(sentenceStart, mention.start);
+    const after = text.slice(mention.end, Math.min(sentenceEnd, mention.end + 80));
+    const explicitlyAbsent = /\b(?:no|without|lack(?:s|ing)?|not)\s+(?:any\s+)?(?:(?:prior|direct|hands[ -]?on|professional)\s+)?(?:experience|knowledge|proficiency|familiarity|exposure)\s+(?:with|in|of)\s*$/i.test(before) ||
+      /\b(?:not familiar with|unfamiliar with|not proficient in|do not know|don't know|have not used|has not used)\b/i.test(before) ||
+      /^\s*(?:is\s+)?(?:not used|not familiar|not proficient|not known)\b/i.test(after);
+    const status = explicitlyAbsent ? "explicitly_absent" : "supported";
+    const previous = bySkill.get(mention.skill);
+    if (!previous || previous.status === "explicitly_absent" && status === "supported") {
+      bySkill.set(mention.skill, { skill: mention.skill, evidence: sourceExcerpt(text, sentenceStart, sentenceEnd, mention.start, mention.end), status });
+    }
+  }
+  return [...bySkill.values()];
+}
+
+function sourceExcerpt(text: string, start: number, end: number, anchorStart = start, anchorEnd = end): string {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  if (safeEnd - safeStart <= 180) return text.slice(safeStart, safeEnd).trim();
+  const anchorCenter = (anchorStart + anchorEnd) / 2;
+  const excerptStart = Math.max(safeStart, Math.min(safeEnd - 180, Math.floor(anchorCenter - 90)));
+  return text.slice(excerptStart, excerptStart + 180).trim();
 }
 
 function skillMentions(text: string): Array<{ skill: string; start: number; end: number }> {
@@ -222,6 +276,7 @@ export function extractQualifications(description: string) {
   const preferredGroups: string[][] = [];
   const ambiguousGroups: string[][] = [];
   const bonusGroups: string[][] = [];
+  const generalGroups: string[][] = [];
   const technologyContextGroups: string[][] = [];
   const illustrativeStatements: string[] = [];
   const mandatoryStatements: string[] = [];
@@ -257,8 +312,8 @@ export function extractQualifications(description: string) {
       continue;
     }
     // Some ATS exports flatten an inline heading and its first sentence.
-    const inline = line.match(/^(minimum requirements|basic qualifications|minimum qualifications|preferred qualifications|preferred requirements|bonus points|bonus qualifications|essentials to succeed|what you(?:'|’)ll do|responsibilities|technologies you(?:'|’)ll touch|technology stack|tools and technologies)\s*[—–:-]\s*(.+)$/i);
-    if (inline) {
+    const inline = line.match(/^([^—–:-]{2,90})\s*[—–:-]\s*(.+)$/i);
+    if (inline && sectionFromHeading(inline[1])) {
       section = sectionFromHeading(inline[1]) ?? "general";
       appendSegments(inline[2], section);
       continue;
@@ -267,9 +322,9 @@ export function extractQualifications(description: string) {
   }
   for (const item of clauses) {
     const clause = item.text;
-    const illustrative = /\b(?:such as|for example|e\.g\.?|including examples like|are (?:only )?examples?|illustrative examples?)\b/i.test(clause);
+    const illustrative = isIllustrativeStatement(clause);
     if (illustrative) illustrativeStatements.push(clause);
-    if (item.section === "mandatory" || /\b(?:required|must have|mandatory|minimum qualifications|minimum requirements|essential)\b/i.test(clause)) mandatoryStatements.push(clause);
+    if (item.section === "mandatory" || item.section === "general" && /\b(?:required|must have|mandatory|minimum qualifications|minimum requirements|essential)\b/i.test(clause)) mandatoryStatements.push(clause);
     if (item.section === "preferred") preferredStatements.push(clause);
     if (item.section === "bonus") bonusStatements.push(clause);
     if (item.section === "responsibilities") responsibilityStatements.push(clause);
@@ -292,11 +347,22 @@ export function extractQualifications(description: string) {
       bonusGroups.push(...groups);
       continue;
     }
+    // A plain, unsectioned technology list is usable as general matching
+    // context, but it is not a mandatory qualification. Keep it separate from
+    // illustrative examples and from the explicitly non-qualifying tools an
+    // employee is expected to encounter.
+    if (item.section === "general" && classification === "ambiguous" &&
+        !/\b(?:experience|proficiency|knowledge|familiarity|expertise|must|ability|qualification)\b/i.test(clause) &&
+        !groups.some((group) => group.length > 1)) {
+      generalGroups.push(...groups);
+      continue;
+    }
     if (classification === "ambiguous" &&
         !/\b(?:experience|proficiency|knowledge|familiarity|expertise|must|ability|qualification)\b/i.test(clause) &&
         !groups.some((group) => group.length > 1)) continue;
     const destination = classification === "required" ? requiredGroups : classification === "preferred" ? preferredGroups : ambiguousGroups;
     destination.push(...groups);
+    if (item.section === "general" && classification === "ambiguous") generalGroups.push(...groups);
   }
   const uniqueRequired = uniqueGroups(requiredGroups);
   const uniquePreferred = uniqueGroups(preferredGroups).filter((group) => !uniqueRequired.some((requiredGroup) => sameGroup(requiredGroup, group)));
@@ -309,6 +375,7 @@ export function extractQualifications(description: string) {
     preferredGroups: uniquePreferred,
     ambiguousGroups: uniqueAmbiguous,
     bonusGroups: uniqueGroups(bonusGroups),
+    generalGroups: uniqueGroups(generalGroups),
     technologyContextGroups: uniqueGroups(technologyContextGroups),
     mandatoryStatements,
     preferredStatements,
@@ -321,10 +388,75 @@ export function extractQualifications(description: string) {
 
 export function extractEngineeringCapabilities(candidateText: string, description: string) {
   const qualifications = extractQualifications(description);
-  const candidate = capabilityDefinitions.filter((definition) => definition.candidatePattern.test(candidateText)).map(({ id, label }) => ({ id, label }));
-  const required = capabilityDefinitions.filter((definition) => qualifications.mandatoryStatements.some((text) => definition.requirementPattern.test(text))).map(({ id, label }) => ({ id, label }));
+  const candidateEvidence = extractCapabilityEvidence(candidateText);
+  const candidate = candidateEvidence.map(({ id, label }) => ({ id, label }));
+  const substantiveMandatory = qualifications.mandatoryStatements.filter((text) => !isIllustrativeStatement(text));
+  const required = capabilityDefinitions.filter((definition) => substantiveMandatory.some((text) => definition.requirementPattern.test(text))).map(({ id, label }) => ({ id, label }));
   const preferred = capabilityDefinitions.filter((definition) => qualifications.preferredStatements.some((text) => definition.requirementPattern.test(text))).map(({ id, label }) => ({ id, label }));
-  return { candidate, required, preferred, missingRequired: required.filter((item) => !candidate.some((found) => found.id === item.id)), matchedRequired: required.filter((item) => candidate.some((found) => found.id === item.id)) };
+  const bonus = capabilityDefinitions.filter((definition) => qualifications.bonusStatements.some((text) => definition.requirementPattern.test(text))).map(({ id, label }) => ({ id, label }));
+  return {
+    candidate,
+    candidateEvidence,
+    required,
+    preferred,
+    bonus,
+    missingRequired: required.filter((item) => !candidate.some((found) => found.id === item.id)),
+    matchedRequired: required.filter((item) => candidate.some((found) => found.id === item.id)),
+    matchedPreferred: preferred.filter((item) => candidate.some((found) => found.id === item.id)),
+    matchedBonus: bonus.filter((item) => candidate.some((found) => found.id === item.id)),
+  };
+}
+
+function isIllustrativeStatement(text: string): boolean {
+  return /\b(?:such as|for example|for instance|e\.g\.?|including examples like|examples? (?:include|are|such as)|are (?:only )?examples?|illustrative examples?)\b/i.test(text);
+}
+
+function extractCapabilityEvidence(text: string): CandidateCapabilityEvidence[] {
+  const evidence = capabilityDefinitions.flatMap((definition) => {
+    const match = definition.candidatePattern.exec(text);
+    if (match && (hasNegatedAction(text, match.index) ||
+      definition.id === "independent_projects" && /\b(?:no|without|lack(?:s|ing)?|not)\b.{0,50}\b(?:independent|personal|side)\s+projects?\b/i.test(text.slice(Math.max(0, match.index - 60), Math.min(text.length, match.index + match[0].length + 40))))) return [];
+    return match ? [{ id: definition.id, label: definition.label, evidence: sourceExcerpt(text, match.index, match.index + match[0].length, match.index, match.index + match[0].length) }] : [];
+  });
+  for (const project of projectSectionEvidence(text)) {
+    if (!evidence.some((item) => item.id === "project_development")) {
+      evidence.push({ id: "project_development", label: "software project development", evidence: project });
+    }
+  }
+  return evidence;
+}
+
+function projectSectionEvidence(text: string): string[] {
+  const results: string[] = [];
+  let inProjectSection = false;
+  const projectHeading = /^(?:(?:selected|technical|software|engineering|ai(?:\/ml)?|machine learning|academic|course|personal|independent)\s+)*projects?(?:\s+(?:experience|portfolio))?\s*:?$/i;
+  const otherHeading = /^(?:work|professional|employment|career|experience|education|academic background|certifications?|skills|technical skills|summary|profile|objective|publications?|awards?)\s*:?$/i;
+  const action = /\b(?:built|created|developed|implemented|shipped|launched|deployed|maintained|designed)\b/i;
+  const hasArtifact = /\b(?:software|app(?:lication)?|service|api|system|product|platform|tool|model|web site|website|mobile)\b/i;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.replace(/^\s*[•*\-–]\s*/, "").trim();
+    if (!line) continue;
+    const colon = line.match(/^([^:]{2,90}):\s*(.*)$/);
+    const heading = colon?.[1] ?? line;
+    if (projectHeading.test(heading)) {
+      inProjectSection = true;
+      if (colon?.[2] && /\b(?:built|created|developed|implemented|shipped|launched|deployed|maintained|designed)\b/i.test(colon[2]) && hasArtifact.test(colon[2])) results.push(sourceExcerpt(colon[2], 0, colon[2].length));
+      continue;
+    }
+    if (otherHeading.test(heading)) {
+      inProjectSection = false;
+      continue;
+    }
+    const actionMatch = action.exec(line);
+    if (inProjectSection && actionMatch && !hasNegatedAction(line, actionMatch.index) && hasArtifact.test(line)) results.push(sourceExcerpt(line, 0, line.length));
+  }
+  return results;
+}
+
+function hasNegatedAction(text: string, actionStart: number): boolean {
+  const before = text.slice(Math.max(0, actionStart - 55), actionStart);
+  return /\b(?:never|not yet|have not|has not|had not|did not|do not|does not|havent|hasnt|hadnt|didnt|dont|doesnt)\s+(?:actually\s+)?$/i.test(before) ||
+    /\b(?:not|never)\s+(?:familiar with|experienced in|experienced with|proficient in|skilled in)\s+$/i.test(before);
 }
 
 export function analyzeWorkplace(description: string, providerWorkplace: Workplace) {
@@ -338,7 +470,10 @@ export function analyzeWorkplace(description: string, providerWorkplace: Workpla
   if (hybrid) explicit.push("hybrid");
   if (onsite) explicit.push("onsite");
   const conflict = explicit.length > 1 || (providerWorkplace !== "unknown" && explicit.some((value) => value !== providerWorkplace));
-  return { providerWorkplace, descriptionWorkplace: explicit.length === 1 ? explicit[0] : "unknown" as Workplace, signals: explicit, conflict };
+  const descriptionWorkplace: Workplace = explicit.length === 1 ? explicit[0] : "unknown";
+  const remoteEligibility = providerWorkplace === "remote" && !conflict ? "confirmed"
+    : conflict || providerWorkplace === "unknown" ? "unverified" : "not_indicated";
+  return { providerWorkplace, descriptionWorkplace, signals: explicit, conflict, remoteEligibility };
 }
 
 export function analyzeJobDescription(description: string): JobDescriptionAnalysis {
@@ -374,12 +509,18 @@ export function analyzeJobDescription(description: string): JobDescriptionAnalys
 function sectionFromHeading(value: string): JobDescriptionSection | null {
   const heading = value.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
   if (/^(?:minimum|basic|mandatory|required|requirements?)(?: qualifications?| requirements?| experience)?$/.test(heading) ||
-      /^(?:essentials? to succeed|must have|what you need|qualifications required)$/.test(heading)) return "mandatory";
-  if (/^(?:preferred|desired)(?: qualifications?| requirements?| experience)?$/.test(heading) ||
-      /^(?:nice to have|what we'd like|what we are looking for)$/.test(heading)) return "preferred";
-  if (/^(?:bonus points?|bonus qualifications?|additional nice to haves?)$/.test(heading)) return "bonus";
+      /^(?:essentials? to succeed|must have|what you need|qualifications required|required background|what helps you succeed)$/.test(heading) ||
+      /^(?:(?:minimum|basic|mandatory|required|essential) )?(?:professional )?experience requirements?$/.test(heading) ||
+      /^(?:(?:minimum|basic|mandatory|required|essential) )?(?:professional )?experience (?:required|qualifications?)$/.test(heading) ||
+      /^(?:minimum|basic|mandatory|required|essential) professional experience$/.test(heading) ||
+      /^must have (?:the )?experience(?: with the following| for the role)?$/.test(heading) ||
+      /^must have experience with (?:the )?following$/.test(heading) ||
+      /^required experience with (?:the )?following$/.test(heading)) return "mandatory";
+  if (/^(?:preferred|desired)(?: qualifications?| requirements?| experience| background)?$/.test(heading) ||
+      /^(?:nice to have|what wed like|what we are looking for|preferred background)$/.test(heading)) return "preferred";
+  if (/^(?:bonus points?|bonus qualifications?|additional nice to haves?|extra credit|bonus capabilities?)$/.test(heading)) return "bonus";
   if (/^(?:responsibilities|what youll do|what you will do|your responsibilities|the role)$/.test(heading)) return "responsibilities";
-  if (/^(?:technologies youll touch|technology stack|tech stack|tools and technologies|technologies|tools)$/.test(heading)) return "technology_context";
+  if (/^(?:technologies youll touch|technology stack|tech stack|tools and technologies|technologies|tools|your stack|technology context|tools you will encounter)$/.test(heading)) return "technology_context";
   if (/^(?:about us|company|benefits|compensation|our offer)$/.test(heading)) return "general";
   return null;
 }
@@ -414,27 +555,26 @@ export function extractExperienceRequirements(description: string): ExperienceRe
     const heading = line.match(/^([^:]{2,50}):\s*(.*)$/);
     const headingText = heading?.[1] ?? line;
     const rest = heading?.[2];
-    const classifiedHeading = sectionFromHeading(line);
-    if (classifiedHeading === "preferred" || classifiedHeading === "bonus") {
-      section = classifiedHeading;
-      continue;
-    }
-    if (classifiedHeading === "mandatory") {
-      section = "required";
-      continue;
-    }
+    const classifiedHeading = sectionFromHeading(headingText);
+    let lineSection = section;
+    let text = line;
     if (classifiedHeading) {
-      section = null;
-      continue;
+      section = classifiedHeading === "mandatory" ? "required"
+        : classifiedHeading === "preferred" ? "preferred"
+        : classifiedHeading === "bonus" ? "bonus"
+        : null;
+      if (rest === undefined || !rest.trim()) continue;
+      lineSection = section;
+      text = rest.trim();
+    } else if (heading && rest !== undefined) {
+      if (/^experience(?: requirements?)?$/i.test(headingText.trim())) lineSection = null;
+      else if (/\b(?:preferred|nice to have|desired qualifications|bonus qualifications)\b/i.test(headingText)) {
+        lineSection = /\bbonus\b/i.test(headingText) ? "bonus" : "preferred";
+      } else if (/\b(?:requirements?|required|required qualifications|minimum qualifications|minimum experience|must have)\b/i.test(headingText)) {
+        lineSection = "required";
+      }
+      text = rest.trim();
     }
-    const lineSection = heading && rest !== undefined && /^experience(?: requirements?)?$/i.test(headingText.trim())
-      ? null
-      : heading && rest !== undefined && /\b(?:preferred|nice to have|desired qualifications|bonus qualifications)\b/i.test(headingText)
-      ? /\bbonus\b/i.test(headingText) ? "bonus" : "preferred"
-      : heading && rest !== undefined && /\b(?:requirements?|required|required qualifications|minimum qualifications|minimum experience|must have)\b/i.test(headingText)
-      ? "required"
-      : section;
-    const text = heading && rest ? rest : line;
     const clauses = text.split(/(?<=[.!?;])\s+|,\s*(?=(?:preferred|ideally|nice.to.have|a plus|bonus|desired|desirable)\b)/i)
       .map((clause) => clause.trim()).filter(Boolean);
     for (const clause of clauses) {
@@ -591,14 +731,28 @@ export function scoreFit({
   nearby: boolean;
   descriptionIncomplete?: boolean;
 }) {
-  const candidate = new Set(resumeSkills);
+  const candidateEvidence = extractSkillEvidence(resume);
+  const explicitlyAbsentSkills = new Set(candidateEvidence.filter((item) => item.status === "explicitly_absent").map((item) => item.skill));
+  const candidate = new Set(resumeSkills.filter((skill) => !explicitlyAbsentSkills.has(skill)));
+  for (const item of candidateEvidence) if (item.status === "supported") candidate.add(item.skill);
   const qualifications = extractQualifications(description);
-  const { requiredGroups, preferredGroups, ambiguousGroups } = qualifications;
+  const { requiredGroups, preferredGroups, ambiguousGroups, bonusGroups, generalGroups } = qualifications;
   const capabilities = extractEngineeringCapabilities(resume, description);
   const workplaceAssessment = analyzeWorkplace(description, workplace);
-  const matched = extractSkills(description).filter((skill) => candidate.has(skill));
-  const satisfied = (group: string[]) => group.some((skill) => candidate.has(skill));
+  const satisfied = (group: string[]) => group.some((skill) => candidateHasSkill(skill, candidate));
+  const ordinaryQualificationSkills = [...new Set([...requiredGroups, ...preferredGroups, ...ambiguousGroups, ...generalGroups].flat())];
+  const bonusQualificationSkills = [...new Set(bonusGroups.flat())];
+  const matched = ordinaryQualificationSkills.filter((skill) => candidateHasSkill(skill, candidate));
+  const matchedBonusSkills = bonusQualificationSkills.filter((skill) => candidateHasSkill(skill, candidate));
   const missing = requiredGroups.filter((group) => !satisfied(group)).map(displayGroup);
+  const confirmedSkillGaps = requiredGroups.filter((group) => !satisfied(group) && group.every((skill) => explicitlyAbsentSkills.has(skill)));
+  const missingEvidenceGroups = requiredGroups.filter((group) => !satisfied(group) && !group.every((skill) => explicitlyAbsentSkills.has(skill)));
+  const qualificationEvidenceAssessments: QualificationEvidenceAssessment[] = [
+    ...requiredGroups.map((group) => qualificationEvidenceAssessment("required", group, satisfied, explicitlyAbsentSkills, candidateEvidence)),
+    ...preferredGroups.map((group) => qualificationEvidenceAssessment("preferred", group, satisfied, explicitlyAbsentSkills, candidateEvidence)),
+    ...ambiguousGroups.map((group) => qualificationEvidenceAssessment("ambiguous", group, satisfied, explicitlyAbsentSkills, candidateEvidence)),
+    ...bonusGroups.map((group) => qualificationEvidenceAssessment("bonus", group, satisfied, explicitlyAbsentSkills, candidateEvidence)),
+  ];
   const mandatoryUnitCount = requiredGroups.length + capabilities.required.length;
   const mandatoryMatchedCount = requiredGroups.filter(satisfied).length + capabilities.matchedRequired.length;
   const requiredPoints = mandatoryUnitCount
@@ -608,9 +762,12 @@ export function scoreFit({
   const level = titleSeniority(title);
   const levelMatch = level && seniority && level === seniority;
   const seniorityMismatch = Boolean(level && seniority && !levelMatch);
-  const locationMatch = workplace === "remote" || nearby;
+  const remoteMatch = workplaceAssessment.remoteEligibility === "confirmed";
+  const locationMatch = remoteMatch || nearby;
   const preferredMatches = preferredGroups.filter(satisfied).length;
   const ambiguousMissing = ambiguousGroups.filter((group) => !satisfied(group)).map(displayGroup);
+  const matchedBonusCapabilities = capabilities.matchedBonus;
+  const matchedBonusCount = matchedBonusSkills.length + matchedBonusCapabilities.length;
 
   const reasons: string[] = [];
   const gaps: string[] = [];
@@ -621,17 +778,17 @@ export function scoreFit({
   if (preferredMatches) reasons.push(`Résumé mentions ${preferredMatches} preferred technical skill(s)`);
   if (capabilities.matchedRequired.length) reasons.push(`Résumé shows evidence of ${capabilities.matchedRequired.map((item) => item.label).join(", ")}`);
   if (levelMatch) reasons.push("Listed seniority matches your preference");
-  if (locationMatch) reasons.push(workplace === "remote" ? "Listing indicates remote work" : "Listing matches the requested area");
-  if (missing.length) uncertainties.push(`Required skills are not evidenced in the résumé: ${missing.join(", ")}`);
+  if (locationMatch) reasons.push(remoteMatch ? "Listing indicates remote work" : "Listing matches the requested nearby area");
+  if (matchedBonusCount) reasons.push(`Résumé evidence matches ${matchedBonusCount} bonus qualification(s)`);
+  if (missingEvidenceGroups.length) uncertainties.push(`Required skills are not evidenced in the résumé: ${missingEvidenceGroups.map(displayGroup).join(", ")}`);
+  if (confirmedSkillGaps.length) gaps.push(`The résumé explicitly states no experience with required qualification(s): ${confirmedSkillGaps.map(displayGroup).join(", ")}`);
   if (capabilities.missingRequired.length) uncertainties.push(`Required engineering capabilities are not evidenced in the résumé: ${capabilities.missingRequired.map((item) => item.label).join(", ")}`);
   if (ambiguousMissing.length) uncertainties.push(`Requirement status is unclear for: ${ambiguousMissing.join(", ")}`);
-  if (!requiredGroups.length) uncertainties.push("Required technical skills could not be identified from the listing");
+  if (!requiredGroups.length && !generalGroups.length) uncertainties.push("Required technical skills could not be identified from the listing");
   if (workplace === "unknown") uncertainties.push("Workplace arrangement is unspecified");
   if (!level || !seniority) uncertainties.push("Seniority fit could not be confirmed");
   if (level && seniority && !levelMatch) gaps.push(`Listing indicates ${level} level and your selected or inferred level is ${seniority}`);
   if (descriptionIncomplete) uncertainties.push("Adzuna returned a job-description excerpt; additional qualifications may not be shown");
-  if (workplaceAssessment.conflict) uncertainties.push(`Provider workplace metadata (${workplace}) conflicts with explicit workplace language in the description (${workplaceAssessment.signals.join(" and ")}); verify work arrangement before applying.`);
-
   const clearanceMentioned = /\b(security clearance|secret clearance|top secret|ts\/sci)\b/i.test(description);
   const clearanceRequired = description.split(/\r?\n|[.!?]/).some((clause) =>
     /\b(security clearance|secret clearance|top secret|ts\/sci)\b/i.test(clause) &&
@@ -643,7 +800,8 @@ export function scoreFit({
   if (disqualifier) gaps.push("The listing requires clearance and the résumé explicitly states the candidate does not have it");
   else if (clearanceMentioned) uncertainties.push("Verify clearance requirements and eligibility directly");
 
-  const points = titleMatch + requiredPoints + Math.min(14, matched.length * 4) +
+  const bonusPoints = Math.min(4, matchedBonusCount * 2);
+  const points = titleMatch + requiredPoints + Math.min(14, matched.length * 4) + bonusPoints +
     (levelMatch ? 9 : 0) + (locationMatch ? 8 : 0) + Math.min(4, preferredMatches * 2);
   const majorMandatoryGap = missing.length > 0 || capabilities.missingRequired.length > 0;
   const fitScore = Math.round(Math.min(points,
@@ -664,6 +822,45 @@ export function scoreFit({
     technologyContext: uniqueGroups(qualifications.technologyContextGroups).map(displayGroup),
     capabilityMatches: capabilities.matchedRequired.map((item) => item.label),
     capabilityEvidenceMissing: capabilities.missingRequired.map((item) => item.label),
+    bonusQualificationMatches: matchedBonusSkills,
+    bonusCapabilityMatches: matchedBonusCapabilities.map((item) => item.label),
+    candidateSkillEvidence: candidateEvidence,
+    candidateCapabilityEvidence: capabilities.candidateEvidence,
+    qualificationEvidenceAssessments,
+    candidateEvidenceCompleteness: {
+      status: "assessed" as const,
+      sourceCharacters: resume.length,
+      recognizedSkillCount: candidateEvidence.filter((item) => item.status === "supported").length,
+      recognizedCapabilityCount: capabilities.candidateEvidence.length,
+      requiredWithoutEvidenceCount: missingEvidenceGroups.length + capabilities.missingRequired.length,
+      confirmedSkillGapCount: confirmedSkillGaps.length,
+    },
     workplaceAssessment,
+  };
+}
+
+function candidateHasSkill(requiredSkill: string, candidate: Set<string>): boolean {
+  if (candidate.has(requiredSkill)) return true;
+  if (requiredSkill === "llm") return ["openai", "anthropic", "gemini", "llama", "ollama", "langchain"].some((skill) => candidate.has(skill));
+  return false;
+}
+
+function qualificationEvidenceAssessment(
+  section: QualificationEvidenceAssessment["section"],
+  group: string[],
+  satisfied: (skills: string[]) => boolean,
+  explicitlyAbsentSkills: Set<string>,
+  evidence: CandidateSkillEvidence[],
+): QualificationEvidenceAssessment {
+  const absent = group.every((skill) => explicitlyAbsentSkills.has(skill));
+  const status: QualificationEvidenceAssessment["status"] = satisfied(group) ? "matched"
+    : section === "ambiguous" ? "unresolved"
+    : absent ? "confirmed_gap" : "missing_evidence";
+  return {
+    section,
+    qualification: displayGroup(group),
+    status,
+    candidateEvidence: evidence.filter((item) => item.status === "supported" &&
+      group.some((skill) => candidateHasSkill(skill, new Set([item.skill])))).map((item) => item.evidence),
   };
 }

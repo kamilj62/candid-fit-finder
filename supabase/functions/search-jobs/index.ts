@@ -1,7 +1,7 @@
 import { isRecord, isStringArray, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint, type ProviderBudgetContext } from "../_shared/protected-endpoint.ts";
 import {
-  extractSkills, inferSeniority, inferTitles, matchesSearchMode,
+  analyzeWorkplace, extractSkills, inferSeniority, inferTitles, matchesSearchMode,
 } from "./fit.ts";
 import { applySearchRankingPolicy } from "./policy.ts";
 import { createGeographicPlan, distanceFromOriginMiles, requiresLocationRegion, SEARCH_RADIUS_MILES, type SearchRadiusMiles } from "./locations.ts";
@@ -106,14 +106,22 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
     ? batch.result.value.map((item) => ({ item, scope: batch.scope, queryTitle: batch.title })) : []);
   const modeMatches = scopedJobs.flatMap(({ item, scope, queryTitle }) => {
     const job = toSearchRecord(item, []);
+    const workplaceAssessment = analyzeWorkplace(job.description, job.workplace);
+    const explicitLocalSignal = workplaceAssessment.conflict &&
+      (workplaceAssessment.signals.includes("hybrid") || workplaceAssessment.signals.includes("onsite"));
+    const effectiveWorkplace = explicitLocalSignal
+      ? workplaceAssessment.signals.includes("onsite") ? "onsite" : "hybrid"
+      : job.workplace;
     let locationDistanceStatus: "verified" | "unknown" | undefined;
-    if (scope === "nearby" && job.workplace !== "remote") {
+    if (scope === "nearby" && effectiveWorkplace !== "remote") {
       const measuredMiles = geography ? distanceFromOriginMiles(geography, job.coordinates) : null;
       if (measuredMiles !== null && measuredMiles > radiusMiles) return [];
       locationDistanceStatus = measuredMiles === null ? "unknown" : "verified";
     }
-    return matchesSearchMode(mode, job.workplace, scope !== "remote")
-      ? [{ ...job, queryTitle, ...(locationDistanceStatus ? { locationDistanceStatus } : {}) }] : [];
+    const modeEligible = matchesSearchMode(mode, effectiveWorkplace, scope === "nearby");
+    const keepConflictForAssessment = workplaceAssessment.conflict && scope === "remote" && (mode === "remote" || mode === "both");
+    return modeEligible || keepConflictForAssessment
+      ? [{ ...job, queryTitle, workplaceAssessment, ...(locationDistanceStatus ? { locationDistanceStatus } : {}) }] : [];
   });
   const titleSearches = summarizeTitleSearches(searchTitles, activeBatches, modeMatches);
   const uniqueJobs = dedupeListings(modeMatches);
@@ -143,7 +151,10 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const excludedRanked = policy.excludedSeniority;
   const extraNotRecommendedToPersist = policy.notRecommended.slice(0, Math.max(0, 20 - ranked.length));
   const toPersist = [...ranked, ...extraNotRecommendedToPersist];
-  const saved = toPersist.length ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: toPersist }) : [];
+  const saved = toPersist.length ? await context.rpc("record_job_search", {
+    p_resume_id: resumeId ?? null,
+    p_matches: toPersist.map(withoutCandidateEvidence),
+  }) : [];
   const persisted = parsePersistedMatches(saved, toPersist);
   if (!persisted) throw new Error("Search results could not be fully persisted");
 
@@ -214,7 +225,7 @@ async function assessPastedJob(body: Record<string, unknown>, context: ProviderB
     resume, resumeSkills, targets: targets.length ? targets : inferTitles(resumeSkills), seniority, nearby: false,
   }, { titleFairness: true, separateNotRecommended: true, excludeExplicitSeniority: false, limit: 1 });
   const ranked = policy.primary.length ? policy.primary : policy.notRecommended.slice(0, 1);
-  const saved = await context.rpc("record_job_search", { p_resume_id: resumeId, p_matches: ranked });
+  const saved = await context.rpc("record_job_search", { p_resume_id: resumeId, p_matches: ranked.map(withoutCandidateEvidence) });
   const persisted = parsePersistedMatches(saved, ranked);
   if (!persisted) throw new Error("Manual assessment could not be saved");
   const persistedResult = (job: (typeof ranked)[number]) => persistedJob(job, persisted.get(persistenceKey(job)));
@@ -283,6 +294,15 @@ function persistedJob<T extends { externalId: string; url: string | null }>(
   match: { id: string; status: "discovered" | "saved" | "dismissed" } | undefined,
 ) {
   return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
+}
+
+function withoutCandidateEvidence<T extends object>(match: T): T {
+  const safe = { ...match } as T & Record<string, unknown>;
+  delete safe.candidateSkillEvidence;
+  delete safe.candidateCapabilityEvidence;
+  delete safe.qualificationEvidenceAssessments;
+  delete safe.candidateEvidenceCompleteness;
+  return safe;
 }
 
 function providerBudget(context: ProviderBudgetContext) {
@@ -392,8 +412,9 @@ function parseTargetTitles(titles: unknown, legacy: unknown): string[] {
 function dedupeListings<T extends { externalId: string; source: string }>(listings: T[]): T[] {
   const unique = new Map<string, T>();
   const quality = (listing: T) => {
-    const record = listing as T & { workplace?: unknown; locationDistanceStatus?: unknown };
-    return record.workplace === "remote" ? 3
+    const record = listing as T & { workplace?: unknown; locationDistanceStatus?: unknown; workplaceAssessment?: { conflict?: unknown } };
+    const remoteConfirmed = record.workplace === "remote" && record.workplaceAssessment?.conflict !== true;
+    return remoteConfirmed ? 3
       : record.locationDistanceStatus === "verified" ? 2
       : record.locationDistanceStatus === "unknown" ? 1
       : 0;

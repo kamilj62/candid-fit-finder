@@ -33,7 +33,15 @@ export interface Job {
   technologyContext?: string[];
   capabilityMatches?: string[];
   capabilityEvidenceMissing?: string[];
+  bonusQualificationMatches?: string[];
+  bonusCapabilityMatches?: string[];
+  candidateSkillEvidence?: Array<{ skill: string; evidence: string; status: "supported" | "explicitly_absent" }>;
+  candidateCapabilityEvidence?: Array<{ id: string; label: string; evidence: string }>;
+  qualificationEvidenceAssessments?: Array<{ section: "required" | "preferred" | "ambiguous" | "bonus"; qualification: string; status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved"; candidateEvidence: string[] }>;
+  candidateEvidenceCompleteness?: { status: "assessed"; sourceCharacters: number; recognizedSkillCount: number; recognizedCapabilityCount: number; requiredWithoutEvidenceCount: number; confirmedSkillGapCount: number };
+  requirementExtractionCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number; descriptionComplete: boolean; unresolvedMandatoryStatements: number };
   evidenceCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number };
+  workplaceAssessment?: { conflict: boolean; remoteEligibility?: "confirmed" | "unverified" | "not_indicated"; nearbyEligibility?: "verified" | "unknown" | "not_requested"; descriptionWorkplace: string };
   experienceAssessment?: { requirements?: Array<{ years: number; maximumYears: number | null; plus: boolean; section: string; scope: string }> };
   title: string;
   company: string;
@@ -178,6 +186,8 @@ const JobCard = ({
             {job.seniority && <span>{job.seniority}</span>}
             {job.employmentType && <span>{job.employmentType}</span>}
             {job.geographicEligibility && <span>Eligible · {job.geographicEligibility}</span>}
+            {job.workplaceAssessment?.conflict && <span className="font-medium text-amber-800">Workplace conflict · remote eligibility unverified</span>}
+            {job.workplaceAssessment?.nearbyEligibility === "verified" && <span>Nearby eligibility · distance verified</span>}
 
             <span className="flex items-center gap-1">
               <DollarSign className="h-3 w-3" />
@@ -229,7 +239,31 @@ const JobCard = ({
           {!!job.preferredSkills?.length && <p className="text-xs text-muted-foreground">Preferred skills · {job.preferredSkills.join(", ")}</p>}
           {!!job.bonusSkills?.length && <p className="text-xs text-muted-foreground">Bonus qualifications · {job.bonusSkills.join(", ")}</p>}
           {!!job.technologyContext?.length && <p className="text-xs text-muted-foreground">Technologies mentioned in the role · {job.technologyContext.join(", ")}. These are not treated as mandatory qualifications.</p>}
+          {!!job.bonusQualificationMatches?.length && <p className="text-xs text-emerald-800">Matched bonus qualifications · {job.bonusQualificationMatches.join(", ")}</p>}
+          {!!job.bonusCapabilityMatches?.length && <p className="text-xs text-emerald-800">Matched bonus capabilities · {job.bonusCapabilityMatches.join(", ")}</p>}
           {job.evidenceCompleteness && <p className="text-xs text-muted-foreground">Requirement evidence · {job.evidenceCompleteness.status}{job.evidenceCompleteness.unresolvedSignals ? ` (${job.evidenceCompleteness.unresolvedSignals} unresolved signal${job.evidenceCompleteness.unresolvedSignals === 1 ? "" : "s"})` : ""}</p>}
+          {job.requirementExtractionCompleteness && <p className="text-xs text-muted-foreground">Listing requirement analysis · {job.requirementExtractionCompleteness.status}{job.requirementExtractionCompleteness.unresolvedSignals ? ` (${job.requirementExtractionCompleteness.unresolvedSignals} unresolved item${job.requirementExtractionCompleteness.unresolvedSignals === 1 ? "" : "s"})` : ""}</p>}
+          {job.candidateEvidenceCompleteness && <p className="text-xs text-muted-foreground">Résumé evidence review · {job.candidateEvidenceCompleteness.recognizedSkillCount} skills and {job.candidateEvidenceCompleteness.recognizedCapabilityCount} capabilities recognized. Missing résumé evidence is not proof of a qualification gap.</p>}
+          {!!job.candidateSkillEvidence?.filter((item) => item.status === "supported").length && (
+            <div>
+              <h4 className="text-sm font-semibold">Résumé evidence recognized</h4>
+              <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                {job.candidateSkillEvidence.filter((item) => item.status === "supported").slice(0, 8).map((item) => (
+                  <li key={`skill-${item.skill}`}><span className="font-medium text-foreground">{item.skill}</span> · “{item.evidence}”</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {!!job.candidateCapabilityEvidence?.length && (
+            <div>
+              <h4 className="text-sm font-semibold">Engineering capability evidence</h4>
+              <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                {job.candidateCapabilityEvidence.slice(0, 6).map((item) => (
+                  <li key={`capability-${item.id}`}><span className="font-medium text-foreground">{item.label}</span> · “{item.evidence}”</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {!!job.experienceAssessment?.requirements?.length && <p className="text-xs text-muted-foreground">Experience stated in listing · {job.experienceAssessment.requirements.map((item) => `${item.years}${item.maximumYears !== null ? `–${item.maximumYears}` : ""}${item.plus ? "+" : ""} years ${item.scope} (${item.section})`).join("; ")}</p>}
 
           <p className="text-xs text-muted-foreground">Estimated fit is a heuristic score based on available résumé evidence and listing details, not a probability of getting hired.</p>

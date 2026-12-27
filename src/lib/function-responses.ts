@@ -8,13 +8,63 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isCandidateSkillEvidence(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.skill === "string" &&
+    typeof item.evidence === "string" && (item.status === "supported" || item.status === "explicitly_absent"));
+}
+
+function isCandidateCapabilityEvidence(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.id === "string" &&
+    typeof item.label === "string" && typeof item.evidence === "string");
+}
+
+function isQualificationEvidenceAssessment(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => isRecord(item) &&
+    ["required", "preferred", "ambiguous", "bonus"].includes(String(item.section)) &&
+    typeof item.qualification === "string" &&
+    ["matched", "missing_evidence", "confirmed_gap", "unresolved"].includes(String(item.status)) &&
+    isStringArray(item.candidateEvidence));
+}
+
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isCandidateEvidenceCompleteness(value: unknown): boolean {
+  return isRecord(value) && value.status === "assessed" &&
+    nonnegativeInteger(value.sourceCharacters) &&
+    nonnegativeInteger(value.recognizedSkillCount) &&
+    nonnegativeInteger(value.recognizedCapabilityCount) &&
+    nonnegativeInteger(value.requiredWithoutEvidenceCount) &&
+    nonnegativeInteger(value.confirmedSkillGapCount);
+}
+
+function isRequirementExtractionCompleteness(value: unknown): boolean {
+  return isRecord(value) &&
+    ["complete", "partial", "limited"].includes(String(value.status)) &&
+    nonnegativeInteger(value.mandatorySignals) &&
+    nonnegativeInteger(value.unresolvedSignals) &&
+    typeof value.descriptionComplete === "boolean" &&
+    nonnegativeInteger(value.unresolvedMandatoryStatements);
+}
+
+function isWorkplaceAssessment(value: unknown): boolean {
+  return isRecord(value) &&
+    typeof value.conflict === "boolean" &&
+    typeof value.descriptionWorkplace === "string" &&
+    (value.remoteEligibility === undefined || ["confirmed", "unverified", "not_indicated"].includes(String(value.remoteEligibility))) &&
+    (value.nearbyEligibility === undefined || ["verified", "unknown", "not_requested"].includes(String(value.nearbyEligibility)));
+}
+
 function isJob(value: unknown): value is Job {
   if (!isRecord(value)) return false;
 
   const { title, company, location, description, url, source, postedDate, category,
     salaryMin, salaryMax, score, fitScore, reasons, gaps, recommendation,
     id, externalId, status, workplace, requiredSkills, preferredSkills, uncertainties,
-    descriptionIncomplete, descriptionTruncated, descriptionCompleteness, sourceAttribution } = value;
+    descriptionIncomplete, descriptionTruncated, descriptionCompleteness, sourceAttribution,
+    candidateSkillEvidence, candidateCapabilityEvidence, qualificationEvidenceAssessments,
+    requirementExtractionCompleteness, candidateEvidenceCompleteness, workplaceAssessment } = value;
   return (
     (id === undefined || typeof id === "string") &&
     (externalId === undefined || typeof externalId === "string") &&
@@ -24,6 +74,12 @@ function isJob(value: unknown): value is Job {
     (descriptionCompleteness === undefined || descriptionCompleteness === "full" || descriptionCompleteness === "excerpt" || descriptionCompleteness === "unknown") &&
     (sourceAttribution === undefined || typeof sourceAttribution === "string") &&
     [requiredSkills, preferredSkills, uncertainties].every((list) => list === undefined || isStringArray(list)) &&
+    (candidateSkillEvidence === undefined || isCandidateSkillEvidence(candidateSkillEvidence)) &&
+    (candidateCapabilityEvidence === undefined || isCandidateCapabilityEvidence(candidateCapabilityEvidence)) &&
+    (qualificationEvidenceAssessments === undefined || isQualificationEvidenceAssessment(qualificationEvidenceAssessments)) &&
+    (requirementExtractionCompleteness === undefined || isRequirementExtractionCompleteness(requirementExtractionCompleteness)) &&
+    (candidateEvidenceCompleteness === undefined || isCandidateEvidenceCompleteness(candidateEvidenceCompleteness)) &&
+    (workplaceAssessment === undefined || isWorkplaceAssessment(workplaceAssessment)) &&
     [title, company, location].every((field) => typeof field === "string") &&
     [description, source].every((field) => field === undefined || typeof field === "string") &&
     (url === undefined || url === null || typeof url === "string") &&

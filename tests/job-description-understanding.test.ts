@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { analyzeJobDescription, analyzeWorkplace, extractExperienceRequirements, extractExplicitExperienceYears, extractQualifications, extractSkills } from "../supabase/functions/search-jobs/fit";
+import { analyzeJobDescription, analyzeWorkplace, extractEngineeringCapabilities, extractExperienceRequirements, extractExplicitExperienceYears, extractQualifications, extractSkills } from "../supabase/functions/search-jobs/fit";
 import { applySearchRankingPolicy, type SearchPolicyListing } from "../supabase/functions/search-jobs/policy";
 import { htmlToPlainText } from "../supabase/functions/search-jobs/providers/jobicy";
 
@@ -70,7 +70,7 @@ describe("section-aware requirement understanding (synthetic development cases)"
     expect(result.notRecommended).toHaveLength(1);
     expect(result.notRecommended[0]).toMatchObject({ recommendation: "skip", experienceAssessment: { requiredYears: 5, status: "insufficient" }, workplaceAssessment: { conflict: true } });
     expect(result.notRecommended[0].gaps.join(" ")).toContain("the résumé explicitly states 1 years");
-    expect(result.notRecommended[0].uncertainties.join(" ")).toContain("Provider remote metadata conflicts");
+    expect(result.notRecommended[0].uncertainties.join(" ")).toContain("Provider workplace metadata conflicts");
   });
 
   it("keeps two-year mandatory experience and preferred skills distinct when candidate duration is unknown", () => {
@@ -139,10 +139,193 @@ describe("section-aware requirement understanding (independent holdout cases)", 
   it("does not interpret provider hybrid and remote statements as confirmed remote eligibility", () => {
     const result = applySearchRankingPolicy([listing("holdout-workplace", "The position is office-based, with remote work permitted only by exception.")], candidate);
     expect(result.notRecommended[0].workplaceAssessment).toMatchObject({ conflict: true });
-    expect(result.notRecommended[0].uncertainties.join(" ")).toContain("remote eligibility is unverified");
+    expect(result.notRecommended[0].uncertainties.join(" ")).toContain("not treated as remote-eligible");
   });
 
   it("does not treat hybrid cloud technology as a workplace statement", () => {
     expect(analyzeWorkplace("Experience with hybrid cloud deployment is helpful.", "remote")).toMatchObject({ conflict: false, descriptionWorkplace: "unknown" });
+  });
+
+  it("classifies inline and standalone experience requirement headings without converting unknown duration into insufficiency", () => {
+    const phrases = [
+      "Experience Requirements: Five (5) years of experience in the position offered or a related occupation.",
+      "Must Have Experience With The Following:\nFive (5) years of experience in the position offered or a related occupation.",
+      "Required Professional Experience:\n5 to 7+ years of software engineering experience.",
+    ];
+    const results = phrases.map(extractExperienceRequirements);
+    expect(results[0]).toMatchObject({ requiredYears: 5, ambiguousYears: null });
+    expect(results[1]).toMatchObject({ requiredYears: 5, ambiguousYears: null });
+    expect(results[2].records).toEqual([expect.objectContaining({ years: 5, maximumYears: 7, plus: true, section: "required", scope: "professional" })]);
+
+    const noKnownYears = { ...candidate, resume: "React, Vue, Python, and projects.", resumeSkills: ["react", "vue", "python"] };
+    const policy = applySearchRankingPolicy([listing("phase-a-tubi-years", phrases[1], "remote")], { ...noKnownYears, searchMode: "remote" });
+    expect(policy.notRecommended[0]).toMatchObject({
+      recommendation: "skip",
+      experienceAssessment: { requiredYears: 5, candidateYears: null, status: "entry_preference_conflict" },
+    });
+    expect(policy.notRecommended[0].gaps.join(" ")).toContain("entry-level search preference");
+    expect(policy.notRecommended[0].gaps.join(" ")).not.toContain("explicitly states");
+  });
+
+  it("removes remote credit for conflicting workplace metadata and only counts independently verified nearby eligibility", () => {
+    const role = "Remote role. Hybrid work is permitted pursuant to company policy. Required: Python.";
+    const remoteOnly = applySearchRankingPolicy([listing("phase-a-remote-conflict", role, "remote")], { ...candidate, searchMode: "remote" });
+    const remoteResult = remoteOnly.notRecommended[0];
+    expect(remoteResult.recommendation).toBe("skip");
+    expect(remoteResult.reasons).not.toContain("Listing indicates remote work");
+    expect(remoteResult.uncertainties.filter((item) => item.includes("workplace metadata conflicts"))).toHaveLength(1);
+    expect(remoteResult.workplaceAssessment.remoteEligibility).toBe("unverified");
+
+    const nearby = applySearchRankingPolicy([{ ...listing("phase-a-nearby-conflict", role, "remote"), locationDistanceStatus: "verified" }], { ...candidate, searchMode: "both", nearby: true });
+    const nearbyResult = nearby.reviewRequired[0] ?? nearby.notRecommended[0];
+    expect(nearbyResult.workplaceAssessment.nearbyEligibility).toBe("verified");
+    expect(nearbyResult.reasons).toContain("Listing matches the requested nearby area");
+    expect(nearbyResult.reasons).not.toContain("Listing indicates remote work");
+
+    const unknownDistance = applySearchRankingPolicy([listing("phase-a-unknown-conflict", role, "remote")], { ...candidate, searchMode: "both", nearby: true });
+    const unknownResult = unknownDistance.reviewRequired[0] ?? unknownDistance.notRecommended[0];
+    expect(unknownResult.workplaceAssessment.nearbyEligibility).toBe("unknown");
+    expect(unknownResult.reasons).not.toContain("Listing matches the requested nearby area");
+  });
+
+  it("keeps illustrative examples and encountered technologies out of mandatory and generic match credit", () => {
+    const description = "Essentials to Succeed:\nApplied AI experience using illustrative technologies such as LLMs and APIs.\nBonus Points:\nExperience developing agent workflows and model evaluations.\nTechnologies You'll Touch:\nReact, Kubernetes, Kafka.";
+    const qualifications = extractQualifications(description);
+    const capabilities = extractEngineeringCapabilities("Built a small AI tool with React and Ollama.", description);
+    expect(qualifications.requiredGroups.flat()).not.toContain("llm");
+    expect(qualifications.ambiguousGroups.flat()).toContain("llm");
+    expect(capabilities.required.map((item) => item.id)).not.toContain("api_development");
+    expect(capabilities.required.map((item) => item.id)).not.toContain("applied_ai");
+    expect(capabilities.bonus.map((item) => item.id)).toEqual(expect.arrayContaining(["agent_development", "evaluation"]));
+    expect(capabilities.required.map((item) => item.id)).not.toContain("agent_development");
+
+    const fit = applySearchRankingPolicy([listing("phase-a-context-only", "Technologies You'll Touch:\nReact and Kubernetes.")], {
+      ...candidate,
+      resume: "React and Kubernetes experience.",
+      resumeSkills: ["react", "kubernetes"],
+    });
+    const assessed = fit.reviewRequired[0] ?? fit.notRecommended[0];
+    expect(assessed.technologyContext).toEqual(expect.arrayContaining(["react", "kubernetes"]));
+    expect(assessed.reasons.some((reason) => reason.includes("Résumé mentions"))).toBe(false);
+
+    const bonusCandidate = "Built an agent workflow and ran model evaluations.";
+    const bonusFit = applySearchRankingPolicy([listing("phase-a-real-bonus", "Bonus Points:\nExperience with agent workflows and model evaluations.")], {
+      ...candidate,
+      resume: bonusCandidate,
+      resumeSkills: [],
+    });
+    const bonusResult = bonusFit.reviewRequired[0] ?? bonusFit.primary[0] ?? bonusFit.notRecommended[0];
+    expect(bonusResult.bonusCapabilityMatches).toEqual(expect.arrayContaining(["agent development and orchestration", "model or software evaluation"]));
+    expect(bonusResult.capabilityEvidenceMissing).not.toContain("agent development and orchestration");
+  });
+
+  it("returns private source excerpts and separates candidate evidence from listing extraction completeness", () => {
+    const resume = "Skills: Gemini, Ollama, Llama, LangChain.\nProjects:\n• Orchard Planner — Built a FastAPI service and deployed an AI application to AWS.\n• Academic Vision Lab — Developed a computer vision model for a class.";
+    const description = "Minimum Qualifications:\nPython and API development required.\nPreferred Qualifications:\nReact.";
+    const result = applySearchRankingPolicy([listing("phase-a-evidence", description)], {
+      ...candidate,
+      resume,
+      resumeSkills: extractSkills(resume),
+    });
+    const assessed = result.reviewRequired[0] ?? result.notRecommended[0];
+    expect(assessed.candidateSkillEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ skill: "gemini", evidence: expect.stringContaining("Gemini"), status: "supported" }),
+      expect.objectContaining({ skill: "ollama", evidence: expect.stringContaining("Ollama"), status: "supported" }),
+      expect.objectContaining({ skill: "llama", evidence: expect.stringContaining("Llama"), status: "supported" }),
+    ]));
+    expect(assessed.candidateCapabilityEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "api_development", evidence: expect.stringContaining("FastAPI") }),
+      expect.objectContaining({ id: "project_development", evidence: expect.stringContaining("Built a FastAPI service") }),
+      expect.objectContaining({ id: "deployment", evidence: expect.stringContaining("deployed") }),
+    ]));
+    expect(assessed.candidateCapabilityEvidence.map((item) => item.id)).not.toContain("independent_projects");
+    expect(assessed).toMatchObject({
+      requirementExtractionCompleteness: { status: "complete", descriptionComplete: true },
+      candidateEvidenceCompleteness: { status: "assessed" },
+    });
+    expect(assessed.candidateEvidenceCompleteness.recognizedSkillCount).toBeGreaterThanOrEqual(4);
+    expect(assessed.qualificationEvidenceAssessments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ qualification: "python", section: "required", status: "missing_evidence", candidateEvidence: [] }),
+    ]));
+    expect(assessed.gaps).not.toContain("Required skills are not evidenced in the résumé: python");
+    expect(assessed.uncertainties.join(" ")).toContain("Required skills are not evidenced in the résumé: python");
+
+    const excerpt = applySearchRankingPolicy([{ ...listing("phase-a-incomplete-listing", "Required: Python.", "remote"), descriptionIncomplete: true }], {
+      ...candidate,
+      resume,
+      resumeSkills: extractSkills(resume),
+    });
+    const excerptResult = excerpt.reviewRequired[0] ?? excerpt.notRecommended[0];
+    expect(excerptResult.requirementExtractionCompleteness).toMatchObject({ status: "partial", descriptionComplete: false });
+    expect(excerptResult.candidateEvidenceCompleteness.status).toBe("assessed");
+  });
+
+  it("does not call a clearly extracted mandatory technology list unresolved during completeness analysis", () => {
+    const result = applySearchRankingPolicy([listing("phase-a-complete-required-list", "Minimum Qualifications:\nPython and React.")], candidate);
+    const assessed = result.primary[0];
+    expect(assessed.requirementExtractionCompleteness).toMatchObject({
+      status: "complete",
+      mandatorySignals: 1,
+      unresolvedMandatoryStatements: 0,
+      unresolvedSignals: 0,
+    });
+  });
+
+  it("keeps explicit skill negatives as confirmed gaps and ordinary omissions as missing evidence", () => {
+    const resume = "No experience with Kubernetes. Projects.";
+    const result = applySearchRankingPolicy([listing("phase-a-explicit-gap", "Minimum Qualifications:\nKubernetes and Python.")], {
+      ...candidate,
+      resume,
+      resumeSkills: extractSkills(resume),
+    });
+    const assessed = result.reviewRequired[0] ?? result.notRecommended[0];
+    expect(assessed.qualificationEvidenceAssessments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ qualification: "kubernetes", status: "confirmed_gap" }),
+      expect.objectContaining({ qualification: "python", status: "missing_evidence" }),
+    ]));
+    expect(assessed.gaps.join(" ")).toContain("kubernetes");
+    expect(assessed.uncertainties.join(" ")).toContain("python");
+  });
+
+  it("holdout: keeps a paraphrased Modern Treasury role in review when the candidate duration is unknown", () => {
+    const description = "Minimum experience: At least two years working as a professional software engineer.\nPreferred background: Ruby on Rails, React, PostgreSQL, and financial software.\nCandidates may work remotely from California.";
+    const noKnownYears = { ...candidate, resume: "Python, React, and portfolio projects.", resumeSkills: ["python", "react"] };
+    const result = applySearchRankingPolicy([listing("holdout-treasury-plain", description)], noKnownYears);
+    expect(result.reviewRequired[0].experienceAssessment).toMatchObject({ requiredYears: 2, candidateYears: null, status: "candidate_years_unknown" });
+    expect(result.reviewRequired[0].preferredSkills).toEqual(expect.arrayContaining(["react", "postgres"]));
+  });
+
+  it("holdout: recognizes a paraphrased ShopBack-style bonus section without promoting bonus capabilities to required", () => {
+    const description = "What helps you succeed:\nProgramming fundamentals and applied AI projects are required.\nExtra credit:\nAgentic workflows, model evals, product usage, and shipping to cloud.\nYour stack:\nTypeScript, Node.js, Postgres, Kafka, Kubernetes.";
+    const capabilities = extractEngineeringCapabilities("Built a multi-agent workflow and deployed a project application to AWS.", description);
+    expect(capabilities.required.map((item) => item.id)).toContain("applied_ai");
+    expect(capabilities.required.map((item) => item.id)).not.toContain("agent_development");
+    expect(capabilities.bonus.map((item) => item.id)).toEqual(expect.arrayContaining(["agent_development", "evaluation", "deployment"]));
+    expect(extractQualifications(description).technologyContextGroups.flat()).toContain("kubernetes");
+  });
+
+  it("holdout: recognizes a paraphrased Reddit-style alternative language list and preferred ML qualifications", () => {
+    const description = "Required background:\nThree to five years of production machine learning work. Professional experience with Python, Java, Go, or a comparable language. Framework examples include PyTorch and TensorFlow.\nNice to have:\nRanking systems, distributed computing, LLMs, retrieval augmented generation, agents, and graduate study.";
+    const qualifications = extractQualifications(description);
+    expect(extractExperienceRequirements(description).records[0]).toMatchObject({ years: 3, maximumYears: 5, section: "required", scope: "production" });
+    expect(qualifications.requiredGroups).toContainEqual(["python", "java", "go"]);
+    expect(qualifications.requiredGroups.flat()).not.toContain("pytorch");
+    expect(qualifications.requiredGroups.flat()).not.toContain("tensorflow");
+    expect(qualifications.preferredGroups.flat()).toEqual(expect.arrayContaining(["llm", "rag"]));
+  });
+
+  it("holdout: accepts evidenced API implementations and rejects bare framework mentions", () => {
+    expect(extractEngineeringCapabilities("FastAPI, Flask, and Django REST Framework.", "").candidate.map((item) => item.id)).not.toContain("api_development");
+    expect(extractEngineeringCapabilities("Not yet developed a multi-agent workflow or built a FastAPI service. No independent projects.", "").candidate.map((item) => item.id)).not.toEqual(expect.arrayContaining(["api_development", "agent_development", "independent_projects"]));
+    const evidence = extractEngineeringCapabilities("Built a FastAPI service and implemented Django REST Framework endpoints.", "").candidateEvidence;
+    expect(evidence.filter((item) => item.id === "api_development").map((item) => item.evidence).join(" ")).toContain("FastAPI");
+  });
+
+  it("holdout: does not infer independent projects or real users from academic or deployed-project evidence", () => {
+    const academic = "Academic Projects:\nDeveloped a computer vision model for a course.\nProjects:\nDeployed a planning application to a cloud host.";
+    const capabilities = extractEngineeringCapabilities(academic, "");
+    expect(capabilities.candidate.map((item) => item.id)).toContain("project_development");
+    expect(capabilities.candidate.map((item) => item.id)).not.toContain("independent_projects");
+    expect(capabilities.candidate.map((item) => item.id)).not.toContain("real_user_delivery");
   });
 });

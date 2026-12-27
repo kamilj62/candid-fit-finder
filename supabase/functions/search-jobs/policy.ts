@@ -1,5 +1,6 @@
 import {
   extractExperienceRequirements,
+  extractEngineeringCapabilities,
   extractExplicitExperienceYears,
   extractExplicitProfessionalYears,
   hasUnmappedEmployerLevel,
@@ -13,6 +14,10 @@ import {
 } from "./fit.ts";
 
 const recommendationOrder: Record<Recommendation, number> = { apply: 0, maybe: 1, skip: 2 };
+
+function isIllustrativeStatement(text: string): boolean {
+  return /\b(?:such as|for example|for instance|e\.g\.?|including examples like|examples? (?:include|are|such as)|are (?:only )?examples?|illustrative examples?)\b/i.test(text);
+}
 
 export interface SearchPolicyListing {
   externalId: string;
@@ -57,6 +62,13 @@ export type RankedSearchListing<T extends SearchPolicyListing = SearchPolicyList
   technologyContext: string[];
   capabilityMatches: string[];
   capabilityEvidenceMissing: string[];
+  bonusQualificationMatches: string[];
+  bonusCapabilityMatches: string[];
+  candidateSkillEvidence: Array<{ skill: string; evidence: string; status: "supported" | "explicitly_absent" }>;
+  candidateCapabilityEvidence: Array<{ id: string; label: string; evidence: string }>;
+  qualificationEvidenceAssessments: Array<{ section: "required" | "preferred" | "ambiguous" | "bonus"; qualification: string; status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved"; candidateEvidence: string[] }>;
+  candidateEvidenceCompleteness: { status: "assessed"; sourceCharacters: number; recognizedSkillCount: number; recognizedCapabilityCount: number; requiredWithoutEvidenceCount: number; confirmedSkillGapCount: number };
+  requirementExtractionCompleteness: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number; descriptionComplete: boolean; unresolvedMandatoryStatements: number };
   workplaceAssessment: ReturnType<typeof analyzeWorkplace>;
   evidenceCompleteness: {
     status: "complete" | "partial" | "limited";
@@ -122,6 +134,23 @@ function scoreListing<T extends SearchPolicyListing>(
   candidateYears: number | null,
   parseMinimumExperience: boolean,
 ): RankedSearchListing<T> {
+  const experience = parseMinimumExperience ? extractExperienceRequirements(listing.description) : {
+    requiredYears: null, preferredYears: null, bonusYears: null, ambiguousYears: null, records: [],
+    requiredEvidence: [], preferredEvidence: [], bonusEvidence: [], ambiguousEvidence: [],
+  };
+  const qualifications = extractQualifications(listing.description);
+  const workplaceAssessment = analyzeWorkplace(listing.description, listing.workplace);
+  const descriptionWorkplaceCanBeNearby = workplaceAssessment.signals.includes("hybrid") || workplaceAssessment.signals.includes("onsite");
+  const listingCanBeNearby = listing.workplace !== "remote" || workplaceAssessment.conflict && descriptionWorkplaceCanBeNearby;
+  const verifiedNearby = input.nearby && listingCanBeNearby && listing.locationDistanceStatus === "verified";
+  const workplaceWithEligibility = {
+    ...workplaceAssessment,
+    nearbyEligibility: !input.nearby ? "not_requested" as const : verifiedNearby ? "verified" as const : "unknown" as const,
+  };
+  // scoreFit is called with the resolved nearby fact after comparing provider
+  // metadata with explicit description text. Remote conflicts never qualify
+  // as remote; a conflicting hybrid/on-site listing may qualify only when its
+  // nearby distance is independently verified.
   const scored = scoreFit({
     title: listing.title,
     description: listing.description,
@@ -130,14 +159,9 @@ function scoreListing<T extends SearchPolicyListing>(
     targets: input.targets,
     seniority: input.seniority,
     workplace: listing.workplace,
-    nearby: input.nearby && listing.workplace !== "remote" && listing.locationDistanceStatus === "verified",
+    nearby: verifiedNearby,
     descriptionIncomplete: listing.descriptionIncomplete,
   });
-  const experience = parseMinimumExperience ? extractExperienceRequirements(listing.description) : {
-    requiredYears: null, preferredYears: null, bonusYears: null, ambiguousYears: null, records: [],
-    requiredEvidence: [], preferredEvidence: [], bonusEvidence: [], ambiguousEvidence: [],
-  };
-  const qualifications = extractQualifications(listing.description);
   const professionalRecords = experience.records.filter((record) => record.section === "required" && (record.scope === "professional" || record.scope === "general"));
   const productionRecords = experience.records.filter((record) => record.section === "required" && record.scope === "production");
   const professionalRequiredYears = professionalRecords.reduce<number | null>((maximum, record) => Math.max(maximum ?? 0, record.years), null);
@@ -156,7 +180,6 @@ function scoreListing<T extends SearchPolicyListing>(
   const unknownRequired = (professionalRequiredYears !== null && candidateYears === null) ||
     (productionRequiredYears !== null && candidateProductionYears === null);
   const entryPreferenceConflict = Boolean(input.seniority === "entry" && requiredYears !== null && requiredYears >= 3);
-  const workplaceAssessment = analyzeWorkplace(listing.description, listing.workplace);
   const remoteWorkplaceConflict = Boolean(input.searchMode === "remote" && workplaceAssessment.conflict);
   const needsReview = unknownRequired || hasAmbiguous || hasUnmappedLevel;
   const recommendation: Recommendation = insufficient || explicitDescriptionMismatch || entryPreferenceConflict || remoteWorkplaceConflict ? "skip"
@@ -176,8 +199,8 @@ function scoreListing<T extends SearchPolicyListing>(
     }
   }
   if (unknownRequired) uncertainties.push("The listing includes a required professional or production experience duration, but the résumé does not explicitly establish a comparable duration in the same scope.");
-  if (remoteWorkplaceConflict) uncertainties.push("Provider remote metadata conflicts with explicit hybrid or on-site language; remote eligibility is unverified.");
-  else if (workplaceAssessment.conflict) uncertainties.push("Provider workplace metadata conflicts with explicit workplace language in the description; verify the arrangement.");
+  if (remoteWorkplaceConflict) uncertainties.push("Provider workplace metadata conflicts with explicit hybrid or on-site language; this listing is not treated as remote-eligible in a remote-only search.");
+  else if (workplaceAssessment.conflict) uncertainties.push("Provider workplace metadata conflicts with explicit workplace language in the description; remote eligibility is unverified. Nearby eligibility is considered only when distance is independently verified.");
   if (experience.preferredYears !== null) {
     reasons.push(`The listing describes ${experience.preferredYears} years of experience as preferred, not mandatory.`);
   }
@@ -192,8 +215,25 @@ function scoreListing<T extends SearchPolicyListing>(
     : hasAmbiguous ? "ambiguous"
     : hasRequired ? "compatible"
     : "not_stated";
-  const mandatorySignals = qualifications.mandatoryStatements.length + experience.records.filter((record) => record.section === "required").length;
-  const unresolvedSignals = qualifications.ambiguousGroups.length + experience.ambiguousEvidence.length + Number(listing.descriptionIncomplete) + Number(workplaceAssessment.conflict);
+  const unresolvedMandatoryStatements = qualifications.mandatoryStatements.filter((statement) => {
+    if (isIllustrativeStatement(statement)) return false;
+    const statementQualifications = extractQualifications(statement);
+    const hasSkillGroups = statementQualifications.requiredGroups.length > 0 ||
+      statementQualifications.ambiguousGroups.length > 0 || statementQualifications.generalGroups.length > 0;
+    const hasCapability = extractEngineeringCapabilities("", statement).required.length > 0;
+    const hasExperience = extractExperienceRequirements(`Minimum Requirements:\n${statement}`).records.some((record) => record.section === "required");
+    return !hasSkillGroups && !hasCapability && !hasExperience;
+  }).length;
+  const mandatorySignals = qualifications.mandatoryStatements.length +
+    experience.records.filter((record) => record.section === "required").length;
+  const requirementSignals = qualifications.requiredGroups.length +
+    scored.capabilityMatches.length + scored.capabilityEvidenceMissing.length +
+    experience.records.filter((record) => record.section === "required").length;
+  const requirementUnresolvedSignals = qualifications.ambiguousGroups.length + experience.ambiguousEvidence.length +
+    unresolvedMandatoryStatements + Number(listing.descriptionIncomplete);
+  const requirementStatus = requirementUnresolvedSignals ? "partial" as const : requirementSignals ? "complete" as const : "limited" as const;
+  const legacyUnresolvedSignals = qualifications.ambiguousGroups.length + experience.ambiguousEvidence.length +
+    Number(listing.descriptionIncomplete) + Number(workplaceAssessment.conflict);
   return {
     ...listing,
     ...scored,
@@ -211,10 +251,18 @@ function scoreListing<T extends SearchPolicyListing>(
       status: experienceStatus,
       requirements: experience.records,
     },
-    evidenceCompleteness: {
-      status: listing.descriptionIncomplete || unresolvedSignals ? "partial" : mandatorySignals ? "complete" : "limited",
+    workplaceAssessment: workplaceWithEligibility,
+    requirementExtractionCompleteness: {
+      status: requirementStatus,
       mandatorySignals,
-      unresolvedSignals,
+      unresolvedSignals: requirementUnresolvedSignals,
+      descriptionComplete: !listing.descriptionIncomplete,
+      unresolvedMandatoryStatements,
+    },
+    evidenceCompleteness: {
+      status: listing.descriptionIncomplete || legacyUnresolvedSignals ? "partial" : mandatorySignals ? "complete" : "limited",
+      mandatorySignals,
+      unresolvedSignals: legacyUnresolvedSignals,
       descriptionComplete: !listing.descriptionIncomplete,
     },
   };
