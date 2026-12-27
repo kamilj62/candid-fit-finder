@@ -22,6 +22,7 @@ JOB_ID = str(uuid.uuid4())
 EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
+JOBICY_BARRIER_ID = str(uuid.uuid4())
 
 
 def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
@@ -284,6 +285,62 @@ def main() -> int:
 
         code, output = psql(
             """
+            update public.job_provider_controls
+            set enabled = true, permission_status = 'verified', cooldown_until = null,
+              minimum_refresh_interval_seconds = 3600
+            where provider = 'jobicy';
+            update public.job_provider_feed_cache
+            set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null,
+              refresh_lease_id = null, next_refresh_at = null
+            where provider = 'jobicy';
+            """
+        )
+        if code:
+            print("Could not prepare the synthetic Jobicy refresh fixture:")
+            print(output[-4000:])
+            return code
+
+        jobicy_sql = """
+        set role service_role;
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker)
+        values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        do $$
+        declare
+          claim jsonb;
+          deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then
+              raise exception 'Concurrent Jobicy refresh barrier timed out';
+            end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform pg_sleep(0.05);
+          claim := public.claim_jobicy_snapshot(current_setting('candid_ci.owner_id')::uuid);
+          if claim->>'action' = 'refresh' and claim->>'lease_id' is not null then
+            raise notice 'CI_JOBICY=refresh';
+          elsif claim->>'action' = 'refreshing' then
+            raise notice 'CI_JOBICY=refreshing';
+          else
+            raise exception 'Unexpected concurrent Jobicy snapshot claim';
+          end if;
+        end;
+        $$;
+        """
+        jobicy_outputs = run_pair(jobicy_sql, {"owner_id": OWNER_ID}, JOBICY_BARRIER_ID)
+        if marker_count(jobicy_outputs, "CI_JOBICY=refresh\n") != 1 or marker_count(
+            jobicy_outputs, "CI_JOBICY=refreshing"
+        ) != 1:
+            print("Concurrent Jobicy claims did not produce exactly one refresh lease and one reuse response.")
+            for result in jobicy_outputs:
+                print(result[-2000:])
+            return 1
+
+        code, output = psql(
+            """
             select (select count(*) from public.agent_runs
               where user_id = :'owner_id' and operation = 'run-agent') as runs,
               (select count(*) from public.applications
@@ -301,11 +358,12 @@ def main() -> int:
         print("PASS: two simultaneous PostgreSQL sessions produced one quota reservation and one blocked run.")
         print("PASS: two simultaneous authenticated sessions produced one application and one duplicate rejection.")
         print("PASS: simultaneous service sessions enforced minute, daily, and monthly provider budgets independently.")
+        print("PASS: simultaneous Jobicy refresh claims produced one lease and one cache-reuse response.")
         print("PASS: persistent rows confirm exactly one run, one application, and one final monthly provider reservation.")
         return 0
     finally:
         psql(
-            "delete from auth.users where id = :'owner_id'; delete from public.jobs where id = :'job_id'; delete from public.job_provider_request_budget where provider = 'adzuna'; update public.job_provider_controls set enabled = true, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; drop table if exists public.ci_concurrency_barrier;",
+            "delete from auth.users where id = :'owner_id'; delete from public.jobs where id = :'job_id'; delete from public.job_provider_request_budget where provider = 'adzuna'; update public.job_provider_controls set enabled = true, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
             {"owner_id": OWNER_ID, "job_id": JOB_ID},
         )
 
