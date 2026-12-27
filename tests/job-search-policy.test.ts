@@ -57,9 +57,9 @@ describe("production job-search policy", () => {
       listing({ externalId: "unknown-years", description: `${requirements}\nMinimum 5 years of professional experience.` }),
       listing({ externalId: "ambiguous-years", description: `${requirements}\nExperience: 5 years of engineering experience.` }),
     ], noYearsInput);
-    expect(result.notRecommended.map((item) => item.externalId)).toContain("unknown-years");
-    expect(result.notRecommended.find((item) => item.externalId === "unknown-years")?.experienceAssessment.status).toBe("entry_preference_conflict");
-    expect(result.notRecommended.find((item) => item.externalId === "unknown-years")?.gaps.join(" ")).toContain("does not establish the candidate's total professional experience");
+    expect(result.reviewRequired.map((item) => item.externalId)).toContain("unknown-years");
+    expect(result.reviewRequired.find((item) => item.externalId === "unknown-years")?.experienceAssessment.status).toBe("candidate_years_unknown");
+    expect(result.reviewRequired.find((item) => item.externalId === "unknown-years")?.uncertainties.join(" ")).toContain("does not explicitly establish a comparable duration");
     expect(result.reviewRequired.map((item) => item.externalId)).toContain("ambiguous-years");
   });
 

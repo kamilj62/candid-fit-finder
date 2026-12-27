@@ -10,12 +10,14 @@ function isStringArray(value: unknown): value is string[] {
 
 function isCandidateSkillEvidence(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.skill === "string" &&
-    typeof item.evidence === "string" && (item.status === "supported" || item.status === "explicitly_absent"));
+    typeof item.evidence === "string" && (item.status === "supported" || item.status === "explicitly_absent") &&
+    (item.source === undefined || item.source === "resume" || item.source === "profile"));
 }
 
 function isCandidateCapabilityEvidence(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.id === "string" &&
-    typeof item.label === "string" && typeof item.evidence === "string");
+    typeof item.label === "string" && typeof item.evidence === "string" &&
+    (item.source === undefined || item.source === "resume" || item.source === "profile"));
 }
 
 function isQualificationEvidenceAssessment(value: unknown): boolean {
@@ -23,7 +25,16 @@ function isQualificationEvidenceAssessment(value: unknown): boolean {
     ["required", "preferred", "ambiguous", "bonus"].includes(String(item.section)) &&
     typeof item.qualification === "string" &&
     ["matched", "missing_evidence", "confirmed_gap", "unresolved"].includes(String(item.status)) &&
-    isStringArray(item.candidateEvidence));
+    Array.isArray(item.candidateEvidence) && item.candidateEvidence.every((evidence: unknown) => typeof evidence === "string" ||
+      isRecord(evidence) && (evidence.source === "resume" || evidence.source === "profile") && typeof evidence.evidence === "string"));
+}
+
+function isEligibilityAssessment(value: unknown): boolean {
+  return isRecord(value) && ["eligible", "incompatible", "unknown", "not_required"].includes(String(value.status)) &&
+    isStringArray(value.conflicts) && isStringArray(value.unresolved) && Array.isArray(value.checks) && value.checks.every((check: unknown) =>
+      isRecord(check) && typeof check.kind === "string" && ["eligible", "incompatible", "unknown", "not_required"].includes(String(check.status)) &&
+      typeof check.requirement === "string" && isStringArray(check.evidence) &&
+      (check.alternatives === undefined || isStringArray(check.alternatives)));
 }
 
 function nonnegativeInteger(value: unknown): value is number {
@@ -64,7 +75,7 @@ function isJob(value: unknown): value is Job {
     id, externalId, status, workplace, requiredSkills, preferredSkills, uncertainties,
     descriptionIncomplete, descriptionTruncated, descriptionCompleteness, sourceAttribution,
     candidateSkillEvidence, candidateCapabilityEvidence, qualificationEvidenceAssessments,
-    requirementExtractionCompleteness, candidateEvidenceCompleteness, workplaceAssessment } = value;
+    requirementExtractionCompleteness, candidateEvidenceCompleteness, workplaceAssessment, eligibilityAssessment } = value;
   return (
     (id === undefined || typeof id === "string") &&
     (externalId === undefined || typeof externalId === "string") &&
@@ -80,6 +91,7 @@ function isJob(value: unknown): value is Job {
     (requirementExtractionCompleteness === undefined || isRequirementExtractionCompleteness(requirementExtractionCompleteness)) &&
     (candidateEvidenceCompleteness === undefined || isCandidateEvidenceCompleteness(candidateEvidenceCompleteness)) &&
     (workplaceAssessment === undefined || isWorkplaceAssessment(workplaceAssessment)) &&
+    (eligibilityAssessment === undefined || isEligibilityAssessment(eligibilityAssessment)) &&
     [title, company, location].every((field) => typeof field === "string") &&
     [description, source].every((field) => field === undefined || typeof field === "string") &&
     (url === undefined || url === null || typeof url === "string") &&

@@ -4,6 +4,7 @@ import {
   analyzeWorkplace, extractSkills, inferSeniority, inferTitles, matchesSearchMode,
 } from "./fit.ts";
 import { applySearchRankingPolicy } from "./policy.ts";
+import { normalizeCandidateProfile } from "./profile-evidence.ts";
 import { createGeographicPlan, distanceFromOriginMiles, requiresLocationRegion, SEARCH_RADIUS_MILES, type SearchRadiusMiles } from "./locations.ts";
 import { AdzunaProvider } from "./providers/adzuna.ts";
 import { JobicyProvider } from "./providers/jobicy.ts";
@@ -41,6 +42,14 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   if (radiusMiles === null) return jsonResponse({ error: "Choose a supported nearby search radius" }, 400);
   const seniority = body.seniority === "entry" || body.seniority === "mid" || body.seniority === "senior"
     ? body.seniority : inferSeniority(resume);
+  const adzunaEnabled = Deno.env.get("ADZUNA_ENABLED") === "true";
+  const jobicyEnabled = Deno.env.get("JOBICY_ENABLED") === "true";
+  if (mode === "nearby" && !adzunaEnabled) {
+    return jsonResponse({ jobs: [], recommendedJobs: [], reviewRequiredJobs: [], notRecommendedJobs: [], excludedJobs: [],
+      meta: { providerStatus: "not_used", providers: [], titleSearches: [], noNearbyProviderEnabled: true,
+        message: "No compatible nearby job provider is enabled. Remote-only feeds were not queried." } });
+  }
+  const candidateProfile = normalizeCandidateProfile(await context.readCandidateProfile());
   const resumeSkills = extractSkills(resume);
   const explicitTitles = parseTargetTitles(body.targetTitles, body.targetJobTitles);
   const autoInferredTitles = inferTitles(resumeSkills);
@@ -51,8 +60,6 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const geography = mode === "remote" ? null : createGeographicPlan(location, radiusMiles);
   // Both server-side flags default off. Database permission controls remain a
   // second, shared gate; public/client input cannot activate a provider.
-  const adzunaEnabled = Deno.env.get("ADZUNA_ENABLED") === "true";
-  const jobicyEnabled = Deno.env.get("JOBICY_ENABLED") === "true";
   const appId = Deno.env.get("ADZUNA_APP_ID");
   const appKey = Deno.env.get("ADZUNA_APP_KEY");
   if (adzunaEnabled && (!appId || !appKey)) {
@@ -84,6 +91,11 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const activeBatches = batches.filter((batch) => !blockedBatches.includes(batch));
   if (!activeBatches.length && batches.length) {
     const requiredReview = blockedBatches.some((batch) => batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError && batch.result.reason.reason === "permission_required");
+    if (mode === "nearby") {
+      return jsonResponse({ jobs: [], recommendedJobs: [], reviewRequiredJobs: [], notRecommendedJobs: [], excludedJobs: [],
+        meta: { providerStatus: "not_used", providers: [], titleSearches: [], noNearbyProviderEnabled: true,
+          message: "No compatible nearby job provider is enabled. Remote-only feeds were not queried." } });
+    }
     return jsonResponse({
       error: requiredReview ? "Configured job providers are awaiting permission review." : "Configured job providers are disabled by provider controls.",
       code: "provider_disabled",
@@ -145,7 +157,7 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   }
   if (failedQueries) context.markPartial();
 
-  const rankingInput = { resume, resumeSkills, targets: searchTitles, seniority, nearby: mode !== "remote", searchMode: mode as "remote" | "nearby" | "both" };
+  const rankingInput = { resume, resumeSkills, profile: candidateProfile, targets: searchTitles, seniority, nearby: mode !== "remote", searchMode: mode as "remote" | "nearby" | "both" };
   const policy = applySearchRankingPolicy(uniqueJobs, rankingInput, { titleFairness: true, separateNotRecommended: true, limit: 20 });
   const ranked = policy.primary;
   const excludedRanked = policy.excludedSeniority;
@@ -219,10 +231,11 @@ async function assessPastedJob(body: Record<string, unknown>, context: ProviderB
   };
   const seniority = body.seniority === "entry" || body.seniority === "mid" || body.seniority === "senior"
     ? body.seniority : inferSeniority(resume);
+  const profile = normalizeCandidateProfile(await context.readCandidateProfile());
   const resumeSkills = extractSkills(resume);
   const targets = parseTargetTitles(body.targetTitles, body.targetJobTitles);
   const policy = applySearchRankingPolicy([record], {
-    resume, resumeSkills, targets: targets.length ? targets : inferTitles(resumeSkills), seniority, nearby: false,
+    resume, resumeSkills, profile, targets: targets.length ? targets : inferTitles(resumeSkills), seniority, nearby: false,
   }, { titleFairness: true, separateNotRecommended: true, excludeExplicitSeniority: false, limit: 1 });
   const ranked = policy.primary.length ? policy.primary : policy.notRecommended.slice(0, 1);
   const saved = await context.rpc("record_job_search", { p_resume_id: resumeId, p_matches: ranked.map(withoutCandidateEvidence) });

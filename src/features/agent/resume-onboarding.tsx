@@ -18,10 +18,10 @@ type ReviewRecord = { id: string; kind: RecordKind; values: Record<string, strin
 type ProfileFields = Pick<Profile, "full_name" | "contact_email" | "phone" | "portfolio_url" | "github_url" | "linkedin_url" | "preferred_location">;
 const configuredResumeAIProvider = typeof __CFF_AI_PROVIDER__ === "undefined" ? "anthropic" : __CFF_AI_PROVIDER__;
 const recordKeys: Record<RecordKind, { key: string; label: string }[]> = {
-  education: [{ key: "institution", label: "School or institution" }, { key: "program", label: "Degree or program" }, { key: "date_text", label: "Date as shown in résumé" }, { key: "credential_type", label: "Record type" }, { key: "completion_status", label: "Completion status" }, { key: "start", label: "Start year" }, { key: "end", label: "End year" }],
+  education: [{ key: "institution", label: "School or institution" }, { key: "program", label: "Degree or program" }, { key: "degree_level", label: "Degree level" }, { key: "field_of_study", label: "Field of study" }, { key: "enrollment_status", label: "Enrollment status" }, { key: "graduation_date", label: "Graduation date" }, { key: "date_text", label: "Date as shown in résumé" }, { key: "credential_type", label: "Record type" }, { key: "completion_status", label: "Completion status" }, { key: "start", label: "Start year" }, { key: "end", label: "End year" }],
   employment: [{ key: "experience_type", label: "Experience category" }, { key: "employer", label: "Organization or context" }, { key: "title", label: "Role or project title" }, { key: "start", label: "Start" }, { key: "end", label: "End" }, { key: "summary", label: "Résumé description" }, { key: "technologies", label: "Technologies" }],
   certification: [{ key: "name", label: "Certification" }, { key: "issuer", label: "Issuer" }, { key: "date", label: "Date" }],
-  project: [{ key: "name", label: "Project" }, { key: "kind", label: "Project type" }, { key: "description", label: "Description" }, { key: "technologies", label: "Technologies" }, { key: "url", label: "Project URL" }],
+  project: [{ key: "name", label: "Project" }, { key: "kind", label: "Project type" }, { key: "description", label: "Description" }, { key: "technologies", label: "Technologies" }, { key: "capabilities", label: "Engineering capabilities" }, { key: "url", label: "Project URL" }],
 };
 const experienceTypeOptions: { value: ResumeExperienceType; label: string }[] = [
   { value: "employee", label: "Employee" }, { value: "self_employed", label: "Self-employed" },
@@ -34,6 +34,13 @@ function reviewOptions(kind: RecordKind, key: string): { value: string; label: s
   if (kind === "education" && key === "credential_type") return [
     { value: "degree", label: "Degree" }, { value: "certificate", label: "Certificate" },
     { value: "professional_training", label: "Professional training" }, { value: "coursework", label: "Coursework" }, { value: "unknown", label: "Unknown" },
+  ];
+  if (kind === "education" && key === "degree_level") return [
+    { value: "unknown", label: "Unknown" }, { value: "doctoral", label: "Doctoral / PhD" }, { value: "masters", label: "Master’s" },
+    { value: "bachelors", label: "Bachelor’s" }, { value: "associate", label: "Associate" }, { value: "other", label: "Other" },
+  ];
+  if (kind === "education" && key === "enrollment_status") return [
+    { value: "unknown", label: "Unknown" }, { value: "current", label: "Currently enrolled" }, { value: "completed", label: "Completed" }, { value: "not_enrolled", label: "Not currently enrolled" },
   ];
   if (kind === "education" && key === "completion_status") return [
     { value: "completed", label: "Completed" }, { value: "in_progress", label: "In progress" }, { value: "not_stated", label: "Not stated" },
@@ -50,10 +57,10 @@ function recordsFromProposal(proposal: ResumeProfileProposal, profile: Profile |
     return Array.isArray(value) ? value.flatMap((item) => isRecord(item) ? [item] : []) : [];
   };
   const values: Record<RecordKind, Record<string, string>[]> = {
-    education: proposal.education.map(({ institution, program, start, end, dateText, credentialType, completionStatus }) => ({ institution, program, start: start ?? "", end: end ?? "", date_text: dateText ?? "", credential_type: credentialType ?? "unknown", completion_status: completionStatus ?? "not_stated" })),
+    education: proposal.education.map(({ institution, program, start, end, dateText, credentialType, completionStatus, degreeLevel, fieldOfStudy, enrollmentStatus, graduationDate }) => ({ institution, program, start: start ?? "", end: end ?? "", date_text: dateText ?? "", credential_type: credentialType ?? "unknown", completion_status: completionStatus ?? "not_stated", degree_level: degreeLevel ?? "unknown", field_of_study: fieldOfStudy ?? "", enrollment_status: enrollmentStatus ?? "unknown", graduation_date: graduationDate ?? "" })),
     employment: proposal.employment.map(({ employer, title, start, end, summary, experienceType, technologies }) => ({ employer, title, start: start ?? "", end: end ?? "", summary: summary ?? "", experience_type: experienceType ?? "unknown", technologies: (technologies ?? []).join(", ") })),
     certification: proposal.certifications.map(({ name, issuer, date }) => ({ name, issuer: issuer ?? "", date: date ?? "" })),
-    project: proposal.projects.map(({ name, description, technologies, url, kind }) => ({ name, description, technologies: technologies.join(", "), url: url ?? "", kind })),
+    project: proposal.projects.map(({ name, description, technologies, capabilities, url, kind }) => ({ name, description, technologies: technologies.join(", "), capabilities: (capabilities ?? []).join(", "), url: url ?? "", kind })),
   };
   const evidence: Record<RecordKind, string[]> = {
     education: proposal.education.map((item) => item.evidence),
@@ -101,20 +108,22 @@ function makeImportedRecord(record: ReviewRecord): Record<string, Json> {
   if (record.kind === "education") return {
     institution: value.institution ?? "", program: value.program ?? "", start: value.start || null,
     end: value.end || null, date_text: value.date_text || null, credential_type: value.credential_type || "unknown",
-    completion_status: value.completion_status || "not_stated", evidence: record.evidence, verified: false, source: "resume_import",
+    completion_status: value.completion_status || "not_stated", degree_level: value.degree_level || "unknown", field_of_study: value.field_of_study || "",
+    enrollment_status: value.enrollment_status || "unknown", graduation_date: value.graduation_date || null,
+    evidence: record.evidence, verified: false, confirmation_status: "unconfirmed", source: "resume_import",
   };
   if (record.kind === "employment") return {
     organization: value.employer ?? "", title: value.title ?? "", start: value.start || null,
     end: value.end || null, summary: value.summary ?? "", technologies: list(value.technologies ?? ""),
-    experience_type: value.experience_type || "unknown", evidence: record.evidence, verified: false, source: "resume_import",
+    experience_type: value.experience_type || "unknown", evidence: record.evidence, verified: false, confirmation_status: "unconfirmed", source: "resume_import",
   };
   if (record.kind === "certification") return {
     name: value.name ?? "", issuer: value.issuer || null, date: value.date || null,
-    verified: false, source: "resume_import",
+    verified: false, confirmation_status: "unconfirmed", source: "resume_import",
   };
   return {
     name: value.name ?? "", description: value.description ?? "", technologies: list(value.technologies ?? ""),
-    url: value.url || null, kind: value.kind ?? "unknown", verified: false, source: "resume_import",
+    capabilities: list(value.capabilities ?? ""), url: value.url || null, kind: value.kind ?? "unknown", verified: false, confirmation_status: "unconfirmed", source: "resume_import",
   };
 }
 

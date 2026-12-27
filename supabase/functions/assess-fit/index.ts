@@ -2,6 +2,8 @@ import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
 import { isRecord, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 import { candidateFactsOnly } from "../_shared/application-safety.ts";
+import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
+import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 
 const SYSTEM_PROMPT = `You are an AI assistant representing a job candidate. You speak in FIRST PERSON as the candidate.
 
@@ -77,7 +79,7 @@ MY RECOMMENDATION
 Honesty > likability.
 Rejecting bad fits builds trust.`;
 
-Deno.serve(protectedEndpoint("assess-fit", async (body) => {
+Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
   try {
     if (
       !isRecord(body) ||
@@ -87,6 +89,17 @@ Deno.serve(protectedEndpoint("assess-fit", async (body) => {
       return jsonResponse({ error: "Both jobDescription and resume are required" }, 400);
     }
     const { jobDescription, resume } = body;
+    const profile = normalizeCandidateProfile(await context.readCandidateProfile());
+    const eligibility = assessMandatoryEligibility(jobDescription, resume, profile);
+    const eligibilityOutput = eligibility.status === "not_required" ? {} : { eligibilityAssessment: eligibility };
+    if (eligibility.status === "incompatible") {
+      const conflicts = eligibility.conflicts.join("; ");
+      return jsonResponse({
+        assessment: `Confirmed mandatory eligibility conflict: ${conflicts}. This opportunity should not be prepared unless the listing or profile information is corrected.`,
+        verdict: "reject",
+        ...eligibilityOutput,
+      });
+    }
 
     const anthropicApiKey = Deno.env.get("ANTHROPIC_API_KEY");
     if (!anthropicApiKey) {
@@ -146,14 +159,18 @@ Deno.serve(protectedEndpoint("assess-fit", async (body) => {
           : "review";
 
       return jsonResponse({
-        assessment: parsed.assessment.trim(),
-        verdict,
+        assessment: eligibility.status === "unknown"
+          ? `${parsed.assessment.trim()}\n\nMandatory eligibility remains unresolved and requires user review.`
+          : parsed.assessment.trim(),
+        verdict: eligibility.status === "unknown" && verdict === "proceed" ? "review" : verdict,
+        ...eligibilityOutput,
       });
     }
 
     return jsonResponse({
       assessment,
       verdict: "review",
+      ...eligibilityOutput,
     });
   } catch {
     console.error("Fit assessment could not complete");

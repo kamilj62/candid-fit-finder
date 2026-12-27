@@ -94,16 +94,33 @@ describe("bounded résumé extraction correction", () => {
     let diagnostics: unknown;
     const subject = provider([JSON.stringify(baseline), JSON.stringify(focused)]);
     const result = await parseResumeProfile(subject, flattened, { strategy: "section-aware", onDiagnostics: (value) => { diagnostics = value; } });
-    expect(result.proposal.education.map(({ institution, program, start, end, dateText, credentialType, completionStatus }) => ({ institution, program, start, end, dateText, credentialType, completionStatus }))).toEqual([
-      { institution: "Sample Extension", program: "Full Stack Development Certificate", start: null, end: null, dateText: "2024", credentialType: "certificate", completionStatus: "not_stated" },
-      { institution: "Sample University", program: "B.S. Biology", start: null, end: null, dateText: null, credentialType: "degree", completionStatus: "not_stated" },
-      { institution: "Sample Training Institute", program: "AI/ML Engineering Program", start: "2025", end: "2026", dateText: "2025–2026", credentialType: "professional_training", completionStatus: "completed" },
+    expect(result.proposal.education.map(({ institution, program, start, end, dateText, credentialType, completionStatus, degreeLevel, fieldOfStudy, enrollmentStatus, graduationDate }) => ({ institution, program, start, end, dateText, credentialType, completionStatus, degreeLevel, fieldOfStudy, enrollmentStatus, graduationDate }))).toEqual([
+      { institution: "Sample Extension", program: "Full Stack Development Certificate", start: null, end: null, dateText: "2024", credentialType: "certificate", completionStatus: "not_stated", degreeLevel: "unknown", fieldOfStudy: null, enrollmentStatus: "unknown", graduationDate: null },
+      { institution: "Sample University", program: "B.S. Biology", start: null, end: null, dateText: null, credentialType: "degree", completionStatus: "not_stated", degreeLevel: "bachelors", fieldOfStudy: "Biology", enrollmentStatus: "unknown", graduationDate: null },
+      { institution: "Sample Training Institute", program: "AI/ML Engineering Program", start: "2025", end: "2026", dateText: "2025–2026", credentialType: "professional_training", completionStatus: "completed", degreeLevel: "unknown", fieldOfStudy: null, enrollmentStatus: "completed", graduationDate: null },
     ]);
     expect(result.proposal.certifications).toEqual([]);
     expect(result.proposal.education.every((item) => flattened.includes(item.evidence))).toBe(true);
     expect(result.unresolvedCategories).toEqual([]);
     expect(diagnostics).toMatchObject({ educationCoverage: { expectedRecords: 3, sourceSegments: 3, baselineMatchedRecords: 2, focused: true, finalMatchedRecords: 3, unresolved: false } });
     expect(JSON.stringify(diagnostics)).not.toContain("Sample Training Institute");
+  });
+
+  it("extracts degree level, field, and an explicitly stated graduation date without inventing completion dates", async () => {
+    const source = "EDUCATION\nExample University — Bachelor of Science in Computer Science, graduated May 2024\nCommunity College — Associate of Arts in History";
+    const records = extractEducationSourceRecords(source);
+    const baseline = {
+      ...valid, fullName: null, employment: [], projects: [], certifications: [], technicalSkills: [],
+      education: [
+        { institution: "Example University", program: "Bachelor of Science in Computer Science", start: null, end: null, evidence: records[0].text },
+        { institution: "Community College", program: "Associate of Arts in History", start: null, end: null, evidence: records[1].text },
+      ],
+    };
+    const result = await parseResumeProfile(provider([JSON.stringify(baseline)]), source, { strategy: "section-aware" });
+    expect(result.proposal.education.map(({ degreeLevel, fieldOfStudy, enrollmentStatus, graduationDate }) => ({ degreeLevel, fieldOfStudy, enrollmentStatus, graduationDate }))).toEqual([
+      { degreeLevel: "bachelors", fieldOfStudy: "Computer Science", enrollmentStatus: "completed", graduationDate: "May 2024" },
+      { degreeLevel: "associate", fieldOfStudy: "History", enrollmentStatus: "unknown", graduationDate: null },
+    ]);
   });
 
   it("states exact evidence, date, project-category, and untrusted-instruction rules", () => {
@@ -139,8 +156,8 @@ describe("bounded résumé extraction correction", () => {
     expect(sections.map(({ category }) => category)).toContain("education");
     expect(sections.map(({ category }) => category)).toContain("projects");
     expect(extractExplicitEducationRecords(source, sections)).toEqual([
-      { institution: "Example University", program: "BS Biology", start: null, end: null, evidence: "Example University — BS Biology" },
-      { institution: "Sample AI Academy", program: "Applied ML Engineering program", start: null, end: null, evidence: "Sample AI Academy — Applied ML Engineering program." },
+      { institution: "Example University", program: "BS Biology", start: null, end: null, dateText: null, completionStatus: "not_stated", credentialType: "degree", degreeLevel: "bachelors", fieldOfStudy: "Biology", enrollmentStatus: "unknown", graduationDate: null, evidence: "Example University — BS Biology" },
+      { institution: "Sample AI Academy", program: "Applied ML Engineering program", start: null, end: null, dateText: null, completionStatus: "not_stated", credentialType: "professional_training", degreeLevel: "unknown", fieldOfStudy: null, enrollmentStatus: "unknown", graduationDate: null, evidence: "Sample AI Academy — Applied ML Engineering program." },
     ]);
     expect(extractExplicitProjectRecords(source, sections)).toEqual([{
       name: "Vision Helper", description: "Independent project: Vision Helper — computer vision tool built with Python.", technologies: ["Python"], url: null, kind: "independent", evidence: "Independent project: Vision Helper — computer vision tool built with Python.",
@@ -383,12 +400,12 @@ describe("bounded résumé extraction correction", () => {
   });
 
   it("uses exact source evidence for professional training and keeps it out of employment and awarded credentials", async () => {
-    const trainingLine = "Example ML Institute — AI/ML Engineering program completed.";
+    const trainingLine = "Example ML Institute — AI/ML Engineering program completed May 2024.";
     const trainingSource = `PROFESSIONAL TRAINING\n${trainingLine}`;
     const emptyCandidate = { ...valid, fullName: null, education: [], employment: [], projects: [], certifications: [], technicalSkills: [] };
     const subject = provider([JSON.stringify(emptyCandidate)]);
     const result = await parseResumeProfile(subject, trainingSource, { strategy: "section-aware", totalTimeoutMs: 360_000 });
-    expect(result.proposal.education).toEqual([{ institution: "Example ML Institute", program: "AI/ML Engineering program", start: null, end: null, dateText: null, credentialType: "professional_training", completionStatus: "completed", evidence: trainingLine }]);
+    expect(result.proposal.education).toEqual([{ institution: "Example ML Institute", program: "AI/ML Engineering program", start: null, end: null, dateText: "2024", credentialType: "professional_training", completionStatus: "completed", degreeLevel: "unknown", fieldOfStudy: null, enrollmentStatus: "completed", graduationDate: null, evidence: trainingLine }]);
     expect(result.proposal.employment).toEqual([]);
     expect(result.proposal.certifications).toEqual([]);
     expect(subject.generateStructured).toHaveBeenCalledTimes(1);

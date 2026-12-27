@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { extractContactHints, validateResumeProfileProposal, type ResumeProfileProposal } from "@/lib/resume-profile";
 
-const source = "Taylor Example\nEmail: taylor@example.test\nUniversity of Michigan — BS Zoology\nIndependent project: Vision Lab with Python and FastAPI.";
+const source = "Taylor Example\nEmail: taylor@example.test\nUniversity of Michigan — BS Zoology\nIndependent project: Vision Lab with Python and FastAPI. Built an API service.";
 const valid: ResumeProfileProposal = {
   fullName: "Taylor Example", contactEmail: "taylor@example.test", phone: null,
   portfolioUrl: null, githubUrl: null, linkedinUrl: null,
   education: [{ institution: "University of Michigan", program: "BS Zoology", start: null, end: null, evidence: "University of Michigan — BS Zoology" }],
   employment: [], certifications: [],
-  projects: [{ name: "Vision Lab", description: "Independent project: Vision Lab with Python and FastAPI.", technologies: ["Python", "FastAPI"], url: null, kind: "independent", evidence: "Independent project: Vision Lab with Python and FastAPI." }],
+  projects: [{ name: "Vision Lab", description: "Independent project: Vision Lab with Python and FastAPI. Built an API service.", technologies: ["Python", "FastAPI"], capabilities: ["API development"], url: null, kind: "independent", evidence: "Independent project: Vision Lab with Python and FastAPI. Built an API service." }],
   technicalSkills: [{ name: "Python", evidence: "Independent project: Vision Lab with Python and FastAPI." }],
   suggestedJobTitles: ["Junior Python Developer"], experienceLevel: null, experienceLevelEvidence: null,
 };
@@ -40,6 +40,27 @@ describe("résumé profile proposal validation", () => {
       ...valid,
       employment: [{ employer: "Example Labs", title: "Engineer", start: null, end: null, summary: null, evidence: "Independent project: Vision Lab with Python and FastAPI." }],
     }, resumeWithSeparateEmployerMention)).toBeNull();
+  });
+
+  it("validates structured education and engineering capabilities against their own evidence", () => {
+    const structured: ResumeProfileProposal = {
+      ...valid,
+      education: [{ ...valid.education[0], degreeLevel: "bachelors", fieldOfStudy: "Zoology" }],
+      projects: [{ ...valid.projects[0], capabilities: ["API development"] }],
+    };
+    expect(validateResumeProfileProposal(structured, source)).toEqual(structured);
+    expect(validateResumeProfileProposal({
+      ...structured,
+      education: [{ ...structured.education[0], degreeLevel: "doctoral" }],
+    }, source)).toBeNull();
+    expect(validateResumeProfileProposal({
+      ...structured,
+      projects: [{ ...structured.projects[0], capabilities: ["multi-agent orchestration"] }],
+    }, source)).toBeNull();
+    expect(validateResumeProfileProposal({
+      ...structured,
+      projects: [{ ...structured.projects[0], evidence: "Independent project: Vision Lab with Python and FastAPI.", capabilities: ["API development"] }],
+    }, source)).toBeNull();
   });
 
   it("extracts only deterministic contact hints and separates direct links", () => {

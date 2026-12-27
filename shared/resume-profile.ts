@@ -7,6 +7,10 @@ export type ResumeEducation = {
   dateText?: string | null;
   credentialType?: "degree" | "certificate" | "professional_training" | "coursework" | "unknown";
   completionStatus?: "completed" | "in_progress" | "not_stated";
+  degreeLevel?: "doctoral" | "masters" | "bachelors" | "associate" | "other" | "unknown";
+  fieldOfStudy?: string | null;
+  enrollmentStatus?: "current" | "completed" | "not_enrolled" | "unknown";
+  graduationDate?: string | null;
 };
 
 export type ResumeExperienceType = "employee" | "self_employed" | "volunteer" | "independent_project" | "internship" | "contract" | "unknown";
@@ -36,6 +40,7 @@ export type ResumeProject = {
   url: string | null;
   kind: "independent" | "coursework" | "unknown";
   evidence: string;
+  capabilities?: string[];
 };
 
 export type ResumeProfileProposal = {
@@ -74,10 +79,10 @@ export const RESUME_PROFILE_JSON_SCHEMA: Record<string, unknown> = {
     portfolioUrl: nullableString,
     githubUrl: nullableString,
     linkedinUrl: nullableString,
-    education: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["institution", "program", "start", "end", "evidence"], properties: { institution: { type: "string" }, program: { type: "string" }, start: nullableString, end: nullableString, evidence: evidenceString, dateText: nullableString, credentialType: { type: "string", enum: ["degree", "certificate", "professional_training", "coursework", "unknown"] }, completionStatus: { type: "string", enum: ["completed", "in_progress", "not_stated"] } } } },
+    education: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["institution", "program", "start", "end", "evidence"], properties: { institution: { type: "string" }, program: { type: "string" }, start: nullableString, end: nullableString, evidence: evidenceString, dateText: nullableString, credentialType: { type: "string", enum: ["degree", "certificate", "professional_training", "coursework", "unknown"] }, completionStatus: { type: "string", enum: ["completed", "in_progress", "not_stated"] }, degreeLevel: { type: "string", enum: ["doctoral", "masters", "bachelors", "associate", "other", "unknown"] }, fieldOfStudy: nullableString, enrollmentStatus: { type: "string", enum: ["current", "completed", "not_enrolled", "unknown"] }, graduationDate: nullableString } } },
     employment: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["employer", "title", "start", "end", "summary", "evidence"], properties: { employer: { type: "string" }, title: { type: "string" }, start: nullableString, end: nullableString, summary: nullableString, evidence: evidenceString, experienceType: { type: "string", enum: ["employee", "self_employed", "volunteer", "independent_project", "internship", "contract", "unknown"] }, technologies: { type: "array", maxItems: 30, items: { type: "string", maxLength: 80 } } } } },
     certifications: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["name", "issuer", "date", "evidence"], properties: { name: { type: "string" }, issuer: nullableString, date: nullableString, evidence: evidenceString } } },
-    projects: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["name", "description", "technologies", "url", "kind", "evidence"], properties: { name: { type: "string" }, description: { type: "string" }, technologies: { type: "array", maxItems: 30, items: { type: "string" } }, url: nullableString, kind: { type: "string", enum: ["independent", "coursework", "unknown"] }, evidence: evidenceString } } },
+    projects: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["name", "description", "technologies", "url", "kind", "evidence"], properties: { name: { type: "string" }, description: { type: "string" }, technologies: { type: "array", maxItems: 30, items: { type: "string" } }, url: nullableString, kind: { type: "string", enum: ["independent", "coursework", "unknown"] }, evidence: evidenceString, capabilities: { type: "array", maxItems: 20, items: { type: "string", maxLength: 120 } } } } },
     technicalSkills: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["name", "evidence"], properties: { name: { type: "string" }, evidence: evidenceString } } },
     suggestedJobTitles: { type: "array", maxItems: 10, items: { type: "string", maxLength: 120 } },
     experienceLevel: { type: ["string", "null"], enum: ["entry", "mid", "senior", null] },
@@ -130,6 +135,28 @@ function evidenceCoversTechnologies(evidence: unknown, technologies: unknown): b
     typeof technology === "string" && evidence.toLocaleLowerCase().includes(technology.toLocaleLowerCase()));
 }
 
+function evidenceSupportsCapabilities(evidence: unknown, capabilities: unknown): boolean {
+  if (typeof evidence !== "string" || !Array.isArray(capabilities)) return false;
+  const text = evidence.toLocaleLowerCase();
+  const supported = (capability: string): boolean => {
+    const claim = capability.trim().toLocaleLowerCase();
+    if (!claim) return false;
+    if (text.includes(claim)) return true;
+    const actionBefore = (artifact: string) => new RegExp(`\\b(?:built|developed|implemented|created|designed|deployed|shipped|launched|evaluated|tested|orchestrated)\\b[^.!?;]{0,100}\\b(?:${artifact})\\b`, "i").test(evidence);
+    const actionAfter = (artifact: string) => new RegExp(`\\b(?:${artifact})\\b[^.!?;]{0,100}\\b(?:built|developed|implemented|created|designed|deployed|shipped|launched|evaluated|tested|orchestrated)\\b`, "i").test(evidence);
+    if (/^(?:api development|api implementation)$/i.test(claim)) return actionBefore("apis?|rest(?:ful)? endpoints?|api services?") || actionAfter("apis?|rest(?:ful)? endpoints?|api services?");
+    if (/^(?:agent development and orchestration|agent development|agent orchestration)$/i.test(claim)) return actionBefore("agents?|agent workflows?|multi[ -]?agent systems?") || actionAfter("agents?|agent workflows?|multi[ -]?agent systems?");
+    if (/^(?:software testing|automated testing)$/i.test(claim)) return actionBefore("tests?|test suites?|testing") || actionAfter("tests?|test suites?|testing");
+    if (/^(?:model or software evaluation|evaluation workflows?)$/i.test(claim)) return actionBefore("evaluations?|evals?|benchmarks?") || actionAfter("evaluations?|evals?|benchmarks?");
+    if (/^(?:application deployment|cloud deployment)$/i.test(claim)) return actionBefore("applications?|services?|systems?|products?") || actionAfter("applications?|services?|systems?|products?");
+    if (/^(?:product development and delivery|product delivery)$/i.test(claim)) return actionBefore("products?|applications?|platforms?") || actionAfter("products?|applications?|platforms?");
+    if (/^(?:applied ai or machine learning|applied ai|machine learning development)$/i.test(claim)) return actionBefore("(?:ai|machine learning|ml|computer vision|language model)s?") || actionAfter("(?:ai|machine learning|ml|computer vision|language model)s?");
+    if (/^independent software projects?$/i.test(claim)) return /\b(?:independent|personal|side)\s+projects?\b/i.test(evidence);
+    return false;
+  };
+  return capabilities.every((capability) => typeof capability === "string" && capability.length <= 120 && supported(capability));
+}
+
 function strings(value: unknown, maxItems: number, maxLength: number): value is string[] {
   return Array.isArray(value) && value.length <= maxItems && value.every((item) => string(item, maxLength));
 }
@@ -168,12 +195,18 @@ export function validateResumeProfileProposal(value: unknown, resumeText: string
     !string(value.experienceLevelEvidence, 500, true)
   ) return null;
 
-  if (!value.education.every((item) => recordWithOptional(item, keys.education, ["dateText", "credentialType", "completionStatus"]) &&
+  if (!value.education.every((item) => recordWithOptional(item, keys.education, ["dateText", "credentialType", "completionStatus", "degreeLevel", "fieldOfStudy", "enrollmentStatus", "graduationDate"]) &&
     string(item.institution, 180) && string(item.program, 180) &&
     educationDate(item.start) && educationDate(item.end) && sourceEvidence(item.evidence, resumeText) &&
     (item.dateText === undefined || item.dateText === null || educationDate(item.dateText) && evidenceIncludes(item.evidence, item.dateText)) &&
     (item.credentialType === undefined || ["degree", "certificate", "professional_training", "coursework", "unknown"].includes(String(item.credentialType))) &&
     (item.completionStatus === undefined || ["completed", "in_progress", "not_stated"].includes(String(item.completionStatus))) &&
+    (item.degreeLevel === undefined || ["doctoral", "masters", "bachelors", "associate", "other", "unknown"].includes(String(item.degreeLevel))) &&
+    (item.fieldOfStudy === undefined || string(item.fieldOfStudy, 120, true) && evidenceIncludes(item.evidence, item.fieldOfStudy)) &&
+    (item.enrollmentStatus === undefined || ["current", "completed", "not_enrolled", "unknown"].includes(String(item.enrollmentStatus))) &&
+    (item.graduationDate === undefined || item.graduationDate === null || educationDate(item.graduationDate) && evidenceIncludes(item.evidence, item.graduationDate)) &&
+    (item.degreeLevel === undefined || item.degreeLevel === "unknown" || item.degreeLevel === "other" || item.degreeLevel === "doctoral" && /\b(?:ph\s*\.?\s*d\.?|doctorate|doctoral)\b/i.test(item.evidence) || item.degreeLevel === "masters" && /\b(?:master(?:'s)?|m\s*\.?\s*s\.?|m\s*\.?\s*a\.?)\b/i.test(item.evidence) || item.degreeLevel === "bachelors" && /\b(?:bachelor(?:'s)?|b\s*\.?\s*s\.?|b\s*\.?\s*a\.?)\b/i.test(item.evidence) || item.degreeLevel === "associate" && /\b(?:associate(?:'s)?|a\s*\.?\s*a\.?)\b/i.test(item.evidence)) &&
+    (item.enrollmentStatus === undefined || item.enrollmentStatus === "unknown" || item.enrollmentStatus === "current" && /\b(?:currently enrolled|enrolled|pursuing|in progress)\b/i.test(item.evidence) || item.enrollmentStatus === "completed" && /\b(?:completed|graduated|earned|awarded)\b/i.test(item.evidence) || item.enrollmentStatus === "not_enrolled" && /\bnot currently enrolled\b/i.test(item.evidence)) &&
     (item.credentialType === undefined || item.credentialType === "unknown" || item.credentialType === "degree" && /\b(?:b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|a\.?a\.?|ph\.?d\.?|bachelor|master|associate|doctorate|degree)\b/i.test(item.evidence) || item.credentialType === "certificate" && /\bcertificate\b/i.test(item.evidence) || item.credentialType === "professional_training" && /\b(?:training|bootcamp|course|program)\b/i.test(item.evidence) || item.credentialType === "coursework" && /\b(?:coursework|class)\b/i.test(item.evidence)) &&
     (item.completionStatus === undefined || item.completionStatus === "not_stated" || item.completionStatus === "completed" && /\b(?:completed|graduated|earned|awarded)\b/i.test(item.evidence) || item.completionStatus === "in_progress" && /\b(?:in progress|currently enrolled|ongoing|expected to complete)\b/i.test(item.evidence)) &&
     evidenceIncludes(item.evidence, item.institution) && evidenceIncludes(item.evidence, item.program) &&
@@ -205,8 +238,9 @@ export function validateResumeProfileProposal(value: unknown, resumeText: string
     evidenceIncludes(item.evidence, item.name) && evidenceIncludes(item.evidence, item.issuer) && evidenceIncludes(item.evidence, item.date) &&
     resumeText.toLocaleLowerCase().includes(item.name.toLocaleLowerCase()))) return null;
 
-  if (!value.projects.every((item) => record(item, keys.project) &&
+  if (!value.projects.every((item) => recordWithOptional(item, keys.project, ["capabilities"]) &&
     string(item.name, 180) && string(item.description, 800) && strings(item.technologies, 30, 80) &&
+    (item.capabilities === undefined || strings(item.capabilities, 20, 120) && evidenceSupportsCapabilities(item.evidence, item.capabilities)) &&
     safeUrl(item.url, true) && (item.kind === "independent" || item.kind === "coursework" || item.kind === "unknown") &&
     typeof item.evidence === "string" &&
     sourceEvidence(item.evidence, resumeText) &&

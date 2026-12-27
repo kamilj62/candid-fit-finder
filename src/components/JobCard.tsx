@@ -35,9 +35,10 @@ export interface Job {
   capabilityEvidenceMissing?: string[];
   bonusQualificationMatches?: string[];
   bonusCapabilityMatches?: string[];
-  candidateSkillEvidence?: Array<{ skill: string; evidence: string; status: "supported" | "explicitly_absent" }>;
-  candidateCapabilityEvidence?: Array<{ id: string; label: string; evidence: string }>;
-  qualificationEvidenceAssessments?: Array<{ section: "required" | "preferred" | "ambiguous" | "bonus"; qualification: string; status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved"; candidateEvidence: string[] }>;
+  candidateSkillEvidence?: Array<{ skill: string; evidence: string; status: "supported" | "explicitly_absent"; source?: "resume" | "profile" }>;
+  candidateCapabilityEvidence?: Array<{ id: string; label: string; evidence: string; source?: "resume" | "profile" }>;
+  qualificationEvidenceAssessments?: Array<{ section: "required" | "preferred" | "ambiguous" | "bonus"; qualification: string; status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved"; candidateEvidence: Array<string | { source: "resume" | "profile"; evidence: string }> }>;
+  eligibilityAssessment?: { status: "eligible" | "incompatible" | "unknown" | "not_required"; checks: Array<{ kind: string; status: string; requirement: string; evidence: string[]; alternatives?: string[] }>; conflicts: string[]; unresolved: string[] };
   candidateEvidenceCompleteness?: { status: "assessed"; sourceCharacters: number; recognizedSkillCount: number; recognizedCapabilityCount: number; requiredWithoutEvidenceCount: number; confirmedSkillGapCount: number };
   requirementExtractionCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number; descriptionComplete: boolean; unresolvedMandatoryStatements: number };
   evidenceCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number };
@@ -227,6 +228,12 @@ const JobCard = ({
             </div>
           )}
 
+          {job.eligibilityAssessment && job.eligibilityAssessment.status !== "not_required" && <div className="rounded-md border border-border bg-muted/20 p-3">
+            <h4 className="text-sm font-semibold">Mandatory eligibility · {job.eligibilityAssessment.status === "eligible" ? "evidence found" : job.eligibilityAssessment.status === "incompatible" ? "confirmed conflict" : "needs review"}</h4>
+            <ul className="mt-1 space-y-1 text-xs text-muted-foreground">{job.eligibilityAssessment.checks.map((check, index) => <li key={`${check.kind}-${index}`}><span className="font-medium text-foreground">{check.status}</span> · {check.requirement}{check.evidence.length ? ` — ${check.evidence.join("; ")}` : ""}</li>)}</ul>
+            <p className="mt-2 text-[11px] text-muted-foreground">Profile evidence and résumé evidence are assessed separately. Unconfirmed eligibility is sent to review.</p>
+          </div>}
+
           {!!job.uncertainties?.length && (
             <div className="text-sm">
               <h4 className="flex items-center gap-1.5 font-semibold"><CircleHelp className="size-4 text-slate-500" />Unconfirmed requirements</h4>
@@ -246,10 +253,10 @@ const JobCard = ({
           {job.candidateEvidenceCompleteness && <p className="text-xs text-muted-foreground">Résumé evidence review · {job.candidateEvidenceCompleteness.recognizedSkillCount} skills and {job.candidateEvidenceCompleteness.recognizedCapabilityCount} capabilities recognized. Missing résumé evidence is not proof of a qualification gap.</p>}
           {!!job.candidateSkillEvidence?.filter((item) => item.status === "supported").length && (
             <div>
-              <h4 className="text-sm font-semibold">Résumé evidence recognized</h4>
+              <h4 className="text-sm font-semibold">Candidate evidence recognized</h4>
               <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
                 {job.candidateSkillEvidence.filter((item) => item.status === "supported").slice(0, 8).map((item) => (
-                  <li key={`skill-${item.skill}`}><span className="font-medium text-foreground">{item.skill}</span> · “{item.evidence}”</li>
+                  <li key={`skill-${item.source ?? "resume"}-${item.skill}`}><span className="font-medium text-foreground">{item.skill}</span> · {item.source === "profile" ? "Confirmed profile" : "Selected résumé"} · “{item.evidence}”</li>
                 ))}
               </ul>
             </div>
@@ -259,7 +266,7 @@ const JobCard = ({
               <h4 className="text-sm font-semibold">Engineering capability evidence</h4>
               <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
                 {job.candidateCapabilityEvidence.slice(0, 6).map((item) => (
-                  <li key={`capability-${item.id}`}><span className="font-medium text-foreground">{item.label}</span> · “{item.evidence}”</li>
+                  <li key={`capability-${item.source ?? "resume"}-${item.id}`}><span className="font-medium text-foreground">{item.label}</span> · {item.source === "profile" ? "Confirmed profile" : "Selected résumé"} · “{item.evidence}”</li>
                 ))}
               </ul>
             </div>

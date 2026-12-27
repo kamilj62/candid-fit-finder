@@ -15,6 +15,7 @@ let matchStatus: "discovered" | "saved" | "dismissed";
 let storedIds: Map<string, string>;
 let authStatus: number;
 let storedResume: string | null;
+let storedProfile: unknown | null;
 let authUser: unknown;
 let providerBudgetDecision: unknown;
 let providerBudgetRpcFails: boolean;
@@ -56,6 +57,7 @@ beforeEach(() => {
   providerBudgetRpcFails = false;
   jobicySnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000099", records: [] };
   storedResume = null;
+  storedProfile = null;
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
   fetchMock.mockReset().mockImplementation(async (input, init) => {
@@ -70,6 +72,12 @@ beforeEach(() => {
       expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
       expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
       return Response.json(storedResume === null ? [] : [{ resume_text: storedResume }]);
+    }
+    if (url.pathname === "/rest/v1/candidate_profiles") {
+      expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
+      expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+      expect(url.searchParams.get("select")).toBe("education,employment,certifications,projects,technical_skills,eligibility");
+      return Response.json(storedProfile === null ? [] : [storedProfile]);
     }
     const body = JSON.parse(String(init?.body));
     expect(body.p_user_id).toBe(userId);
@@ -252,6 +260,51 @@ describe("search-jobs", () => {
     });
     expect(providerFetch.mock.calls.every(([input]) => new URL(String(input)).hostname !== "jobicy.com")).toBe(true);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/claim_jobicy_snapshot"))).toBe(false);
+  });
+
+  it("returns a successful nearby-only empty state without calling remote providers", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("JOBICY_ENABLED", "true");
+    const response = await post(searchJobs, {
+      resumeText: "Python and React software development.", targetTitles: ["Software Engineer"],
+      searchMode: "nearby", location: "Los Angeles, CA", radiusMiles: 25,
+    });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data).toMatchObject({ jobs: [], meta: { noNearbyProviderEnabled: true } });
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("claim_jobicy_snapshot"))).toBe(false);
+  });
+
+  it("loads only the authenticated owner's confirmed profile projection and keeps profile evidence out of provider queries", async () => {
+    env.set("JOBICY_ENABLED", "false");
+    mockAdzunaCredentials();
+    storedProfile = {
+      user_id: userId,
+      technical_skills: ["Python"],
+      education: [], employment: [], certifications: [],
+      projects: [{ name: "Private Profile Project", description: "Built an agent workflow with model evaluation.", verified: true, kind: "independent" }],
+      eligibility: {},
+      phone: "private-data-must-not-be-selected",
+    };
+    providerFetch.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      expect(url.toString()).not.toContain("Private Profile Project");
+      expect(url.toString()).not.toContain("private-data-must-not-be-selected");
+      return Response.json({ results: [{ ...sampleListing, description: "Required: Python and agent development." }] });
+    });
+    const response = await post(searchJobs, {
+      resumeText: "Python and SQL.", targetTitles: ["Software Engineer"], searchMode: "remote", seniority: "entry",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    const result = allVisibleJobs(data)[0];
+    expect(result.candidateCapabilityEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "agent_development", evidence: expect.stringContaining("Built an agent"), source: "profile" }),
+    ]));
+    const profileRead = fetchMock.mock.calls.find(([input]) => String(input).includes("/rest/v1/candidate_profiles"));
+    expect(profileRead).toBeDefined();
+    expect(String(profileRead?.[0])).not.toContain("phone");
   });
 
   it("queries the US Adzuna API with inferred titles and returns a mapped listing", async () => {
@@ -1257,6 +1310,31 @@ describe("Structured fit assessment responses", () => {
       });
     },
   );
+
+  it("rejects before AI assessment when the authenticated profile confirms a mandatory eligibility conflict", async () => {
+    storedProfile = {
+      education: [], employment: [], certifications: [], projects: [], technical_skills: [],
+      eligibility: { current_enrollment: { status: "contradicted", degree_level: "doctoral", field_of_study: "Economics" } },
+    };
+    const response = await post(assessFit, {
+      ...request,
+      jobDescription: "Required: Applicants must currently be enrolled in a PhD program in Economics.",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ verdict: "reject", eligibilityAssessment: { status: "incompatible" } });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("downgrades a provider proceed verdict to review when authenticated eligibility remains unknown", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    providerFetch.mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: JSON.stringify({ assessment: "Technical fit", verdict: "proceed" }) }] }));
+    const response = await post(assessFit, {
+      ...request,
+      jobDescription: "Required: Applicants must currently be enrolled in a PhD program in Economics.",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ verdict: "review", eligibilityAssessment: { status: "unknown" } });
+  });
 
   it("defaults to review for a missing verdict", async () => {
     mockAssessment(JSON.stringify({

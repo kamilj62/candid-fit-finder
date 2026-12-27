@@ -36,6 +36,8 @@ let handler: Handler;
 let authStatus: number;
 let authUser: unknown;
 let storedResume: string | null;
+let storedProfile: unknown | null;
+let searchJobsPayload: unknown | null;
 let quotaResponse: unknown;
 let persistenceResponse: unknown;
 let persistenceFailure: boolean;
@@ -69,6 +71,8 @@ beforeEach(() => {
   authStatus = 200;
   authUser = { id: userId, role: "authenticated" };
   storedResume = originalResume;
+  storedProfile = null;
+  searchJobsPayload = null;
   quotaResponse = { run_id: runId };
   persistenceResponse = undefined;
   persistenceFailure = false;
@@ -120,6 +124,13 @@ beforeEach(() => {
         );
       }
 
+      if (url.pathname === "/rest/v1/candidate_profiles") {
+        expect(headers.get("authorization")).toBe("Bearer fixture-user-jwt");
+        expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+        expect(url.searchParams.get("select")).toBe("education,employment,certifications,projects,technical_skills,eligibility");
+        return Response.json(storedProfile === null ? [] : [storedProfile]);
+      }
+
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
         const body = JSON.parse(String(init?.body));
 
@@ -161,7 +172,7 @@ beforeEach(() => {
         expect(headers.get("apikey"))
           .toBe("fixture-public-key");
 
-        return Response.json({
+        return Response.json(searchJobsPayload ?? {
           jobs: [],
           meta: { failedQueries: 0 },
         });
@@ -413,6 +424,27 @@ describe("Authenticated agent endpoint", () => {
       draft: { resume: originalResume },
     });
     expect(data.jobs).toHaveLength(2);
+  });
+
+  it("does not let run-agent bypass an authenticated profile eligibility conflict", async () => {
+    storedProfile = {
+      education: [], employment: [], certifications: [], projects: [], technical_skills: [],
+      eligibility: { current_enrollment: { status: "contradicted", degree_level: "doctoral", field_of_study: "Economics" } },
+    };
+    searchJobsPayload = {
+      jobs: [{ ...makeAgentJob(0), description: "Required: Applicants must currently be enrolled in a PhD program in Economics." }],
+      meta: { failedQueries: 0 },
+    };
+
+    const response = await post(request);
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.jobs[0]).toMatchObject({ job: { recommendation: "skip" }, assessment: { verdict: "reject" } });
+    expect(data.jobs[0].eligibilityAssessment).toMatchObject({ status: "incompatible" });
+    expect(toolCalls().map(([input]) => new URL(String(input)).pathname)).toEqual(["/functions/v1/search-jobs"]);
+    const persisted = JSON.parse(String(callsTo("/rest/v1/rpc/persist_agent_result")[0]?.[1]?.body));
+    expect(persisted.p_jobs[0].job.recommendation).toBe("skip");
+    expect(persisted.p_jobs[0].draft).toBeUndefined();
   });
 
   it("persists partial results before returning them", async () => {

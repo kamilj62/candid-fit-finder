@@ -39,19 +39,21 @@ export interface CandidateSkillEvidence {
   skill: string;
   evidence: string;
   status: "supported" | "explicitly_absent";
+  source: "resume" | "profile";
 }
 
 export interface CandidateCapabilityEvidence {
   id: EngineeringCapability;
   label: string;
   evidence: string;
+  source: "resume" | "profile";
 }
 
 export interface QualificationEvidenceAssessment {
   section: "required" | "preferred" | "ambiguous" | "bonus";
   qualification: string;
   status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved";
-  candidateEvidence: string[];
+  candidateEvidence: Array<{ source: "resume" | "profile"; evidence: string }>;
 }
 
 const capabilityDefinitions: Array<{ id: EngineeringCapability; label: string; candidatePattern: RegExp; requirementPattern: RegExp }> = [
@@ -104,7 +106,7 @@ export function extractSkills(text: string): string[] {
     .map((skill) => skill === "node" ? "node.js" : skill);
 }
 
-export function extractSkillEvidence(text: string): CandidateSkillEvidence[] {
+export function extractSkillEvidence(text: string, source: CandidateSkillEvidence["source"] = "resume"): CandidateSkillEvidence[] {
   const bySkill = new Map<string, CandidateSkillEvidence>();
   for (const mention of skillMentions(text)) {
     const sentenceStart = Math.max(text.lastIndexOf("\n", mention.start - 1), text.lastIndexOf(".", mention.start - 1), text.lastIndexOf(";", mention.start - 1)) + 1;
@@ -118,7 +120,7 @@ export function extractSkillEvidence(text: string): CandidateSkillEvidence[] {
     const status = explicitlyAbsent ? "explicitly_absent" : "supported";
     const previous = bySkill.get(mention.skill);
     if (!previous || previous.status === "explicitly_absent" && status === "supported") {
-      bySkill.set(mention.skill, { skill: mention.skill, evidence: sourceExcerpt(text, sentenceStart, sentenceEnd, mention.start, mention.end), status });
+      bySkill.set(mention.skill, { skill: mention.skill, evidence: sourceExcerpt(text, sentenceStart, sentenceEnd, mention.start, mention.end), status, source });
     }
   }
   return [...bySkill.values()];
@@ -323,19 +325,24 @@ export function extractQualifications(description: string) {
   for (const item of clauses) {
     const clause = item.text;
     const illustrative = isIllustrativeStatement(clause);
-    if (illustrative) illustrativeStatements.push(clause);
-    if (item.section === "mandatory" || item.section === "general" && /\b(?:required|must have|mandatory|minimum qualifications|minimum requirements|essential)\b/i.test(clause)) mandatoryStatements.push(clause);
+    if (illustrative) {
+      illustrativeStatements.push(clause);
+      // Examples explain a broader qualification; the listed items are not
+      // separate requirements and should not inflate unresolved counts.
+      continue;
+    }
+    const explicitMandatory = /\b(?:required|must(?:\s+(?:be|have))?|mandatory|minimum qualifications|minimum requirements|essential|need to)\b/i.test(clause);
+    if (item.section === "mandatory" || item.section === "general" && explicitMandatory) mandatoryStatements.push(clause);
     if (item.section === "preferred") preferredStatements.push(clause);
     if (item.section === "bonus") bonusStatements.push(clause);
     if (item.section === "responsibilities") responsibilityStatements.push(clause);
     if (item.section === "technology_context") technologyContextStatements.push(clause);
     const preference = item.section === "preferred" || item.section === "bonus" ||
       /\b(preferred|ideally|a plus|nice.to.have|bonus|desirable|optional|not required)\b/i.test(clause);
-    const requirement = item.section === "mandatory" || /\b(required|must have|mandatory|minimum qualifications|minimum requirements|essential)\b/i.test(clause);
+    const requirement = item.section === "mandatory" || explicitMandatory;
     const groups = skillGroups(clause);
     // Technology-context and responsibility headings describe exposure or work,
-    // not mandatory candidate qualifications. Illustrative technologies are
-    // retained as ambiguous evidence rather than made cumulative requirements.
+    // not mandatory candidate qualifications.
     const classification: "required" | "preferred" | "ambiguous" = preference ? "preferred"
       : requirement && !illustrative ? "required" : "ambiguous";
     if (item.section === "technology_context") {
@@ -386,9 +393,9 @@ export function extractQualifications(description: string) {
   };
 }
 
-export function extractEngineeringCapabilities(candidateText: string, description: string) {
+export function extractEngineeringCapabilities(candidateText: string, description: string, additionalCandidateEvidence: CandidateCapabilityEvidence[] = []) {
   const qualifications = extractQualifications(description);
-  const candidateEvidence = extractCapabilityEvidence(candidateText);
+  const candidateEvidence = [...extractCapabilityEvidence(candidateText), ...additionalCandidateEvidence];
   const candidate = candidateEvidence.map(({ id, label }) => ({ id, label }));
   const substantiveMandatory = qualifications.mandatoryStatements.filter((text) => !isIllustrativeStatement(text));
   const required = capabilityDefinitions.filter((definition) => substantiveMandatory.some((text) => definition.requirementPattern.test(text))).map(({ id, label }) => ({ id, label }));
@@ -412,15 +419,15 @@ function isIllustrativeStatement(text: string): boolean {
 }
 
 function extractCapabilityEvidence(text: string): CandidateCapabilityEvidence[] {
-  const evidence = capabilityDefinitions.flatMap((definition) => {
+  const evidence: CandidateCapabilityEvidence[] = capabilityDefinitions.flatMap((definition) => {
     const match = definition.candidatePattern.exec(text);
     if (match && (hasNegatedAction(text, match.index) ||
       definition.id === "independent_projects" && /\b(?:no|without|lack(?:s|ing)?|not)\b.{0,50}\b(?:independent|personal|side)\s+projects?\b/i.test(text.slice(Math.max(0, match.index - 60), Math.min(text.length, match.index + match[0].length + 40))))) return [];
-    return match ? [{ id: definition.id, label: definition.label, evidence: sourceExcerpt(text, match.index, match.index + match[0].length, match.index, match.index + match[0].length) }] : [];
+    return match ? [{ id: definition.id, label: definition.label, evidence: sourceExcerpt(text, match.index, match.index + match[0].length, match.index, match.index + match[0].length), source: "resume" }] : [];
   });
   for (const project of projectSectionEvidence(text)) {
     if (!evidence.some((item) => item.id === "project_development")) {
-      evidence.push({ id: "project_development", label: "software project development", evidence: project });
+      evidence.push({ id: "project_development", label: "software project development", evidence: project, source: "resume" });
     }
   }
   return evidence;
@@ -521,7 +528,7 @@ function sectionFromHeading(value: string): JobDescriptionSection | null {
   if (/^(?:bonus points?|bonus qualifications?|additional nice to haves?|extra credit|bonus capabilities?)$/.test(heading)) return "bonus";
   if (/^(?:responsibilities|what youll do|what you will do|your responsibilities|the role)$/.test(heading)) return "responsibilities";
   if (/^(?:technologies youll touch|technology stack|tech stack|tools and technologies|technologies|tools|your stack|technology context|tools you will encounter)$/.test(heading)) return "technology_context";
-  if (/^(?:about us|company|benefits|compensation|our offer)$/.test(heading)) return "general";
+  if (/^(?:about us|about the company|company overview|company|benefits|perks and benefits|compensation|our offer|what we offer|why join us|our culture|our mission|the opportunity)$/.test(heading)) return "general";
   return null;
 }
 
@@ -580,6 +587,8 @@ export function extractExperienceRequirements(description: string): ExperienceRe
     for (const clause of clauses) {
       const experiencePattern = /\b(at least\s+|minimum(?: of)?\s+|min\.?\s+)?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\s*\(\s*(\d{1,2})\s*\))?(?:\s*(?:[-–—]|to)\s*(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\s*(\+))?|\s*(\+))?\s+years?\s*(?:of\s+)?(?:(?:relevant|related|professional|work|industry|commercial|engineering|software|hands.on|production|academic|independent|personal|project)\s+)*(?:experience|exp\b|in\b)?/giu;
       for (const match of clause.matchAll(experiencePattern)) {
+        const beforeMatch = clause.slice(0, match.index ?? 0);
+        if (/\b(?:within|past|last|previous)\s+(?:the\s+)?$/i.test(beforeMatch) && /\b(?:graduat|awarded|degree|enrolled|student|candidate)\b/i.test(clause)) continue;
         // Parenthetical numerals are a clarification of the written number.
         const yearToken = match[3] ?? match[2].toLowerCase();
         const years = /^\d+$/.test(yearToken) ? Number(yearToken) : yearWords[yearToken];
@@ -719,7 +728,7 @@ function titlePoints(title: string, targets: string[]): number {
 }
 
 export function scoreFit({
-  title, description, resume, resumeSkills, targets, seniority, workplace, nearby, descriptionIncomplete = false,
+  title, description, resume, resumeSkills, targets, seniority, workplace, nearby, descriptionIncomplete = false, profileEvidence,
 }: {
   title: string;
   description: string;
@@ -730,19 +739,23 @@ export function scoreFit({
   workplace: Workplace;
   nearby: boolean;
   descriptionIncomplete?: boolean;
+  profileEvidence?: { skills: CandidateSkillEvidence[]; capabilities: CandidateCapabilityEvidence[] };
 }) {
-  const candidateEvidence = extractSkillEvidence(resume);
-  const explicitlyAbsentSkills = new Set(candidateEvidence.filter((item) => item.status === "explicitly_absent").map((item) => item.skill));
+  const resumeEvidence = extractSkillEvidence(resume);
+  const candidateEvidence = [...resumeEvidence, ...(profileEvidence?.skills ?? [])];
+  const explicitlyAbsentSkills = new Set(resumeEvidence.filter((item) => item.status === "explicitly_absent").map((item) => item.skill));
   const candidate = new Set(resumeSkills.filter((skill) => !explicitlyAbsentSkills.has(skill)));
   for (const item of candidateEvidence) if (item.status === "supported") candidate.add(item.skill);
   const qualifications = extractQualifications(description);
   const { requiredGroups, preferredGroups, ambiguousGroups, bonusGroups, generalGroups } = qualifications;
-  const capabilities = extractEngineeringCapabilities(resume, description);
+  const capabilities = extractEngineeringCapabilities(resume, description, profileEvidence?.capabilities ?? []);
   const workplaceAssessment = analyzeWorkplace(description, workplace);
   const satisfied = (group: string[]) => group.some((skill) => candidateHasSkill(skill, candidate));
   const ordinaryQualificationSkills = [...new Set([...requiredGroups, ...preferredGroups, ...ambiguousGroups, ...generalGroups].flat())];
   const bonusQualificationSkills = [...new Set(bonusGroups.flat())];
   const matched = ordinaryQualificationSkills.filter((skill) => candidateHasSkill(skill, candidate));
+  const resumeMatched = ordinaryQualificationSkills.filter((skill) => resumeEvidence.some((item) => item.skill === skill && item.status === "supported"));
+  const profileMatched = ordinaryQualificationSkills.filter((skill) => profileEvidence?.skills.some((item) => item.skill === skill && item.status === "supported"));
   const matchedBonusSkills = bonusQualificationSkills.filter((skill) => candidateHasSkill(skill, candidate));
   const missing = requiredGroups.filter((group) => !satisfied(group)).map(displayGroup);
   const confirmedSkillGaps = requiredGroups.filter((group) => !satisfied(group) && group.every((skill) => explicitlyAbsentSkills.has(skill)));
@@ -773,7 +786,8 @@ export function scoreFit({
   const gaps: string[] = [];
   const uncertainties: string[] = [];
   if (titleMatch >= 18) reasons.push("Title aligns with your target roles");
-  if (matched.length) reasons.push(`Résumé mentions ${matched.slice(0, 6).join(", ")}`);
+  if (resumeMatched.length) reasons.push(`Résumé mentions ${resumeMatched.slice(0, 6).join(", ")}`);
+  if (profileMatched.length) reasons.push(`Confirmed profile lists ${profileMatched.slice(0, 6).join(", ")}`);
   if (requiredGroups.length && !missing.length) reasons.push("Résumé evidence satisfies each identified required skill group");
   if (preferredMatches) reasons.push(`Résumé mentions ${preferredMatches} preferred technical skill(s)`);
   if (capabilities.matchedRequired.length) reasons.push(`Résumé shows evidence of ${capabilities.matchedRequired.map((item) => item.label).join(", ")}`);
@@ -861,6 +875,6 @@ function qualificationEvidenceAssessment(
     qualification: displayGroup(group),
     status,
     candidateEvidence: evidence.filter((item) => item.status === "supported" &&
-      group.some((skill) => candidateHasSkill(skill, new Set([item.skill])))).map((item) => item.evidence),
+      group.some((skill) => candidateHasSkill(skill, new Set([item.skill])))).map(({ source, evidence: excerpt }) => ({ source, evidence: excerpt })),
   };
 }

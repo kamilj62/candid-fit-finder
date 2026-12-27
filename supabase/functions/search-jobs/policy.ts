@@ -9,9 +9,12 @@ import {
   analyzeWorkplace,
   extractQualifications,
   type Recommendation,
+  type QualificationEvidenceAssessment,
   type Seniority,
   type Workplace,
 } from "./fit.ts";
+import { assessMandatoryEligibility } from "./eligibility.ts";
+import { emptyCandidateProfile, extractProfileEvidence, type CandidateProfileSnapshot, type ProfileEvidence } from "./profile-evidence.ts";
 
 const recommendationOrder: Record<Recommendation, number> = { apply: 0, maybe: 1, skip: 2 };
 
@@ -32,6 +35,7 @@ export interface SearchPolicyListing {
 export interface SearchPolicyInput {
   resume: string;
   resumeSkills: string[];
+  profile?: CandidateProfileSnapshot;
   targets: string[];
   seniority: Seniority | null;
   nearby: boolean;
@@ -64,12 +68,13 @@ export type RankedSearchListing<T extends SearchPolicyListing = SearchPolicyList
   capabilityEvidenceMissing: string[];
   bonusQualificationMatches: string[];
   bonusCapabilityMatches: string[];
-  candidateSkillEvidence: Array<{ skill: string; evidence: string; status: "supported" | "explicitly_absent" }>;
-  candidateCapabilityEvidence: Array<{ id: string; label: string; evidence: string }>;
-  qualificationEvidenceAssessments: Array<{ section: "required" | "preferred" | "ambiguous" | "bonus"; qualification: string; status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved"; candidateEvidence: string[] }>;
+  candidateSkillEvidence: Array<{ skill: string; evidence: string; status: "supported" | "explicitly_absent"; source: "resume" | "profile" }>;
+  candidateCapabilityEvidence: Array<{ id: string; label: string; evidence: string; source: "resume" | "profile" }>;
+  qualificationEvidenceAssessments: QualificationEvidenceAssessment[];
   candidateEvidenceCompleteness: { status: "assessed"; sourceCharacters: number; recognizedSkillCount: number; recognizedCapabilityCount: number; requiredWithoutEvidenceCount: number; confirmedSkillGapCount: number };
   requirementExtractionCompleteness: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number; descriptionComplete: boolean; unresolvedMandatoryStatements: number };
   workplaceAssessment: ReturnType<typeof analyzeWorkplace>;
+  eligibilityAssessment: ReturnType<typeof assessMandatoryEligibility>;
   evidenceCompleteness: {
     status: "complete" | "partial" | "limited";
     mandatorySignals: number;
@@ -104,19 +109,23 @@ export function applySearchRankingPolicy<T extends SearchPolicyListing>(
   options: SearchPolicyOptions = {},
 ): SearchPolicyResult<T> {
   const limit = Math.max(1, Math.min(120, options.limit ?? 20));
-  const candidateYears = options.parseMinimumExperience === false ? null : extractExplicitProfessionalYears(input.resume);
+  const candidateYears = options.parseMinimumExperience === false ? null
+    : input.profile?.professionalExperience.status === "confirmed" && input.profile.professionalExperience.years !== null
+    ? input.profile.professionalExperience.years
+    : extractExplicitProfessionalYears(input.resume);
+  const profileEvidence = input.profile ? extractProfileEvidence(input.profile) : { skills: [], capabilities: [] };
   const excludedSeniorityListings = options.excludeExplicitSeniority !== false && (input.seniority === "entry" || input.seniority === "mid")
     ? listings.filter((listing) => isSeniorityIncompatible(listing.title, input.seniority))
     : [];
   const excludedIds = new Set(excludedSeniorityListings.map((listing) => listing.externalId));
   const scorableListings = listings.filter((listing) => !excludedIds.has(listing.externalId));
-  const scored = scorableListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false));
+  const scored = scorableListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence));
   const ordered = options.titleFairness ? fairWithinScoreBands(scored) : sortByRecommendationAndScore(scored);
   const notRecommended = ordered.filter((item) => item.recommendation === "skip");
   const primary = options.separateNotRecommended === false
     ? ordered.slice(0, limit)
     : ordered.filter((item) => item.recommendation !== "skip").slice(0, limit);
-  const excludedScored = excludedSeniorityListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false));
+  const excludedScored = excludedSeniorityListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence));
   return {
     primary,
     recommended: primary.filter((item) => item.recommendation === "apply"),
@@ -133,6 +142,7 @@ function scoreListing<T extends SearchPolicyListing>(
   input: SearchPolicyInput,
   candidateYears: number | null,
   parseMinimumExperience: boolean,
+  profileEvidence: ProfileEvidence,
 ): RankedSearchListing<T> {
   const experience = parseMinimumExperience ? extractExperienceRequirements(listing.description) : {
     requiredYears: null, preferredYears: null, bonusYears: null, ambiguousYears: null, records: [],
@@ -161,14 +171,17 @@ function scoreListing<T extends SearchPolicyListing>(
     workplace: listing.workplace,
     nearby: verifiedNearby,
     descriptionIncomplete: listing.descriptionIncomplete,
+    profileEvidence,
   });
-  const professionalRecords = experience.records.filter((record) => record.section === "required" && (record.scope === "professional" || record.scope === "general"));
+  const professionalRecords = experience.records.filter((record) => record.section === "required" && record.scope === "professional");
+  const generalRecords = experience.records.filter((record) => record.section === "required" && record.scope === "general");
   const productionRecords = experience.records.filter((record) => record.section === "required" && record.scope === "production");
   const professionalRequiredYears = professionalRecords.reduce<number | null>((maximum, record) => Math.max(maximum ?? 0, record.years), null);
   const productionRequiredYears = productionRecords.reduce<number | null>((maximum, record) => Math.max(maximum ?? 0, record.years), null);
-  const requiredYears = [professionalRequiredYears, productionRequiredYears].filter((value): value is number => value !== null).reduce<number | null>((maximum, value) => Math.max(maximum ?? 0, value), null);
+  const generalRequiredYears = generalRecords.reduce<number | null>((maximum, record) => Math.max(maximum ?? 0, record.years), null);
+  const requiredYears = [professionalRequiredYears, productionRequiredYears, generalRequiredYears].filter((value): value is number => value !== null).reduce<number | null>((maximum, value) => Math.max(maximum ?? 0, value), null);
   const candidateProductionYears = extractExplicitExperienceYears(input.resume, "production");
-  const hasRequired = professionalRequiredYears !== null || productionRequiredYears !== null;
+  const hasRequired = professionalRequiredYears !== null || productionRequiredYears !== null || generalRequiredYears !== null;
   const hasAmbiguous = experience.ambiguousYears !== null;
   const descriptionSeniority = parseMinimumExperience ? explicitDescriptionSeniority(listing.description) : null;
   const hasUnmappedLevel = parseMinimumExperience && hasUnmappedEmployerLevel(listing.title) && descriptionSeniority === null;
@@ -177,12 +190,15 @@ function scoreListing<T extends SearchPolicyListing>(
   const insufficientProfessional = professionalRequiredYears !== null && candidateYears !== null && professionalRequiredYears > candidateYears;
   const insufficientProduction = productionRequiredYears !== null && candidateProductionYears !== null && productionRequiredYears > candidateProductionYears;
   const insufficient = insufficientProfessional || insufficientProduction;
-  const unknownRequired = (professionalRequiredYears !== null && candidateYears === null) ||
+  const unknownRequired = generalRequiredYears !== null ||
+    (professionalRequiredYears !== null && candidateYears === null) ||
     (productionRequiredYears !== null && candidateProductionYears === null);
   const entryPreferenceConflict = Boolean(input.seniority === "entry" && requiredYears !== null && requiredYears >= 3);
   const remoteWorkplaceConflict = Boolean(input.searchMode === "remote" && workplaceAssessment.conflict);
-  const needsReview = unknownRequired || hasAmbiguous || hasUnmappedLevel;
-  const recommendation: Recommendation = insufficient || explicitDescriptionMismatch || entryPreferenceConflict || remoteWorkplaceConflict ? "skip"
+  const eligibilityAssessment = assessMandatoryEligibility(listing.description, input.resume, input.profile ?? emptyCandidateProfile(), new Date());
+  const needsReview = unknownRequired || hasAmbiguous || hasUnmappedLevel || eligibilityAssessment.status === "unknown";
+  const recommendation: Recommendation = eligibilityAssessment.status === "incompatible" || insufficient || explicitDescriptionMismatch || remoteWorkplaceConflict ? "skip"
+    : eligibilityAssessment.status === "unknown" ? "maybe"
     : needsReview && scored.recommendation === "apply" ? "maybe"
     : scored.recommendation;
   const gaps = [...scored.gaps];
@@ -190,7 +206,7 @@ function scoreListing<T extends SearchPolicyListing>(
   const reasons = [...scored.reasons];
   if (insufficientProfessional) gaps.push(`The listing requires at least ${professionalRequiredYears} years of professional experience; the résumé explicitly states ${candidateYears} years.`);
   if (insufficientProduction) gaps.push(`The listing requires at least ${productionRequiredYears} years of production experience; the résumé explicitly states ${candidateProductionYears} years.`);
-  if (entryPreferenceConflict && !insufficient) gaps.push(`The mandatory ${requiredYears}-year experience requirement conflicts with the selected entry-level search preference; the résumé does not establish the candidate's total professional experience.`);
+  if (entryPreferenceConflict && !insufficient) uncertainties.push(`The ${requiredYears}-year requirement may not align with the entry-level preference; candidate professional duration is not confirmed.`);
   if (explicitDescriptionMismatch) gaps.push(`The description explicitly identifies ${descriptionSeniority}-level role scope, which conflicts with the selected ${input.seniority}-level preference.`);
   if (descriptionSeniority && !explicitDescriptionMismatch && hasUnmappedEmployerLevel(listing.title)) {
     reasons.push(`The description explicitly identifies ${descriptionSeniority}-level role scope; the employer's numeric level was not used as a seniority mapping.`);
@@ -199,6 +215,8 @@ function scoreListing<T extends SearchPolicyListing>(
     }
   }
   if (unknownRequired) uncertainties.push("The listing includes a required professional or production experience duration, but the résumé does not explicitly establish a comparable duration in the same scope.");
+  if (eligibilityAssessment.status === "incompatible") gaps.push(`Confirmed mandatory eligibility conflict: ${eligibilityAssessment.conflicts.join("; ")}`);
+  else if (eligibilityAssessment.status === "unknown") uncertainties.push(`Mandatory eligibility needs review: ${eligibilityAssessment.unresolved.join("; ")}`);
   if (remoteWorkplaceConflict) uncertainties.push("Provider workplace metadata conflicts with explicit hybrid or on-site language; this listing is not treated as remote-eligible in a remote-only search.");
   else if (workplaceAssessment.conflict) uncertainties.push("Provider workplace metadata conflicts with explicit workplace language in the description; remote eligibility is unverified. Nearby eligibility is considered only when distance is independently verified.");
   if (experience.preferredYears !== null) {
@@ -210,8 +228,8 @@ function scoreListing<T extends SearchPolicyListing>(
     uncertainties.push("Listing distance could not be independently verified; confirm the location before relying on the selected radius.");
   }
   const experienceStatus: RankedSearchListing["experienceAssessment"]["status"] = insufficient ? "insufficient"
-    : entryPreferenceConflict ? "entry_preference_conflict"
     : unknownRequired ? "candidate_years_unknown"
+    : entryPreferenceConflict ? "entry_preference_conflict"
     : hasAmbiguous ? "ambiguous"
     : hasRequired ? "compatible"
     : "not_stated";
@@ -252,6 +270,7 @@ function scoreListing<T extends SearchPolicyListing>(
       requirements: experience.records,
     },
     workplaceAssessment: workplaceWithEligibility,
+    eligibilityAssessment,
     requirementExtractionCompleteness: {
       status: requirementStatus,
       mandatorySignals,

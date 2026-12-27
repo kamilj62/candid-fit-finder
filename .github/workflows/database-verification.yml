@@ -133,7 +133,7 @@ jobs:
             --expected-image-id "$(cat "$RUNNER_TEMP/pinned-postgres-image-id")" \
             --container "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
-      - name: Apply and verify all nine application migrations
+      - name: Apply and verify all ten application migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -157,17 +157,22 @@ jobs:
               '20261226000400',
               '20261226000500',
               '20261226000600',
-              '20261226000900'
+              '20261226000900',
+              '20261226001000'
             )")"
-          if [[ "$applied" != "9" ]]; then
-            echo "Expected nine application migrations to be recorded; found ${applied}."
+          if [[ "$applied" != "10" ]]; then
+            echo "Expected ten application migrations to be recorded; found ${applied}."
             exit 1
           fi
-          echo "All nine application migrations are recorded in the isolated database."
+          echo "All ten application migrations are recorded in the isolated database."
 
       - name: Verify the résumé migration preserves existing profiles
         shell: bash
         run: bash scripts/ci/test-resume-migration-compat.sh "supabase_db_${SUPABASE_CI_PROJECT_ID}"
+
+      - name: Verify the eligibility migration preserves existing profiles
+        shell: bash
+        run: bash scripts/ci/test-candidate-eligibility-migration-compat.sh "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
       - name: Run the SQL integration suites
         shell: bash
@@ -179,7 +184,8 @@ jobs:
             supabase/tests/agent_results.sql \
             supabase/tests/agent_concurrency.sql \
             supabase/tests/job_provider_budget.sql \
-            supabase/tests/jobicy_provider.sql >"$log" 2>&1; then
+            supabase/tests/jobicy_provider.sql \
+            supabase/tests/candidate_eligibility.sql >"$log" 2>&1; then
             echo "A SQL integration suite failed; sanitized CLI output follows."
             python3 scripts/ci/print-sanitized-log.py "$log"
             exit 1

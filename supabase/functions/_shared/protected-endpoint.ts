@@ -27,9 +27,10 @@ type AgentContext = {
   };
   rpc: (name: "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
+  readCandidateProfile: () => Promise<unknown | null>;
   markPartial: () => void;
 };
-export type ProviderBudgetContext = Pick<AgentContext, "rpc">;
+export type ProviderBudgetContext = Pick<AgentContext, "rpc" | "readCandidateProfile">;
 type Endpoint = (body: unknown, context: AgentContext) => Promise<Response>;
 
 function cors(origin: string | null): Headers | null {
@@ -236,6 +237,20 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         const row: unknown = Array.isArray(rows) ? rows[0] : null;
         return isRecord(row) && typeof row.resume_text === "string" ? row.resume_text : null;
       };
+      const readCandidateProfile = async (): Promise<unknown | null> => {
+        const query = new URLSearchParams({
+          select: "education,employment,certifications,projects,technical_skills,eligibility",
+          user_id: `eq.${userId}`,
+        });
+        const response = await fetch(`${url}/rest/v1/candidate_profiles?${query}`, {
+          headers: userHeaders,
+          redirect: "error",
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Candidate profile lookup failed");
+        const rows: unknown = await response.json();
+        return Array.isArray(rows) ? rows[0] ?? null : null;
+      };
 
       let finalStatus: RunStatus = "failed";
       let partial = false;
@@ -243,6 +258,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         const response = await endpoint(body, {
           rpc,
           readResume,
+          readCandidateProfile,
           runId: reservation.run_id,
           quota,
           createToolSession: () => ({

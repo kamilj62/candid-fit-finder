@@ -9,6 +9,8 @@ import { createAgentTools } from "./adapters.ts";
 import { runAgent } from "./orchestrator.ts";
 import { PRODUCTION_AGENT_BUDGET } from "./budget.ts";
 import type { AgentRequest } from "./types.ts";
+import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
+import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 
 function parseRequest(body: unknown): AgentRequest | null {
   if (!isRecord(body)) return null;
@@ -93,6 +95,8 @@ Deno.serve(
       }, 400);
     }
 
+    const candidateProfile = normalizeCandidateProfile(await context.readCandidateProfile());
+
     const tools = createAgentTools(
       context.createToolSession(),
     );
@@ -103,6 +107,7 @@ Deno.serve(
       resume,
       tools,
       PRODUCTION_AGENT_BUDGET,
+      (job) => assessMandatoryEligibility(job.description, resume, candidateProfile),
     );
 
     const saved = await context.rpc(

@@ -34,7 +34,7 @@ describe("section-aware requirement understanding (synthetic development cases)"
       bonusStatements: ["Agent evaluation."],
       responsibilityStatements: ["Ship product features."],
       technologyContextStatements: ["Kafka and Kubernetes."],
-      generalStatements: expect.arrayContaining(["Company Overview", "We build tools."]),
+      generalStatements: expect.arrayContaining(["We build tools."]),
     });
   });
 
@@ -159,12 +159,11 @@ describe("section-aware requirement understanding (independent holdout cases)", 
 
     const noKnownYears = { ...candidate, resume: "React, Vue, Python, and projects.", resumeSkills: ["react", "vue", "python"] };
     const policy = applySearchRankingPolicy([listing("phase-a-tubi-years", phrases[1], "remote")], { ...noKnownYears, searchMode: "remote" });
-    expect(policy.notRecommended[0]).toMatchObject({
-      recommendation: "skip",
-      experienceAssessment: { requiredYears: 5, candidateYears: null, status: "entry_preference_conflict" },
+    expect(policy.reviewRequired[0]).toMatchObject({
+      recommendation: "maybe",
+      experienceAssessment: { requiredYears: 5, candidateYears: null, status: "candidate_years_unknown" },
     });
-    expect(policy.notRecommended[0].gaps.join(" ")).toContain("entry-level search preference");
-    expect(policy.notRecommended[0].gaps.join(" ")).not.toContain("explicitly states");
+    expect(policy.reviewRequired[0].uncertainties.join(" ")).toContain("does not explicitly establish a comparable duration");
   });
 
   it("removes remote credit for conflicting workplace metadata and only counts independently verified nearby eligibility", () => {
@@ -193,7 +192,8 @@ describe("section-aware requirement understanding (independent holdout cases)", 
     const qualifications = extractQualifications(description);
     const capabilities = extractEngineeringCapabilities("Built a small AI tool with React and Ollama.", description);
     expect(qualifications.requiredGroups.flat()).not.toContain("llm");
-    expect(qualifications.ambiguousGroups.flat()).toContain("llm");
+    expect(qualifications.ambiguousGroups.flat()).not.toContain("llm");
+    expect(qualifications.illustrativeStatements).toHaveLength(1);
     expect(capabilities.required.map((item) => item.id)).not.toContain("api_development");
     expect(capabilities.required.map((item) => item.id)).not.toContain("applied_ai");
     expect(capabilities.bonus.map((item) => item.id)).toEqual(expect.arrayContaining(["agent_development", "evaluation"]));

@@ -12,10 +12,41 @@ import { messageFor, useAccount, useProfile, useRefreshWorkspace } from "./data"
 import { Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 
 type Profile = Tables<"candidate_profiles">;
-type HistoryEntry = { organization: string; title: string; start: string; end: string; verified: boolean; experience_type: ResumeExperienceType; summary: string; technologies: string; date_text: string; credential_type: string; completion_status: string; evidence: string };
-type CertificationEntry = { name: string; issuer: string; date: string; verified: boolean };
-type ProjectEntry = { name: string; description: string; technologies: string; url: string; kind: "independent" | "coursework" | "unknown"; verified: boolean };
-const blankEntry: HistoryEntry = { organization: "", title: "", start: "", end: "", verified: false, experience_type: "unknown", summary: "", technologies: "", date_text: "", credential_type: "unknown", completion_status: "not_stated", evidence: "" };
+type HistoryEntry = { organization: string; title: string; start: string; end: string; verified: boolean; confirmation_status: ClaimStatus; experience_type: ResumeExperienceType; summary: string; technologies: string; date_text: string; credential_type: string; completion_status: string; evidence: string; degree_level: string; field_of_study: string; enrollment_status: string; graduation_date: string };
+type CertificationEntry = { name: string; issuer: string; date: string; verified: boolean; confirmation_status: ClaimStatus };
+type ProjectEntry = { name: string; description: string; technologies: string; capabilities: string; url: string; kind: "independent" | "coursework" | "unknown"; verified: boolean; confirmation_status: ClaimStatus };
+type ClaimStatus = "unknown" | "unconfirmed" | "confirmed" | "contradicted";
+type ProfileEligibility = {
+  education_history_complete: boolean;
+  current_enrollment: { status: ClaimStatus; degree_level: string; field_of_study: string };
+  recent_graduate: { status: ClaimStatus; degree_level: string; field_of_study: string; graduation_date: string };
+  professional_experience_years: { status: ClaimStatus; years: string };
+};
+const blankEntry: HistoryEntry = { organization: "", title: "", start: "", end: "", verified: false, confirmation_status: "unconfirmed", experience_type: "unknown", summary: "", technologies: "", date_text: "", credential_type: "unknown", completion_status: "not_stated", evidence: "", degree_level: "unknown", field_of_study: "", enrollment_status: "unknown", graduation_date: "" };
+const blankEligibility: ProfileEligibility = { education_history_complete: false, current_enrollment: { status: "unknown", degree_level: "unknown", field_of_study: "" }, recent_graduate: { status: "unknown", degree_level: "unknown", field_of_study: "", graduation_date: "" }, professional_experience_years: { status: "unknown", years: "" } };
+
+function profileEligibility(value?: Json): ProfileEligibility {
+  if (!isRecord(value)) return { ...blankEligibility, current_enrollment: { ...blankEligibility.current_enrollment }, recent_graduate: { ...blankEligibility.recent_graduate }, professional_experience_years: { ...blankEligibility.professional_experience_years } };
+  const readClaim = (key: "current_enrollment" | "recent_graduate" | "professional_experience_years") => {
+    const item: Record<string, unknown> = isRecord(value[key]) ? value[key] : {};
+    const status: ClaimStatus = item.status === "confirmed" || item.status === "contradicted" || item.status === "unconfirmed" ? item.status : "unknown";
+    return { item, status };
+  };
+  const current = readClaim("current_enrollment");
+  const graduate = readClaim("recent_graduate");
+  const experience = readClaim("professional_experience_years");
+  return {
+    education_history_complete: value.education_history_complete === true,
+    current_enrollment: { status: current.status, degree_level: typeof current.item.degree_level === "string" ? current.item.degree_level : "unknown", field_of_study: typeof current.item.field_of_study === "string" ? current.item.field_of_study : "" },
+    recent_graduate: { status: graduate.status, degree_level: typeof graduate.item.degree_level === "string" ? graduate.item.degree_level : "unknown", field_of_study: typeof graduate.item.field_of_study === "string" ? graduate.item.field_of_study : "", graduation_date: typeof graduate.item.graduation_date === "string" ? graduate.item.graduation_date : "" },
+    professional_experience_years: { status: experience.status, years: typeof experience.item.years === "number" ? String(experience.item.years) : "" },
+  };
+}
+
+function recordConfirmation(value: unknown, legacyVerified: unknown): ClaimStatus {
+  return value === "unknown" || value === "unconfirmed" || value === "confirmed" || value === "contradicted"
+    ? value : legacyVerified === true ? "confirmed" : "unconfirmed";
+}
 
 function history(value?: Json): HistoryEntry[] {
   if (!Array.isArray(value)) return [];
@@ -28,7 +59,8 @@ function history(value?: Json): HistoryEntry[] {
     return [{
       ...blankEntry,
       organization, title, start: typeof entry.start === "string" ? entry.start : "",
-      end: typeof entry.end === "string" ? entry.end : "", verified: entry.verified === true,
+      end: typeof entry.end === "string" ? entry.end : "", verified: recordConfirmation(entry.confirmation_status, entry.verified) === "confirmed",
+      confirmation_status: recordConfirmation(entry.confirmation_status, entry.verified),
       experience_type: rawType === "employee" || rawType === "self_employed" || rawType === "volunteer" || rawType === "independent_project" || rawType === "internship" || rawType === "contract" ? rawType : "unknown",
       summary: typeof entry.summary === "string" ? entry.summary : "",
       technologies: Array.isArray(entry.technologies) ? entry.technologies.filter((item): item is string => typeof item === "string").join(", ") : "",
@@ -36,6 +68,10 @@ function history(value?: Json): HistoryEntry[] {
       credential_type: typeof entry.credential_type === "string" ? entry.credential_type : typeof entry.credentialType === "string" ? entry.credentialType : "unknown",
       completion_status: typeof entry.completion_status === "string" ? entry.completion_status : typeof entry.completionStatus === "string" ? entry.completionStatus : "not_stated",
       evidence: typeof entry.evidence === "string" ? entry.evidence : "",
+      degree_level: typeof entry.degree_level === "string" ? entry.degree_level : typeof entry.degreeLevel === "string" ? entry.degreeLevel : "unknown",
+      field_of_study: typeof entry.field_of_study === "string" ? entry.field_of_study : typeof entry.fieldOfStudy === "string" ? entry.fieldOfStudy : "",
+      enrollment_status: typeof entry.enrollment_status === "string" ? entry.enrollment_status : typeof entry.enrollmentStatus === "string" ? entry.enrollmentStatus : "unknown",
+      graduation_date: typeof entry.graduation_date === "string" ? entry.graduation_date : typeof entry.graduationDate === "string" ? entry.graduationDate : "",
     }];
   });
 }
@@ -44,7 +80,8 @@ function certifications(value?: Json): CertificationEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry: unknown) => {
     if (!isRecord(entry) || typeof entry.name !== "string") return [];
-    return [{ name: entry.name, issuer: typeof entry.issuer === "string" ? entry.issuer : "", date: typeof entry.date === "string" ? entry.date : "", verified: entry.verified === true }];
+    const confirmation_status = recordConfirmation(entry.confirmation_status, entry.verified);
+    return [{ name: entry.name, issuer: typeof entry.issuer === "string" ? entry.issuer : "", date: typeof entry.date === "string" ? entry.date : "", verified: confirmation_status === "confirmed", confirmation_status }];
   });
 }
 
@@ -52,13 +89,15 @@ function projects(value?: Json): ProjectEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry: unknown) => {
     if (!isRecord(entry) || typeof entry.name !== "string") return [];
+    const confirmation_status = recordConfirmation(entry.confirmation_status, entry.verified);
     return [{
       name: entry.name,
       description: typeof entry.description === "string" ? entry.description : "",
       technologies: Array.isArray(entry.technologies) ? entry.technologies.filter((item): item is string => typeof item === "string").join(", ") : "",
+      capabilities: Array.isArray(entry.capabilities) ? entry.capabilities.filter((item): item is string => typeof item === "string").join(", ") : "",
       url: typeof entry.url === "string" ? entry.url : "",
       kind: entry.kind === "independent" || entry.kind === "coursework" ? entry.kind : "unknown",
-      verified: entry.verified === true,
+      verified: confirmation_status === "confirmed", confirmation_status,
     }];
   });
 }
@@ -70,7 +109,7 @@ function HistoryEditor({ kind, entries, onChange }: {
 }) {
   function update(index: number, patch: Partial<HistoryEntry>) {
     onChange(entries.map((entry, position) => position === index
-      ? { ...entry, ...patch, verified: patch.verified ?? false }
+      ? { ...entry, ...patch, confirmation_status: patch.confirmation_status ?? "unconfirmed", verified: patch.confirmation_status === "confirmed" }
       : entry));
   }
 
@@ -88,6 +127,12 @@ function HistoryEditor({ kind, entries, onChange }: {
               <Input required maxLength={180} value={entry.title} onChange={(e) => update(index, { title: e.target.value })} />
             </Field>
             {kind === "Experience" && <Field label="Experience category"><select className={selectClass} value={entry.experience_type} onChange={(event) => update(index, { experience_type: event.target.value as ResumeExperienceType })}><option value="employee">Employee</option><option value="self_employed">Self-employed</option><option value="volunteer">Volunteer</option><option value="independent_project">Independent project</option><option value="internship">Internship</option><option value="contract">Contract</option><option value="unknown">Unknown</option></select></Field>}
+            {kind === "Education" && <>
+              <Field label="Degree level"><select className={selectClass} value={entry.degree_level} onChange={(event) => update(index, { degree_level: event.target.value })}><option value="unknown">Unspecified</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
+              <Field label="Field of study"><Input maxLength={120} value={entry.field_of_study} onChange={(event) => update(index, { field_of_study: event.target.value })} /></Field>
+              <Field label="Enrollment status"><select className={selectClass} value={entry.enrollment_status} onChange={(event) => update(index, { enrollment_status: event.target.value })}><option value="unknown">Not confirmed</option><option value="current">Currently enrolled</option><option value="completed">Completed</option><option value="not_enrolled">Not currently enrolled</option></select></Field>
+              <Field label="Graduation date (if known)"><Input placeholder="YYYY or YYYY-MM-DD" value={entry.graduation_date} onChange={(event) => update(index, { graduation_date: event.target.value })} /></Field>
+            </>}
             <Field label="Start"><Input type="text" maxLength={80} value={entry.start} onChange={(e) => update(index, { start: e.target.value })} /></Field>
             <Field label="End"><Input type="text" maxLength={80} value={entry.end} onChange={(e) => update(index, { end: e.target.value })} /></Field>
             {kind === "Education" ? <>
@@ -100,10 +145,7 @@ function HistoryEditor({ kind, entries, onChange }: {
             </>}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={entry.verified} onChange={(e) => update(index, { verified: e.target.checked })} />
-              I verified these details
-            </label>
+            <label className="flex items-center gap-2 text-sm">Information status<select className={selectClass} value={entry.confirmation_status} onChange={(event) => update(index, { confirmation_status: event.target.value as ClaimStatus })}><option value="unknown">Unknown</option><option value="unconfirmed">Needs confirmation</option><option value="confirmed">I confirm this information</option><option value="contradicted">I confirm this is inaccurate</option></select></label>
             <Button type="button" variant="ghost" size="sm" onClick={() => onChange(entries.filter((_, i) => i !== index))}>Remove</Button>
           </div>
         </fieldset>
@@ -142,6 +184,7 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
   const [employment, setEmployment] = useState(() => history(profile?.employment));
   const [certificationRecords, setCertificationRecords] = useState(() => certifications(profile?.certifications));
   const [projectRecords, setProjectRecords] = useState(() => projects(profile?.projects));
+  const [eligibility, setEligibility] = useState(() => profileEligibility(profile?.eligibility));
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((old) => ({ ...old, [key]: value }));
 
   const input = (key: keyof typeof form, label: string, type = "text", limits?: { min: number; max: number }) => (
@@ -155,8 +198,14 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
     event.preventDefault();
     const minimum_salary = form.minimum_salary ? Number(form.minimum_salary) : null;
     const maximum_salary = form.maximum_salary ? Number(form.maximum_salary) : null;
+    const professionalYears = eligibility.professional_experience_years.years === "" ? null : Number(eligibility.professional_experience_years.years);
     if (minimum_salary !== null && maximum_salary !== null && minimum_salary > maximum_salary) {
       toast({ variant: "destructive", title: "Minimum salary must be at or below the maximum" });
+      return;
+    }
+    if (eligibility.professional_experience_years.status === "confirmed" &&
+      (professionalYears === null || !Number.isFinite(professionalYears) || professionalYears < 0 || professionalYears > 60)) {
+      toast({ variant: "destructive", title: "Enter confirmed professional experience between 0 and 60 years" });
       return;
     }
 
@@ -165,9 +214,14 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
       const list = (value: string) => [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
       const { error } = await supabase.from("candidate_profiles").upsert({
         ...form, user_id: user.id,
-        education: education.map((entry) => ({ institution: entry.organization, program: entry.title, start: entry.start || null, end: entry.end || null, date_text: entry.date_text || null, credential_type: entry.credential_type, completion_status: entry.completion_status, evidence: entry.evidence, verified: entry.verified })),
-        employment: employment.map((entry) => ({ organization: entry.organization, title: entry.title, start: entry.start || null, end: entry.end || null, summary: entry.summary, technologies: list(entry.technologies), experience_type: entry.experience_type, evidence: entry.evidence, verified: entry.verified })),
-        certifications: certificationRecords, projects: projectRecords, minimum_salary, maximum_salary,
+        education: education.map((entry) => ({ institution: entry.organization, program: entry.title, start: entry.start || null, end: entry.end || null, date_text: entry.date_text || null, credential_type: entry.credential_type, completion_status: entry.completion_status, degree_level: entry.degree_level, field_of_study: entry.field_of_study.trim(), enrollment_status: entry.enrollment_status, graduation_date: entry.graduation_date || null, evidence: entry.evidence, verified: entry.confirmation_status === "confirmed", confirmation_status: entry.confirmation_status })),
+        employment: employment.map((entry) => ({ organization: entry.organization, title: entry.title, start: entry.start || null, end: entry.end || null, summary: entry.summary, technologies: list(entry.technologies), experience_type: entry.experience_type, evidence: entry.evidence, verified: entry.confirmation_status === "confirmed", confirmation_status: entry.confirmation_status })),
+        certifications: certificationRecords, projects: projectRecords.map((entry) => ({ ...entry, technologies: list(entry.technologies), capabilities: list(entry.capabilities) })), eligibility: {
+          education_history_complete: eligibility.education_history_complete,
+          current_enrollment: { ...eligibility.current_enrollment, field_of_study: eligibility.current_enrollment.field_of_study.trim() },
+          recent_graduate: { ...eligibility.recent_graduate, field_of_study: eligibility.recent_graduate.field_of_study.trim(), graduation_date: eligibility.recent_graduate.graduation_date || null },
+          professional_experience_years: { status: eligibility.professional_experience_years.status, years: professionalYears },
+        }, minimum_salary, maximum_salary,
         preferred_titles: list(form.preferred_titles), technical_skills: list(form.technical_skills),
         experience_level: form.experience_level || null,
         max_commute_minutes: form.max_commute_minutes ? Number(form.max_commute_minutes) : null,
@@ -181,6 +235,18 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  function updateCertification(index: number, patch: Partial<CertificationEntry>) {
+    setCertificationRecords((old) => old.map((item, position) => position === index
+      ? { ...item, ...patch, confirmation_status: patch.confirmation_status ?? "unconfirmed", verified: patch.confirmation_status === "confirmed" }
+      : item));
+  }
+
+  function updateProject(index: number, patch: Partial<ProjectEntry>) {
+    setProjectRecords((old) => old.map((item, position) => position === index
+      ? { ...item, ...patch, confirmation_status: patch.confirmation_status ?? "unconfirmed", verified: patch.confirmation_status === "confirmed" }
+      : item));
   }
 
   return (
@@ -202,15 +268,29 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Panel title="Certifications">
           <p className="text-sm text-muted-foreground">Only include credentials you have actually been awarded. Coursework belongs under education or projects.</p>
-          {certificationRecords.map((entry, index) => <fieldset key={index} className="space-y-3 rounded-md border p-3"><legend className="px-1 text-xs text-muted-foreground">Certification {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={entry.name} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, name: event.target.value, verified: false } : item))} /></Field><Field label="Issuer"><Input value={entry.issuer} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, issuer: event.target.value, verified: false } : item))} /></Field><Field label="Date"><Input value={entry.date} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, date: event.target.value, verified: false } : item))} /></Field></div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.verified} onChange={(event) => setCertificationRecords((old) => old.map((item, position) => position === index ? { ...item, verified: event.target.checked } : item))} />I verified this credential</label><Button type="button" variant="ghost" size="sm" onClick={() => setCertificationRecords((old) => old.filter((_, position) => position !== index))}>Remove</Button></fieldset>)}
-          <Button type="button" variant="outline" size="sm" onClick={() => setCertificationRecords((old) => [...old, { name: "", issuer: "", date: "", verified: false }])}>Add certification</Button>
+          {certificationRecords.map((entry, index) => <fieldset key={index} className="space-y-3 rounded-md border p-3"><legend className="px-1 text-xs text-muted-foreground">Certification {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={entry.name} onChange={(event) => updateCertification(index, { name: event.target.value })} /></Field><Field label="Issuer"><Input value={entry.issuer} onChange={(event) => updateCertification(index, { issuer: event.target.value })} /></Field><Field label="Date"><Input value={entry.date} onChange={(event) => updateCertification(index, { date: event.target.value })} /></Field><Field label="Information status"><select className={selectClass} value={entry.confirmation_status} onChange={(event) => updateCertification(index, { confirmation_status: event.target.value as ClaimStatus })}><option value="unknown">Unknown</option><option value="unconfirmed">Needs confirmation</option><option value="confirmed">I confirm this credential</option><option value="contradicted">I confirm this is inaccurate</option></select></Field></div><Button type="button" variant="ghost" size="sm" onClick={() => setCertificationRecords((old) => old.filter((_, position) => position !== index))}>Remove</Button></fieldset>)}
+          <Button type="button" variant="outline" size="sm" onClick={() => setCertificationRecords((old) => [...old, { name: "", issuer: "", date: "", verified: false, confirmation_status: "unconfirmed" }])}>Add certification</Button>
         </Panel>
         <Panel title="Projects">
           <p className="text-sm text-muted-foreground">Keep independent projects and coursework separate from paid employment.</p>
-          {projectRecords.map((entry, index) => <fieldset key={index} className="space-y-3 rounded-md border p-3"><legend className="px-1 text-xs text-muted-foreground">Project {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={entry.name} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, name: event.target.value, verified: false } : item))} /></Field><Field label="Project type"><select className={selectClass} value={entry.kind} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, kind: event.target.value as ProjectEntry["kind"], verified: false } : item))}><option value="independent">Independent project</option><option value="coursework">Coursework</option><option value="unknown">Unspecified</option></select></Field><Field label="Technologies"><Input value={entry.technologies} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, technologies: event.target.value, verified: false } : item))} /></Field><Field label="Project URL"><Input type="url" value={entry.url} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, url: event.target.value, verified: false } : item))} /></Field></div><Field label="Description"><Textarea maxLength={2000} value={entry.description} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, description: event.target.value, verified: false } : item))} /></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.verified} onChange={(event) => setProjectRecords((old) => old.map((item, position) => position === index ? { ...item, verified: event.target.checked } : item))} />I verified these details</label><Button type="button" variant="ghost" size="sm" onClick={() => setProjectRecords((old) => old.filter((_, position) => position !== index))}>Remove</Button></fieldset>)}
-          <Button type="button" variant="outline" size="sm" onClick={() => setProjectRecords((old) => [...old, { name: "", description: "", technologies: "", url: "", kind: "unknown", verified: false }])}>Add project</Button>
+          {projectRecords.map((entry, index) => <fieldset key={index} className="space-y-3 rounded-md border p-3"><legend className="px-1 text-xs text-muted-foreground">Project {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={entry.name} onChange={(event) => updateProject(index, { name: event.target.value })} /></Field><Field label="Project type"><select className={selectClass} value={entry.kind} onChange={(event) => updateProject(index, { kind: event.target.value as ProjectEntry["kind"] })}><option value="independent">Independent project</option><option value="coursework">Coursework</option><option value="unknown">Unspecified</option></select></Field><Field label="Technologies"><Input value={entry.technologies} onChange={(event) => updateProject(index, { technologies: event.target.value })} /></Field><Field label="Engineering capabilities"><Input placeholder="API development, agent orchestration…" value={entry.capabilities} onChange={(event) => updateProject(index, { capabilities: event.target.value })} /></Field><Field label="Project URL"><Input type="url" value={entry.url} onChange={(event) => updateProject(index, { url: event.target.value })} /></Field></div><Field label="Description"><Textarea maxLength={2000} value={entry.description} onChange={(event) => updateProject(index, { description: event.target.value })} /></Field><label className="flex items-center gap-2 text-sm">Information status<select className={selectClass} value={entry.confirmation_status} onChange={(event) => updateProject(index, { confirmation_status: event.target.value as ClaimStatus })}><option value="unknown">Unknown</option><option value="unconfirmed">Needs confirmation</option><option value="confirmed">I confirm this project</option><option value="contradicted">I confirm this is inaccurate</option></select></label><Button type="button" variant="ghost" size="sm" onClick={() => setProjectRecords((old) => old.filter((_, position) => position !== index))}>Remove</Button></fieldset>)}
+          <Button type="button" variant="outline" size="sm" onClick={() => setProjectRecords((old) => [...old, { name: "", description: "", technologies: "", capabilities: "", url: "", kind: "unknown", verified: false, confirmation_status: "unconfirmed" }])}>Add project</Button>
         </Panel>
       </div>
+      <Panel title="Eligibility details">
+        <p className="text-sm text-muted-foreground">Only confirmed declarations are used to assess eligibility. Unknown or unconfirmed information sends a listing to review. These details stay in your private profile.</p>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={eligibility.education_history_complete} onChange={(event) => setEligibility((old) => ({ ...old, education_history_complete: event.target.checked }))} />I have listed all completed degrees in my education history</label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Current enrollment declaration"><select className={selectClass} value={eligibility.current_enrollment.status} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, status: event.target.value as ClaimStatus } }))}><option value="unknown">Unknown / not stated</option><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed enrolled</option><option value="contradicted">Confirmed not currently enrolled</option></select></Field>
+          <Field label="Current degree level"><select className={selectClass} value={eligibility.current_enrollment.degree_level} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, degree_level: event.target.value, status: old.current_enrollment.status === "confirmed" || old.current_enrollment.status === "contradicted" ? "unconfirmed" : old.current_enrollment.status } }))}><option value="unknown">Unspecified</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
+          <Field label="Current field of study"><Input maxLength={120} value={eligibility.current_enrollment.field_of_study} onChange={(event) => setEligibility((old) => ({ ...old, current_enrollment: { ...old.current_enrollment, field_of_study: event.target.value, status: old.current_enrollment.status === "confirmed" || old.current_enrollment.status === "contradicted" ? "unconfirmed" : old.current_enrollment.status } }))} /></Field>
+          <Field label="Recent graduate declaration"><select className={selectClass} value={eligibility.recent_graduate.status} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, status: event.target.value as ClaimStatus } }))}><option value="unknown">Unknown / not stated</option><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed recent graduate</option><option value="contradicted">Confirmed not recently graduated</option></select></Field>
+          <Field label="Recently completed degree level"><select className={selectClass} value={eligibility.recent_graduate.degree_level} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, degree_level: event.target.value, status: old.recent_graduate.status === "confirmed" || old.recent_graduate.status === "contradicted" ? "unconfirmed" : old.recent_graduate.status } }))}><option value="unknown">Unspecified</option><option value="doctoral">Doctoral / PhD</option><option value="masters">Master’s</option><option value="bachelors">Bachelor’s</option><option value="associate">Associate</option><option value="other">Other</option></select></Field>
+          <Field label="Graduation date"><Input type="date" value={eligibility.recent_graduate.graduation_date} onChange={(event) => setEligibility((old) => ({ ...old, recent_graduate: { ...old.recent_graduate, graduation_date: event.target.value, status: old.recent_graduate.status === "confirmed" ? "unconfirmed" : old.recent_graduate.status } }))} /></Field>
+          <Field label="Professional experience duration status"><select className={selectClass} value={eligibility.professional_experience_years.status} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { ...old.professional_experience_years, status: event.target.value as ClaimStatus } }))}><option value="unknown">Unknown / not stated</option><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed years</option><option value="contradicted">Explicitly contradicted</option></select></Field>
+          <Field label="Confirmed professional years"><Input type="number" min={0} max={60} step={0.5} value={eligibility.professional_experience_years.years} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { years: event.target.value, status: old.professional_experience_years.status === "confirmed" ? "unconfirmed" : old.professional_experience_years.status } }))} /></Field>
+        </div>
+      </Panel>
       <Panel title="Job preferences">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {input("technical_skills", "Technical skills (comma-separated)")}

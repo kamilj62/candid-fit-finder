@@ -340,7 +340,7 @@ function educationFragmentBoundaries(fragment: string): number[] {
   for (const match of fragment.matchAll(/[;•▪‣]\s*(?=[A-Z])/g)) boundaries.push((match.index ?? 0) + match[0].length);
   for (const match of fragment.matchAll(/\b(?:completed|graduated|earned)\b/gi)) {
     const end = (match.index ?? 0) + match[0].length;
-    if (/^\s+[A-Z]/.test(fragment.slice(end))) boundaries.push(end);
+    if (/^\s+(?:(?:[A-Z][A-Za-z'’&.-]*)\s+){0,5}(?:University|College|Institute|School|Extension|Academy)\b/.test(fragment.slice(end))) boundaries.push(end);
   }
   for (const match of fragment.matchAll(/\b(?:19|20)\d{2}\b/g)) {
     const end = (match.index ?? 0) + match[0].length;
@@ -357,7 +357,9 @@ export function extractEducationSourceRecords(text: string, sections = detectRes
   const signal = /\b(?:university|college|school|institute|extension|academy|certificate|program|degree|bachelor|master|doctorate|ph\.?d|b\.?s\.?|m\.?s\.?|training|bootcamp|coursework)\b/i;
   for (const [sectionIndex, section] of sections.entries()) {
     if (section.category !== "education" && section.category !== "training") continue;
-    for (const rawLine of section.text.split(/\r?\n/)) {
+    const sectionLines = section.text.split(/\r?\n/);
+    for (let lineIndex = 0; lineIndex < sectionLines.length; lineIndex += 1) {
+      const rawLine = sectionLines[lineIndex];
       let line = rawLine.trim();
       if (!line || /^\d+\s*\/\s*\d+$/.test(line)) continue;
       line = line.replace(/^[•▪‣*-]+\s*/, "");
@@ -366,7 +368,20 @@ export function extractEducationSourceRecords(text: string, sections = detectRes
       let lineStart = text.indexOf(line, searchFrom);
       if (lineStart < 0) lineStart = text.toLocaleLowerCase().indexOf(line.toLocaleLowerCase(), searchFrom);
       if (lineStart < 0) continue;
-      searchFrom = lineStart + line.length;
+      let lineEnd = lineStart + line.length;
+      // PDF extraction can place an explicit graduation line immediately below
+      // its degree. Join only that labeled adjacent line into the same exact
+      // source span; unrelated dates and completion labels stay independent.
+      const nextLine = sectionLines[lineIndex + 1]?.trim() ?? "";
+      if (/\b(?:graduat(?:ed|ion)(?:\s+date)?|degree\s+awarded)\b/i.test(nextLine)) {
+        const nextStart = text.indexOf(nextLine, lineEnd);
+        if (nextStart >= lineEnd && nextStart - lineEnd <= 16) {
+          lineEnd = nextStart + nextLine.length;
+          lineIndex += 1;
+        }
+      }
+      line = text.slice(lineStart, lineEnd);
+      searchFrom = lineEnd;
       let localStart = 0;
       for (const boundary of [...educationFragmentBoundaries(line), line.length]) {
         const raw = line.slice(localStart, boundary);
@@ -389,22 +404,40 @@ export function extractEducationSourceRecords(text: string, sections = detectRes
   return records.slice(0, 20);
 }
 
-function educationMetadata(source: string, sectionCategory: EducationSourceRecord["category"]) {
+function educationMetadata(source: string, sectionCategory: EducationSourceRecord["category"], program: string) {
   const dateRange = source.match(/\b((?:19|20)\d{2})\s*[–—-]\s*((?:19|20)\d{2})\b/);
   const singleDate = dateRange ? null : source.match(/\b(?:19|20)\d{2}\b/);
   const completionStatus: NonNullable<ResumeProfileProposal["education"][number]["completionStatus"]> =
-    /\b(?:in progress|currently enrolled|ongoing|expected to complete)\b/i.test(source) ? "in_progress"
+    /\b(?:in progress|currently enrolled|ongoing|expected to (?:complete|graduate))\b/i.test(source) ? "in_progress"
       : /\b(?:completed|graduated|earned|awarded)\b/i.test(source) ? "completed" : "not_stated";
   const credentialType: NonNullable<ResumeProfileProposal["education"][number]["credentialType"]> =
-    /\bcertificate\b/i.test(source) ? "certificate"
-      : sectionCategory === "training" || /\b(?:professional training|bootcamp|coursework|course|training|program)\b/i.test(source) ? "professional_training"
+    sectionCategory === "training" || /\b(?:professional training|bootcamp|coursework|course|training|program)\b/i.test(source) ? "professional_training"
+      : /\bcertificate\b/i.test(source) ? "certificate"
         : /\b(?:b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|a\.?a\.?|ph\.?d\.?|bachelor|master|associate|doctorate|degree)\b/i.test(source) ? "degree" : "unknown";
+  const degreeText = `${program} ${source}`;
+  const degreeLevel: NonNullable<ResumeProfileProposal["education"][number]["degreeLevel"]> =
+    /\b(?:ph\s*\.?\s*d\.?|doctorate|doctoral)\b/i.test(degreeText) ? "doctoral"
+      : /\b(?:master(?:'s)?|m\s*\.?\s*s\.?|m\s*\.?\s*a\.?)\b/i.test(degreeText) ? "masters"
+        : /\b(?:bachelor(?:'s)?|b\s*\.?\s*s\.?|b\s*\.?\s*a\.?)\b/i.test(degreeText) ? "bachelors"
+          : /\b(?:associate(?:'s)?(?:\s+of\s+(?:arts|science))?(?:\s+degree)?|a\s*\.?\s*a\.?)\b/i.test(degreeText) ? "associate" : "unknown";
+  const fieldMatch = program.match(/^(?:b\s*\.?\s*s\.?|b\s*\.?\s*a\.?|m\s*\.?\s*s\.?|m\s*\.?\s*a\.?|a\s*\.?\s*a\.?|ph\s*\.?\s*d\.?)(?![a-z])\s*(?:(?:in|of)\s+)?(.+)$/i) ??
+    program.match(/^(?:bachelor(?:'s)?|master(?:'s)?|associate(?:'s)?|doctoral|doctorate)(?:\s+of\s+[a-z]+)?\s+(?:in|of)\s+(.+)$/i);
+  const fieldOfStudy = fieldMatch?.[1]?.replace(/[,.|;]+$/, "").trim() ?? "";
+  const enrollmentStatus: NonNullable<ResumeProfileProposal["education"][number]["enrollmentStatus"]> =
+    /\bnot currently enrolled\b/i.test(source) ? "not_enrolled"
+      : /\b(?:currently enrolled|enrolled|pursuing|in progress|ongoing)\b/i.test(source) ? "current"
+        : completionStatus === "completed" ? "completed" : "unknown";
+  const graduation = source.match(/\b(?:graduat(?:ed|ion)(?:\s+date)?|degree\s+(?:was\s+)?awarded)\s*(?:in|on|:)?\s*((?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(?:19|20)\d{2})\b/i)?.[1] ?? null;
   return {
     start: dateRange?.[1] ?? null,
     end: dateRange?.[2] ?? null,
     dateText: dateRange?.[0] ?? singleDate?.[0] ?? null,
     completionStatus,
     credentialType,
+    degreeLevel,
+    fieldOfStudy: fieldOfStudy || null,
+    enrollmentStatus,
+    graduationDate: graduation,
   };
 }
 
@@ -439,7 +472,8 @@ function normalizeEducationFields(row: unknown, sourceRecord: EducationSourceRec
   }
   if (!institution || !program || institution.length > 180 || program.length > 180 || !source.toLocaleLowerCase().includes(institution.toLocaleLowerCase()) || !source.toLocaleLowerCase().includes(program.toLocaleLowerCase())) return null;
   if (!fullText.includes(source)) return null;
-  return { institution, program, ...educationMetadata(source, sourceRecord.category), evidence: source };
+  const metadata = educationMetadata(source, sourceRecord.category, program);
+  return { institution, program, ...metadata, evidence: source };
 }
 
 function materializeEducationSpan(row: unknown, records: EducationSourceRecord[], fullText: string): { row?: ResumeProfileProposal["education"][number]; reason?: ResumeParseDiagnostics["focusedEducationRejections"][number]["reason"] } {
@@ -728,7 +762,9 @@ export function extractExplicitEducationRecords(text: string, sections = detectR
       const match = evidence.match(/^(.{2,140}?)\s+(?:—|–|-)\s+(.{2,180})$/);
       if (!match || !text.includes(evidence)) continue;
       const institution = match[1].replace(/^(?:education|degree|professional\s+training|training|coursework)\s*:\s*/i, "").trim();
-      const program = match[2].trim()
+      const program = match[2].trim().replace(/[.;,]+$/, "").trim()
+        .replace(/\s*,?\s*(?:graduated|graduation(?:\s+date)?|degree\s+awarded)\s*(?:in|on)?\s*(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(?:19|20)\d{2}$/i, "")
+        .replace(/\s*,?\s*(?:completed|finished|attended)\s+(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(?:19|20)\d{2}$/i, "")
         .replace(/[.;,]+$/, "").trim()
         .replace(/\s+(?:completed|finished|attended)$/i, "").trim()
         .replace(/\s*[,·|]?\s*(?:19|20)\d{2}(?:\s*[-–]\s*(?:(?:19|20)\d{2}|present|current))?$/i, "").trim();
@@ -736,7 +772,7 @@ export function extractExplicitEducationRecords(text: string, sections = detectR
       const key = `${institution}|${program}`.toLocaleLowerCase().replace(/\s+/g, " ");
       if (seen.has(key)) continue;
       seen.add(key);
-      records.push({ institution, program, start: null, end: null, evidence });
+      records.push({ institution, program, ...educationMetadata(evidence, section.category, program), evidence });
       if (records.length >= 20) return records;
     }
   }

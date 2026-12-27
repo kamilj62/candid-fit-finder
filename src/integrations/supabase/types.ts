@@ -276,6 +276,7 @@ export type Database = {
           contact_email: string
           created_at: string
           education: Json
+          eligibility: Json
           employment: Json
           experience_level: Database["public"]["Enums"]["experience_level"] | null
           full_name: string
@@ -301,6 +302,7 @@ export type Database = {
           contact_email?: string
           created_at?: string
           education?: Json
+          eligibility?: Json
           employment?: Json
           experience_level?: Database["public"]["Enums"]["experience_level"] | null
           full_name?: string
@@ -326,6 +328,7 @@ export type Database = {
           contact_email?: string
           created_at?: string
           education?: Json
+          eligibility?: Json
           employment?: Json
           experience_level?: Database["public"]["Enums"]["experience_level"] | null
           full_name?: string

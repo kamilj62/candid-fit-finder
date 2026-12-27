@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { runAgent } from "../supabase/functions/run-agent/orchestrator";
+import type { MandatoryEligibilityAssessment } from "../supabase/functions/search-jobs/eligibility";
 import {
   createAgentState,
   DEFAULT_AGENT_BUDGET,
@@ -130,6 +131,33 @@ describe("Candidate selection", () => {
 });
 
 describe("Agent orchestrator", () => {
+  it("blocks assessment and drafting when the shared eligibility evaluator confirms a mandatory conflict", async () => {
+    const tools = mockTools([makeJob("doctoral", 99, "apply")]);
+    const conflict: MandatoryEligibilityAssessment = {
+      status: "incompatible", checks: [], conflicts: ["currently enrolled in a doctoral program"], unresolved: [],
+    };
+    const result = await runAgent("test", request, resume, tools, DEFAULT_AGENT_BUDGET, () => conflict);
+    expect(result.jobs[0]).toMatchObject({
+      job: { recommendation: "skip" },
+      assessment: { verdict: "reject" },
+      eligibilityAssessment: conflict,
+    });
+    expect(tools.assess_fit).not.toHaveBeenCalled();
+    expect(tools.tailor_application).not.toHaveBeenCalled();
+  });
+
+  it("keeps unresolved mandatory eligibility at review even when assessment says proceed", async () => {
+    const tools = mockTools([makeJob("unknown", 99, "apply")]);
+    const unresolved: MandatoryEligibilityAssessment = {
+      status: "unknown", checks: [], conflicts: [], unresolved: ["current doctoral enrollment"],
+    };
+    const result = await runAgent("test", request, resume, tools, DEFAULT_AGENT_BUDGET, () => unresolved);
+    expect(result.jobs[0]).toMatchObject({ job: { recommendation: "maybe" }, assessment: { verdict: "review" } });
+    expect(result.jobs[0]?.draft).toBeUndefined();
+    expect(tools.assess_fit).toHaveBeenCalledTimes(1);
+    expect(tools.tailor_application).not.toHaveBeenCalled();
+  });
+
   it("prepares drafts and awaits approval", async () => {
     const tools = mockTools([
       makeJob("a", 90, "apply"),

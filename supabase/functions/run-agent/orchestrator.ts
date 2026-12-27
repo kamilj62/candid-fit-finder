@@ -16,12 +16,16 @@ import {
   type AssessmentResult,
   type DraftResult,
 } from "./tools.ts";
+import type { MandatoryEligibilityAssessment } from "../search-jobs/eligibility.ts";
 
 export interface EvaluatedJob {
   job: AgentJob;
   assessment?: AssessmentResult;
   draft?: DraftResult;
+  eligibilityAssessment?: MandatoryEligibilityAssessment;
 }
+
+export type EligibilityEvaluator = (job: AgentJob) => MandatoryEligibilityAssessment;
 
 export interface AgentResult {
   state: AgentState;
@@ -34,6 +38,7 @@ export async function runAgent(
   resume: string,
   tools: AgentTools,
   budget: Readonly<AgentBudget> = DEFAULT_AGENT_BUDGET,
+  evaluateEligibility?: EligibilityEvaluator,
 ): Promise<AgentResult> {
   const state = createAgentState(runId);
   const jobs: EvaluatedJob[] = [];
@@ -126,17 +131,34 @@ export async function runAgent(
 
   const discovered = search.jobs.slice(0, budget.maxJobs);
   state.usage.jobs = discovered.length;
-
-  const candidates = selectCandidates(
-    discovered,
-    budget.maxJobs,
-  );
-
-  for (const job of candidates) {
-    jobs.push({ job });
+  const screened = discovered.map((job) => ({ job, eligibility: evaluateEligibility?.(job) }));
+  for (const item of screened.filter((candidate) => candidate.eligibility?.status === "incompatible")) {
+    const conflicts = item.eligibility?.conflicts ?? [];
+    jobs.push({
+      job: {
+        ...item.job,
+        recommendation: "skip",
+        gaps: [...new Set([...item.job.gaps, `Confirmed mandatory eligibility conflict: ${conflicts.join("; ")}`])],
+      },
+      assessment: { assessment: `This opportunity has a confirmed mandatory eligibility conflict: ${conflicts.join("; ")}`, verdict: "reject" },
+      eligibilityAssessment: item.eligibility,
+    });
   }
 
-  for (const candidate of jobs.slice(0, budget.maxAssessments)) {
+  const candidates = selectCandidates(
+    screened.filter((item) => item.eligibility?.status !== "incompatible").map(({ job, eligibility }) => eligibility?.status === "unknown" ? {
+      ...job,
+      recommendation: "maybe" as const,
+      uncertainties: [...new Set([...job.uncertainties, "Mandatory eligibility needs review before this opportunity can be prepared."])],
+    } : job),
+    budget.maxJobs,
+  );
+  for (const job of candidates) {
+    const eligibility = screened.find((item) => item.job.externalId === job.externalId)?.eligibility;
+    jobs.push({ job, ...(eligibility ? { eligibilityAssessment: eligibility } : {}) });
+  }
+
+  for (const candidate of jobs.filter((item) => item.job.recommendation !== "skip").slice(0, budget.maxAssessments)) {
     const assessment = await execute(
       "assess_fit",
       (signal) => tools.assess_fit(
@@ -147,7 +169,9 @@ export async function runAgent(
     );
 
     if (assessment) {
-      candidate.assessment = assessment;
+      candidate.assessment = candidate.eligibilityAssessment?.status === "unknown" && assessment.verdict === "proceed"
+        ? { ...assessment, assessment: `${assessment.assessment}\n\nMandatory eligibility remains unresolved and requires user review.`, verdict: "review" }
+        : assessment;
     }
   }
 
