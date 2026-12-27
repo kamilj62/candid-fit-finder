@@ -1,4 +1,4 @@
-export type JobProviderId = "adzuna" | "greenhouse" | "lever" | "ashby";
+export type JobProviderId = "adzuna" | "jobicy" | "greenhouse" | "lever" | "ashby";
 export type DescriptionCompleteness = "full" | "excerpt" | "unknown";
 
 export interface NormalizedJobRecord {
@@ -20,6 +20,12 @@ export interface NormalizedJobRecord {
   salaryMax: number | null;
   category: string | null;
   workplace: "remote" | "hybrid" | "onsite" | "unknown";
+  /** Provider supplied seniority label; intentionally retained as raw text. */
+  seniority?: string | null;
+  /** Provider supplied employment type label(s). */
+  employmentType?: string | null;
+  /** Provider supplied remote eligibility region, not a physical worksite. */
+  geographicEligibility?: string | null;
 }
 
 export interface ProviderSearchQuery {
@@ -39,6 +45,10 @@ export interface ProviderBudgetDecision {
 export interface ProviderBudget {
   reserve(provider: JobProviderId): Promise<ProviderBudgetDecision>;
   cooldown(provider: JobProviderId, seconds: number): Promise<void>;
+  /** Shared, service-only Jobicy snapshot lease and cache operations. */
+  claimJobicySnapshot?(): Promise<unknown>;
+  completeJobicySnapshot?(records: NormalizedJobRecord[], leaseId: string): Promise<void>;
+  releaseJobicySnapshot?(leaseId: string): Promise<void>;
 }
 
 export interface JobProvider {

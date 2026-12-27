@@ -6,7 +6,8 @@ import {
 import { applySearchRankingPolicy } from "./policy.ts";
 import { createGeographicPlan, distanceFromOriginMiles, requiresLocationRegion, SEARCH_RADIUS_MILES, type SearchRadiusMiles } from "./locations.ts";
 import { AdzunaProvider } from "./providers/adzuna.ts";
-import { JobProviderError, type NormalizedJobRecord } from "./providers/types.ts";
+import { JobicyProvider } from "./providers/jobicy.ts";
+import { JobProviderError, type JobProvider, type NormalizedJobRecord } from "./providers/types.ts";
 
 type TitleSearchStatus = "succeeded" | "no_results" | "failed" | "not_searched";
 
@@ -48,29 +49,56 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   // title receives its own OR-style query instead.
   const searchTitles = explicitTitles.length ? explicitTitles : autoInferredTitles;
   const geography = mode === "remote" ? null : createGeographicPlan(location, radiusMiles);
+  // Both server-side flags default off. Database permission controls remain a
+  // second, shared gate; public/client input cannot activate a provider.
+  const adzunaEnabled = Deno.env.get("ADZUNA_ENABLED") === "true";
+  const jobicyEnabled = Deno.env.get("JOBICY_ENABLED") === "true";
   const appId = Deno.env.get("ADZUNA_APP_ID");
   const appKey = Deno.env.get("ADZUNA_APP_KEY");
-  if (!appId || !appKey) {
-    return jsonResponse({ error: "Job discovery is not configured", code: "provider_failure", provider: "Adzuna" }, 503);
+  if (adzunaEnabled && (!appId || !appKey)) {
+    return jsonResponse({ error: "Adzuna is enabled but its server configuration is unavailable", code: "provider_failure", provider: "Adzuna" }, 503);
+  }
+  if (!adzunaEnabled && !jobicyEnabled) {
+    return jsonResponse({ error: "Job discovery providers are disabled by server configuration", code: "provider_disabled", provider: null }, 503);
   }
 
-  const provider = new AdzunaProvider(appId, appKey);
+  const adzuna = adzunaEnabled && appId && appKey ? new AdzunaProvider(appId, appKey) : null;
+  const jobicy = jobicyEnabled ? new JobicyProvider() : null;
   const initialQueries: ScopedQuery[] = searchTitles.flatMap((title) => {
     const queries: ScopedQuery[] = [];
-    if (mode !== "remote" && preferredLocation && geography) {
-      queries.push({ title, location: geography.primaryLocation, radiusKm: geography.primaryRadiusKm, experienceLevel: seniority, scope: "nearby" });
+    if (adzuna && mode !== "remote" && preferredLocation && geography) {
+      queries.push({ title, location: geography.primaryLocation, radiusKm: geography.primaryRadiusKm, experienceLevel: seniority, scope: "nearby", provider: adzuna });
     }
-    if (mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, scope: "remote" });
+    if (adzuna && mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, scope: "remote", provider: adzuna });
+    if (jobicy && mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, scope: "remote", provider: jobicy });
     return queries;
   });
-  const initialBatches = await runProviderQueries(provider, initialQueries, providerBudget(context));
+  const initialBatches = await runProviderQueries(initialQueries.map(({ provider, ...query }) => ({
+    provider,
+    query,
+  })).filter((query): query is { provider: JobProvider; query: Omit<ScopedQuery, "provider"> } => Boolean(query.provider)), providerBudget(context));
   const batches = initialBatches;
   const allJobs = batches.flatMap((batch) => batch.result.status === "fulfilled" ? batch.result.value : []);
-  const failedBatches = batches.flatMap((batch, index) => batch.result.status === "rejected"
+  const blockedBatches = batches.filter((batch) => batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError &&
+    (batch.result.reason.reason === "disabled" || batch.result.reason.reason === "permission_required"));
+  const activeBatches = batches.filter((batch) => !blockedBatches.includes(batch));
+  if (!activeBatches.length && batches.length) {
+    const requiredReview = blockedBatches.some((batch) => batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError && batch.result.reason.reason === "permission_required");
+    return jsonResponse({
+      error: requiredReview ? "Configured job providers are awaiting permission review." : "Configured job providers are disabled by provider controls.",
+      code: "provider_disabled",
+      providers: [...new Set(blockedBatches.map((batch) => batch.provider))],
+      meta: { providerStatus: "not_used", providerBlocks: blockedBatches.length },
+    }, 503);
+  }
+  const failedBatches = activeBatches.flatMap((batch, index) => batch.result.status === "rejected"
     ? [{ reason: providerFailure(batch.result.reason), queryIndex: index }] : []);
   const failedQueries = failedBatches.length;
   const rateLimitedQueries = failedBatches.filter((failure) => failure.reason === "rate_limited").length;
-  const providerDiagnostics = provider.diagnostics();
+  const providerDiagnostics = {
+    ...(adzuna?.diagnostics() ?? {}),
+    ...(jobicy?.diagnostics() ?? {}),
+  };
   const retryAfterSeconds = Math.max(0, ...batches.flatMap((batch) => batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError
     ? [batch.result.reason.retryAfterSeconds] : []));
   const providerStatus = failedQueries === 0 ? "success" : allJobs.length ? "partial" : rateLimitedQueries ? "rate_limited" : "failed";
@@ -87,21 +115,24 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
     return matchesSearchMode(mode, job.workplace, scope !== "remote")
       ? [{ ...job, queryTitle, ...(locationDistanceStatus ? { locationDistanceStatus } : {}) }] : [];
   });
-  const titleSearches = summarizeTitleSearches(searchTitles, batches, modeMatches);
+  const titleSearches = summarizeTitleSearches(searchTitles, activeBatches, modeMatches);
   const uniqueJobs = dedupeListings(modeMatches);
   const verifiedDistanceResults = uniqueJobs.filter((job) => job.locationDistanceStatus === "verified").length;
   const unknownDistanceResults = uniqueJobs.filter((job) => job.locationDistanceStatus === "unknown").length;
 
-  if (failedQueries === batches.length) {
+  if (activeBatches.length > 0 && failedQueries === activeBatches.length) {
     const headers = retryAfterSeconds ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) } : undefined;
     const permissionBlocked = failedBatches.some((failure) => failure.reason === "permission_required");
+    const providers = [...new Set(activeBatches.map((batch) => batch.provider))];
+    const providerLabel = providers.length === 1 && providers[0] === "adzuna" ? "Adzuna" : providers.join(", ");
     return jsonResponse({
       error: rateLimitedQueries
-        ? "Adzuna is rate-limited or the shared minute, daily, or monthly request budget is exhausted. Wait for the displayed retry window before searching again."
-        : permissionBlocked ? "Adzuna is disabled by provider permission controls." : "Adzuna is temporarily unavailable. Please try again later.",
+        ? `${providerLabel} is rate-limited or its shared minute, daily, or monthly request budget is exhausted. Wait for the displayed retry window before searching again.`
+        : permissionBlocked ? `${providerLabel} is disabled by provider permission controls.` : `${providerLabel} is temporarily unavailable. Please try again later.`,
       code: rateLimitedQueries ? "rate_limited" : permissionBlocked ? "provider_disabled" : "provider_failure",
-      provider: "Adzuna",
-      meta: { providerStatus, failedQueries, totalQueries: batches.length, titleSearches, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds },
+      provider: providerLabel,
+      providers,
+      meta: { providerStatus, failedQueries, totalQueries: activeBatches.length, titleSearches, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds },
     }, rateLimitedQueries ? 429 : permissionBlocked ? 503 : 502, headers);
   }
   if (failedQueries) context.markPartial();
@@ -113,22 +144,27 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const extraNotRecommendedToPersist = policy.notRecommended.slice(0, Math.max(0, 20 - ranked.length));
   const toPersist = [...ranked, ...extraNotRecommendedToPersist];
   const saved = toPersist.length ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: toPersist }) : [];
-  const persisted = parsePersistedMatches(saved, toPersist.length);
+  const persisted = parsePersistedMatches(saved, toPersist);
   if (!persisted) throw new Error("Search results could not be fully persisted");
 
   const retryHeaders = failedQueries && retryAfterSeconds ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) } : undefined;
   return jsonResponse({
-    jobs: ranked.flatMap((job) => persistedJob(job, persisted.get(job.externalId))),
-    recommendedJobs: policy.recommended.flatMap((job) => persistedJob(job, persisted.get(job.externalId))),
-    reviewRequiredJobs: policy.reviewRequired.flatMap((job) => persistedJob(job, persisted.get(job.externalId))),
+    jobs: ranked.flatMap((job) => persistedJob(job, persisted.get(persistenceKey(job)))),
+    recommendedJobs: policy.recommended.flatMap((job) => persistedJob(job, persisted.get(persistenceKey(job)))),
+    reviewRequiredJobs: policy.reviewRequired.flatMap((job) => persistedJob(job, persisted.get(persistenceKey(job)))),
     notRecommendedJobs: policy.notRecommended.flatMap((job) => {
-      const match = persisted.get(job.externalId);
+      const match = persisted.get(persistenceKey(job));
       return match ? persistedJob(job, match) : [{ ...job, url: job.url ?? undefined }];
     }),
     excludedJobs: excludedRanked.map((job) => ({ ...job, url: job.url ?? undefined })),
     meta: {
-      providerStatus, provider: "Adzuna", inferredTitles: searchTitles, autoInferredTitles, expandedTitles: searchTitles,
+      providerStatus, providers: [...new Set(activeBatches.map((batch) => batch.provider))], inferredTitles: searchTitles, autoInferredTitles, expandedTitles: searchTitles,
       titleSearches, seniority, resumeSkills,
+      providerBlocks: [...new Map(blockedBatches.map((batch) => {
+        const reason = batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError
+          ? batch.result.reason.reason : "disabled";
+        return [batch.provider, reason] as const;
+      })).entries()].map(([provider, reason]) => ({ provider, reason })),
       totalFetched: allJobs.length, totalDeduped: uniqueJobs.length,
       excludedIncompatibleCount: policy.excludedSeniorityCount,
       notRecommendedCount: policy.notRecommendedCount,
@@ -143,7 +179,7 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
         providerRadiusKm: geography?.primaryRadiusKm ?? geography?.radiusKm ?? null,
         verifiedDistanceResults, unknownDistanceResults,
       },
-      failedQueries, totalQueries: batches.length, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds,
+      failedQueries, totalQueries: activeBatches.length, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds,
     },
   }, 200, retryHeaders);
 }));
@@ -179,9 +215,9 @@ async function assessPastedJob(body: Record<string, unknown>, context: ProviderB
   }, { titleFairness: true, separateNotRecommended: true, excludeExplicitSeniority: false, limit: 1 });
   const ranked = policy.primary.length ? policy.primary : policy.notRecommended.slice(0, 1);
   const saved = await context.rpc("record_job_search", { p_resume_id: resumeId, p_matches: ranked });
-  const persisted = parsePersistedMatches(saved, ranked.length);
+  const persisted = parsePersistedMatches(saved, ranked);
   if (!persisted) throw new Error("Manual assessment could not be saved");
-  const persistedResult = (job: (typeof ranked)[number]) => persistedJob(job, persisted.get(job.externalId));
+  const persistedResult = (job: (typeof ranked)[number]) => persistedJob(job, persisted.get(persistenceKey(job)));
   return jsonResponse({
     jobs: policy.primary.flatMap(persistedResult),
     recommendedJobs: policy.recommended.flatMap(persistedResult),
@@ -201,6 +237,9 @@ type SearchRecord = {
   descriptionIncomplete: boolean;
   descriptionTruncated: boolean;
   descriptionCompleteness: NormalizedJobRecord["descriptionCompleteness"];
+  seniority?: string | null;
+  employmentType?: string | null;
+  geographicEligibility?: string | null;
   url: string | null;
   source: string;
   sourceAttribution: string;
@@ -225,11 +264,14 @@ function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord 
     descriptionTruncated: job.descriptionTruncated ?? false,
     descriptionCompleteness: job.descriptionCompleteness,
     url: job.applicationUrl ?? job.originalUrl,
-    source: job.provider === "adzuna" ? "Adzuna" : job.provider,
+    source: job.provider === "adzuna" ? "Adzuna" : job.provider === "jobicy" ? "Jobicy" : job.provider,
     sourceAttribution: job.sourceAttribution,
     postedDate: job.publishedAt,
     category: job.category,
     workplace: job.workplace,
+    seniority: job.seniority ?? null,
+    employmentType: job.employmentType ?? null,
+    geographicEligibility: job.geographicEligibility ?? null,
     salaryMin: job.salaryMin,
     salaryMax: job.salaryMax,
     area: job.locationAreas ?? area,
@@ -245,7 +287,7 @@ function persistedJob<T extends { externalId: string; url: string | null }>(
 
 function providerBudget(context: ProviderBudgetContext) {
   return {
-    reserve: async (provider: "adzuna" | "greenhouse" | "lever" | "ashby") => {
+    reserve: async (provider: "adzuna" | "jobicy" | "greenhouse" | "lever" | "ashby") => {
       let response: unknown;
       try {
         response = await context.rpc("reserve_job_provider_request", { p_provider: provider });
@@ -261,8 +303,15 @@ function providerBudget(context: ProviderBudgetContext) {
         retryAfterSeconds: typeof response.retry_after === "number" ? response.retry_after : 0,
       };
     },
-    cooldown: async (provider: "adzuna" | "greenhouse" | "lever" | "ashby", seconds: number) => {
+    cooldown: async (provider: "adzuna" | "jobicy" | "greenhouse" | "lever" | "ashby", seconds: number) => {
       await context.rpc("set_job_provider_cooldown", { p_provider: provider, p_seconds: Math.min(3600, Math.max(1, seconds)) });
+    },
+    claimJobicySnapshot: async () => await context.rpc("claim_jobicy_snapshot", {}),
+    completeJobicySnapshot: async (records: NormalizedJobRecord[], leaseId: string) => {
+      await context.rpc("complete_jobicy_snapshot", { p_records: records, p_lease_id: leaseId });
+    },
+    releaseJobicySnapshot: async (leaseId: string) => {
+      await context.rpc("release_jobicy_snapshot", { p_lease_id: leaseId });
     },
   };
 }
@@ -280,7 +329,7 @@ function providerFailure(error: unknown): "rate_limited" | "permission_required"
 
 function summarizeTitleSearches(
   titles: string[],
-  batches: Array<{ title: string; scope: "nearby" | "remote"; result: PromiseSettledResult<NormalizedJobRecord[]> }>,
+  batches: Array<{ provider: string; title: string; scope: "nearby" | "remote"; result: PromiseSettledResult<NormalizedJobRecord[]> }>,
   matches: Array<SearchRecord & { queryTitle: string }>,
 ) {
   return titles.map((title) => {
@@ -296,7 +345,7 @@ function summarizeTitleSearches(
       : budgetBlocked.some((batch) => batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError)
       ? "provider_unavailable"
       : "reservation_unavailable";
-    const eligibleResults = new Set(matches.filter((match) => match.queryTitle === title).map((match) => match.externalId)).size;
+    const eligibleResults = new Set(matches.filter((match) => match.queryTitle === title).map((match) => persistenceKey(match))).size;
     const status: TitleSearchStatus = eligibleResults > 0 ? "succeeded"
       : failedBatches.some((batch) => !budgetBlocked.includes(batch)) ? "failed"
       : failedBatches.length > 0 && budgetBlocked.length === failedBatches.length ? "not_searched"
@@ -316,12 +365,22 @@ function summarizeTitleSearches(
   });
 }
 
-function parsePersistedMatches(value: unknown, expected: number): Map<string, { id: string; status: "discovered" | "saved" | "dismissed" }> | null {
+function parsePersistedMatches(value: unknown, expectedRecords: Array<{ externalId: string; source: string }>): Map<string, { id: string; status: "discovered" | "saved" | "dismissed" }> | null {
   if (!Array.isArray(value)) return null;
-  const persisted = new Map(value.flatMap((row: unknown) => isRecord(row) && typeof row.externalId === "string" && isUuid(row.id) &&
-      (row.status === "discovered" || row.status === "saved" || row.status === "dismissed")
-    ? [[row.externalId, { id: row.id, status: row.status }] as const] : []));
-  return persisted.size === expected ? persisted : null;
+  const externalIdCounts = new Map<string, number>();
+  for (const record of expectedRecords) externalIdCounts.set(record.externalId, (externalIdCounts.get(record.externalId) ?? 0) + 1);
+  const persisted = new Map(value.flatMap((row: unknown) => {
+    if (!isRecord(row) || typeof row.externalId !== "string" || !isUuid(row.id) ||
+      (row.status !== "discovered" && row.status !== "saved" && row.status !== "dismissed")) return [];
+    const source = typeof row.source === "string" ? row.source : externalIdCounts.get(row.externalId) === 1
+      ? expectedRecords.find((record) => record.externalId === row.externalId)?.source : undefined;
+    return source ? [[`${source}:${row.externalId}`, { id: row.id, status: row.status }] as const] : [];
+  }));
+  return persisted.size === expectedRecords.length ? persisted : null;
+}
+
+function persistenceKey(value: { externalId: string; source: string }): string {
+  return `${value.source}:${value.externalId}`;
 }
 
 function parseTargetTitles(titles: unknown, legacy: unknown): string[] {
@@ -330,7 +389,7 @@ function parseTargetTitles(titles: unknown, legacy: unknown): string[] {
   return [...array, ...delimited].map((title) => title.trim().slice(0, 100)).filter(Boolean).slice(0, 3);
 }
 
-function dedupeListings<T extends { externalId: string }>(listings: T[]): T[] {
+function dedupeListings<T extends { externalId: string; source: string }>(listings: T[]): T[] {
   const unique = new Map<string, T>();
   const quality = (listing: T) => {
     const record = listing as T & { workplace?: unknown; locationDistanceStatus?: unknown };
@@ -340,8 +399,9 @@ function dedupeListings<T extends { externalId: string }>(listings: T[]): T[] {
       : 0;
   };
   for (const listing of listings) {
-    const existing = unique.get(listing.externalId);
-    if (!existing || quality(listing) > quality(existing)) unique.set(listing.externalId, listing);
+    const key = persistenceKey(listing);
+    const existing = unique.get(key);
+    if (!existing || quality(listing) > quality(existing)) unique.set(key, listing);
   }
   return [...unique.values()];
 }
@@ -352,15 +412,16 @@ interface ScopedQuery {
   radiusKm?: number;
   experienceLevel: "entry" | "mid" | "senior" | null;
   scope: "nearby" | "remote";
+  provider?: JobProvider;
 }
 
 async function runProviderQueries(
-  provider: AdzunaProvider,
-  queries: ScopedQuery[],
+  queries: Array<{ provider: JobProvider; query: Omit<ScopedQuery, "provider"> }>,
   budget: ReturnType<typeof providerBudget>,
 ) {
-  return await Promise.all(queries.map(async ({ scope, ...query }) => ({
-    scope,
+  return await Promise.all(queries.map(async ({ provider, query }) => ({
+    provider: provider.id,
+    scope: query.scope,
     title: query.title,
     result: await settleProviderQuery(provider.search(query, budget)),
   })));

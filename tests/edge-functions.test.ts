@@ -18,6 +18,7 @@ let storedResume: string | null;
 let authUser: unknown;
 let providerBudgetDecision: unknown;
 let providerBudgetRpcFails: boolean;
+let jobicySnapshot: unknown;
 
 const env = new Map<string, string>();
 
@@ -46,12 +47,14 @@ beforeEach(() => {
   env.set("SUPABASE_URL", "https://db.example.test");
   env.set("SUPABASE_ANON_KEY", "fixture-public-key");
   env.set("SUPABASE_SERVICE_ROLE_KEY", "fixture-server-key");
+  env.set("ADZUNA_ENABLED", "true");
   quotaResponse = { run_id: runId };
   matchStatus = "discovered";
   authStatus = 200;
   authUser = { id: userId, role: "authenticated" };
   providerBudgetDecision = { allowed: true, retry_after: 0 };
   providerBudgetRpcFails = false;
+  jobicySnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000099", records: [] };
   storedResume = null;
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
@@ -77,14 +80,16 @@ beforeEach(() => {
       return Response.json(providerBudgetDecision);
     }
     if (url.pathname.endsWith("/set_job_provider_cooldown")) return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/claim_jobicy_snapshot")) return Response.json(jobicySnapshot);
+    if (url.pathname.endsWith("/complete_jobicy_snapshot") || url.pathname.endsWith("/release_jobicy_snapshot")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/record_job_search")) {
-      return Response.json(body.p_matches.map(({ externalId }: { externalId: string }) => {
+      return Response.json(body.p_matches.map(({ externalId, source }: { externalId: string; source: string }) => {
         let id = storedIds.get(externalId);
         if (!id) {
           id = `81639c92-e478-48b8-9db5-${String(storedIds.size + 1).padStart(12, "0")}`;
           storedIds.set(externalId, id);
         }
-        return { externalId, id, status: matchStatus };
+        return { source, externalId, id, status: matchStatus };
       }));
     }
     throw new Error("Unexpected Supabase request in test");
@@ -125,6 +130,89 @@ const sampleListing = {
 };
 
 describe("search-jobs", () => {
+  it("keeps providers disabled by default and makes no external request", async () => {
+    env.delete("ADZUNA_ENABLED");
+    const response = await post(searchJobs, { resumeText: "Python, React, SQL and machine learning", remoteOnly: true });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "provider_disabled" });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("uses Jobicy's shared snapshot for US-eligible remote jobs with Jobicy source links", async () => {
+    env.set("JOBICY_ENABLED", "true");
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "jobicy.com") {
+        return Response.json({ success: true, jobs: [{
+          id: 80001,
+          url: "https://jobicy.com/jobs/example-junior-machine-learning-engineer",
+          jobTitle: "Junior Machine Learning Engineer",
+          companyName: "Example Analytics",
+          jobIndustry: ["Engineering"],
+          jobType: ["Full-Time"],
+          jobGeo: "USA",
+          jobLevel: "Junior",
+          jobLevelSlugs: ["junior"],
+          jobDescription: "<h2>Responsibilities</h2><p>Required: Python, machine learning, and SQL. Build reliable software.</p>",
+          pubDate: "2026-12-20T12:00:00Z",
+          salaryMin: 90000,
+          salaryMax: 125000,
+        }] });
+      }
+      return Response.json({ results: [{
+        ...sampleListing,
+        id: "80001",
+        title: "Machine Learning Engineer",
+        location: { display_name: "Remote", area: ["US", "Remote"] },
+        description: "Required: Python, machine learning, and SQL. Build reliable software.",
+        redirect_url: "https://jobs.example.test/ad-zuna-machine-learning",
+      }] });
+    });
+    const response = await post(searchJobs, {
+      resumeText: "Python, machine learning, SQL, Git and Docker. Independent projects and 1 year of experience.",
+      targetTitles: ["Machine Learning Engineer"], searchMode: "remote", seniority: "entry",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    const result = allVisibleJobs(data).find((job) => job.source === "Jobicy");
+    expect(result).toMatchObject({
+      source: "Jobicy",
+      sourceAttribution: "Jobicy",
+      workplace: "remote",
+      location: "Remote · USA",
+      seniority: "Junior",
+      employmentType: "Full-Time",
+      geographicEligibility: "USA",
+      url: "https://jobicy.com/jobs/example-junior-machine-learning-engineer",
+    });
+    expect(allVisibleJobs(data).filter((job) => job.externalId === "80001").map((job) => job.source).sort()).toEqual(["Adzuna", "Jobicy"]);
+    const jobicyRequest = providerFetch.mock.calls.find(([input]) => new URL(String(input)).hostname === "jobicy.com");
+    expect(jobicyRequest).toBeDefined();
+    expect(new URL(String(jobicyRequest?.[0])).searchParams.get("count")).toBe("100");
+    expect(data.meta.providers).toContain("jobicy");
+    const persistence = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/record_job_search"));
+    const persisted = JSON.parse(String(persistence?.[1]?.body)).p_matches as Array<Record<string, unknown>>;
+    expect(persisted.find((job) => job.source === "Jobicy")).toMatchObject({
+      sourceAttribution: "Jobicy", workplace: "remote", geographicEligibility: "USA", seniority: "Junior", employmentType: "Full-Time",
+    });
+  });
+
+  it("does not call Jobicy or map remote listings into nearby results", async () => {
+    env.set("JOBICY_ENABLED", "true");
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async (input) => {
+      if (new URL(String(input)).hostname === "jobicy.com") return Response.json({ success: true, jobs: [] });
+      return Response.json({ results: [] });
+    });
+    await post(searchJobs, {
+      resumeText: "Python, React, SQL and machine learning", targetTitles: ["Software Engineer"],
+      searchMode: "nearby", location: "Los Angeles, CA", radiusMiles: 25,
+    });
+    expect(providerFetch.mock.calls.every(([input]) => new URL(String(input)).hostname !== "jobicy.com")).toBe(true);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/claim_jobicy_snapshot"))).toBe(false);
+  });
+
   it("queries the US Adzuna API with inferred titles and returns a mapped listing", async () => {
     mockAdzunaCredentials();
     providerFetch.mockImplementation(async () => Response.json({ results: [sampleListing] }));

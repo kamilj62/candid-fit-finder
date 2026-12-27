@@ -24,6 +24,9 @@ export interface Job {
   descriptionTruncated?: boolean;
   descriptionCompleteness?: "full" | "excerpt" | "unknown";
   sourceAttribution?: string;
+  seniority?: string | null;
+  employmentType?: string | null;
+  geographicEligibility?: string | null;
   requiredSkills?: string[];
   preferredSkills?: string[];
   title: string;
@@ -97,6 +100,7 @@ const getJobLinkLabel = (url: string) => {
     const hostname = new URL(url).hostname.toLowerCase();
     if (hostname.includes("indeed.")) return "Open on Indeed";
     if (hostname.includes("adzuna.")) return "Open on Adzuna";
+    if (hostname === "jobicy.com" || hostname.endsWith(".jobicy.com")) return "View on Jobicy";
     if (hostname.includes("linkedin.")) return "Open on LinkedIn";
     if (hostname.includes("greenhouse.")) return "Open on Greenhouse";
     if (hostname.includes("lever.")) return "Open on Lever";
@@ -165,6 +169,9 @@ const JobCard = ({
             {job.workplace && job.workplace !== "unknown" && (
               <span className="capitalize">{job.workplace === "onsite" ? "On-site" : job.workplace}</span>
             )}
+            {job.seniority && <span>{job.seniority}</span>}
+            {job.employmentType && <span>{job.employmentType}</span>}
+            {job.geographicEligibility && <span>Eligible · {job.geographicEligibility}</span>}
 
             <span className="flex items-center gap-1">
               <DollarSign className="h-3 w-3" />

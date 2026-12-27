@@ -352,6 +352,7 @@ export type Database = {
         Row: {
           cooldown_until: string | null
           enabled: boolean
+          minimum_refresh_interval_seconds: number
           permission_status: string
           provider: string
           requests_per_day: number
@@ -362,6 +363,7 @@ export type Database = {
         Insert: {
           cooldown_until?: string | null
           enabled?: boolean
+          minimum_refresh_interval_seconds?: number
           permission_status: string
           provider: string
           requests_per_day: number
@@ -372,6 +374,7 @@ export type Database = {
         Update: {
           cooldown_until?: string | null
           enabled?: boolean
+          minimum_refresh_interval_seconds?: number
           permission_status?: string
           provider?: string
           requests_per_day?: number
@@ -380,6 +383,44 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      job_provider_feed_cache: {
+        Row: {
+          provider: string
+          records: Json
+          refreshed_at: string | null
+          refresh_lease_until: string | null
+          refresh_lease_id: string | null
+          next_refresh_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          provider: string
+          records?: Json
+          refreshed_at?: string | null
+          refresh_lease_until?: string | null
+          refresh_lease_id?: string | null
+          next_refresh_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          provider?: string
+          records?: Json
+          refreshed_at?: string | null
+          refresh_lease_until?: string | null
+          refresh_lease_id?: string | null
+          next_refresh_at?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_provider_feed_cache_provider_fkey"
+            columns: ["provider"]
+            isOneToOne: true
+            referencedRelation: "job_provider_controls"
+            referencedColumns: ["provider"]
+          },
+        ]
       }
       job_provider_request_budget: {
         Row: {
@@ -492,6 +533,8 @@ export type Database = {
           created_at: string
           description_completeness: string
           source_attribution: string
+          employment_type: string | null
+          geographic_eligibility: string | null
           description: string
           external_id: string
           id: string
@@ -499,6 +542,7 @@ export type Database = {
           posted_at: string | null
           salary_max: number | null
           salary_min: number | null
+          seniority: string | null
           source: string
           title: string
           updated_at: string
@@ -511,6 +555,8 @@ export type Database = {
           created_at?: string
           description_completeness?: string
           source_attribution?: string
+          employment_type?: string | null
+          geographic_eligibility?: string | null
           description: string
           external_id: string
           id?: string
@@ -518,6 +564,7 @@ export type Database = {
           posted_at?: string | null
           salary_max?: number | null
           salary_min?: number | null
+          seniority?: string | null
           source: string
           title: string
           updated_at?: string
@@ -530,6 +577,8 @@ export type Database = {
           created_at?: string
           description_completeness?: string
           source_attribution?: string
+          employment_type?: string | null
+          geographic_eligibility?: string | null
           description?: string
           external_id?: string
           id?: string
@@ -537,6 +586,7 @@ export type Database = {
           posted_at?: string | null
           salary_max?: number | null
           salary_min?: number | null
+          seniority?: string | null
           source?: string
           title?: string
           updated_at?: string
@@ -593,6 +643,18 @@ export type Database = {
       }
       set_job_provider_cooldown: {
         Args: { p_provider: string; p_seconds: number; p_user_id: string }
+        Returns: undefined
+      }
+      claim_jobicy_snapshot: {
+        Args: { p_user_id: string }
+        Returns: Json
+      }
+      complete_jobicy_snapshot: {
+        Args: { p_lease_id: string; p_records: Json; p_user_id: string }
+        Returns: undefined
+      }
+      release_jobicy_snapshot: {
+        Args: { p_lease_id: string; p_user_id: string }
         Returns: undefined
       }
       create_application: {
