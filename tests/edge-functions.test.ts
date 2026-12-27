@@ -107,6 +107,10 @@ function mockAdzunaCredentials() {
   env.set("ADZUNA_APP_KEY", "fixture-app-key");
 }
 
+function allVisibleJobs(data: { jobs?: unknown[]; notRecommendedJobs?: unknown[] }) {
+  return [...(data.jobs ?? []), ...(data.notRecommendedJobs ?? [])];
+}
+
 const sampleListing = {
   id: "adzuna-example-1",
   title: "Software Engineer",
@@ -297,7 +301,7 @@ describe("search-jobs", () => {
       expect(url.searchParams.has("what_exclude")).toBe(false);
     }
     expect(data.meta).toMatchObject({ totalQueries: 6, seniority: "entry", experienceFilterApplied: true, excludedIncompatibleCount: 6 });
-    expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual([
+    expect(allVisibleJobs(data).map((job: { externalId: string }) => job.externalId).sort()).toEqual([
       "associate-engineer", "engineer-one", "generic-engineer", "junior-engineer",
     ]);
     expect(data.excludedJobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual([
@@ -393,12 +397,12 @@ describe("search-jobs", () => {
     });
     const data = await response.json();
     expect(response.status).toBe(200);
-    expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual([
+    expect(allVisibleJobs(data).map((job: { externalId: string }) => job.externalId).sort()).toEqual([
       "nearby-software-role", "remote-software-role", "unknown-distance-role",
     ]);
-    expect(data.jobs).toContainEqual(expect.objectContaining({ externalId: "nearby-software-role", locationDistanceStatus: "verified" }));
-    expect(data.jobs).toContainEqual(expect.objectContaining({ externalId: "unknown-distance-role", locationDistanceStatus: "unknown" }));
-    expect(data.jobs).not.toContainEqual(expect.objectContaining({ externalId: "outside-radius-role" }));
+    expect(allVisibleJobs(data)).toContainEqual(expect.objectContaining({ externalId: "nearby-software-role", locationDistanceStatus: "verified" }));
+    expect(allVisibleJobs(data)).toContainEqual(expect.objectContaining({ externalId: "unknown-distance-role", locationDistanceStatus: "unknown" }));
+    expect(allVisibleJobs(data)).not.toContainEqual(expect.objectContaining({ externalId: "outside-radius-role" }));
     expect(data.meta.location).toMatchObject({
       original: "Marina del Rey, CA", providerLocation: "Los Angeles, CA", radiusMiles: 25,
       unknownDistanceResults: 1, verifiedDistanceResults: 1,
@@ -429,8 +433,9 @@ describe("search-jobs", () => {
       radiusMiles: 25, seniority: "entry", searchMode: "nearby",
     });
     const data = await response.json();
-    const verified = data.jobs.find((job: { externalId: string }) => job.externalId === "verified-distance");
-    const unknown = data.jobs.find((job: { externalId: string }) => job.externalId === "unverified-distance");
+    const visible = allVisibleJobs(data) as Array<{ externalId: string; locationDistanceStatus: string; uncertainties: string[]; fitScore: number }>;
+    const verified = visible.find((job) => job.externalId === "verified-distance");
+    const unknown = visible.find((job) => job.externalId === "unverified-distance");
     expect(verified.locationDistanceStatus).toBe("verified");
     expect(unknown.locationDistanceStatus).toBe("unknown");
     expect(unknown.uncertainties.join(" ")).toContain("distance could not be independently verified");
@@ -469,7 +474,7 @@ describe("search-jobs", () => {
     const data = await response.json();
 
     expect(data.meta).toMatchObject({ totalFetched: 3, totalDeduped: 2 });
-    expect(data.jobs.map((job: { url: string }) => job.url)).toEqual([
+    expect(allVisibleJobs(data).map((job: { url: string }) => job.url)).toEqual([
       sampleListing.redirect_url, "https://jobs.example.test/austin",
     ]);
   });
@@ -493,7 +498,7 @@ describe("search-jobs", () => {
     const options = { targetTitles: ["Software Engineer"], searchMode: "remote" };
     const response = await post(searchJobs, { ...options, resumeText: "Junior software engineer. Python, React and SQL." });
     const scored = await response.json();
-    expect(scored.jobs).toEqual(expect.arrayContaining([
+    expect(allVisibleJobs(scored)).toEqual(expect.arrayContaining([
       expect.objectContaining({ externalId: "adzuna-example-1", fitScore: 72, recommendation: "maybe",
         requiredSkills: ["python", "react", "sql"], preferredSkills: ["docker"], gaps: [],
         uncertainties: ["Adzuna returned a job-description excerpt; additional qualifications may not be shown"] }),
@@ -507,10 +512,39 @@ describe("search-jobs", () => {
     const confirmed = await post(searchJobs, { ...options,
       resumeText: "Junior software engineer. Python, React and SQL. I do not have a security clearance." });
     const data = await confirmed.json();
-    expect(data.jobs).toContainEqual(expect.objectContaining({
+    expect(allVisibleJobs(data)).toContainEqual(expect.objectContaining({
       externalId: "adzuna-clearance", fitScore: 35, recommendation: "skip",
       gaps: ["The listing requires clearance and the résumé explicitly states the candidate does not have it"],
     }));
+  });
+
+  it("separates mandatory experience conflicts, preferred experience, and employer-specific levels", async () => {
+    mockAdzunaCredentials();
+    providerFetch.mockImplementation(async () => Response.json({ results: [
+      { ...sampleListing, id: "mandatory-five", title: "Software Engineer", description: "Required: Python, React, SQL and Docker. At least 5 years of professional experience required." },
+      { ...sampleListing, id: "preferred-five", title: "Software Engineer", description: "Required: Python, React, SQL and Docker. Preferred: 5 years of relevant experience." },
+      { ...sampleListing, id: "ambiguous-five", title: "Software Engineer", description: "Required: Python, React, SQL and Docker.\nExperience: 5 years of engineering experience." },
+      { ...sampleListing, id: "level-four", title: "Software Engineer, Level 4", description: "Required: Python, React, SQL and Docker." },
+    ] }));
+    const response = await post(searchJobs, {
+      resumeText: "1 year of professional software engineering experience. Python, React, SQL and Docker.",
+      targetTitles: ["Software Engineer"], searchMode: "remote", seniority: "entry",
+    });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.jobs.map((job: { externalId: string }) => job.externalId)).not.toContain("mandatory-five");
+    expect(data.notRecommendedJobs).toContainEqual(expect.objectContaining({
+      externalId: "mandatory-five", recommendation: "skip", experienceAssessment: { requiredYears: 5, preferredYears: null, ambiguousYears: null, candidateYears: 1, status: "insufficient" },
+    }));
+    expect(data.reviewRequiredJobs.map((job: { externalId: string }) => job.externalId)).toEqual(expect.arrayContaining([
+      "preferred-five", "ambiguous-five", "level-four",
+    ]));
+    expect(data.reviewRequiredJobs.find((job: { externalId: string }) => job.externalId === "preferred-five").reasons)
+      .toContain("The listing describes 5 years of experience as preferred, not mandatory.");
+    expect(data.reviewRequiredJobs.find((job: { externalId: string }) => job.externalId === "ambiguous-five").uncertainties)
+      .toContain("The listing mentions years of experience without making clear whether they are mandatory or preferred.");
+    expect(data.reviewRequiredJobs.find((job: { externalId: string }) => job.externalId === "level-four").uncertainties)
+      .toContain("This employer-specific numerical level has no universal seniority mapping; review the full description.");
   });
 
   it("returns at most 20 jobs after ranking", async () => {
@@ -547,7 +581,9 @@ describe("search-jobs", () => {
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Retry-After")).toBe("60");
-    expect(await response.json()).toMatchObject({ jobs: [{ externalId: sampleListing.id }], meta: { failedQueries: 2 } });
+    const partial = await response.json();
+    expect(allVisibleJobs(partial)).toEqual(expect.arrayContaining([expect.objectContaining({ externalId: sampleListing.id })]));
+    expect(partial.meta).toMatchObject({ failedQueries: 2 });
     expect(warning).not.toHaveBeenCalled();
     const finished = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/finish_agent_run"));
     expect(JSON.parse(String(finished?.[1]?.body))).toMatchObject({ p_status: "partial" });
@@ -574,7 +610,7 @@ describe("search-jobs", () => {
       resumeText: "Python and CI/CD", targetTitles: ["Data Analyst"], searchMode: "remote",
     });
     const data = await response.json();
-    expect(data.jobs[0]).toMatchObject({
+    expect(allVisibleJobs(data)[0]).toMatchObject({
       description: "Required: C++ or Python. Must have CI/CD experience.",
       requiredSkills: ["one of: c++, python", "ci/cd"],
       gaps: [],
@@ -593,10 +629,11 @@ describe("search-jobs", () => {
       resumeText: "Python", targetTitles: ["Data Analyst"], searchMode: "remote",
     });
     const data = await response.json();
-    expect(data.jobs[0].description).toHaveLength(12_000);
-    expect(data.jobs[0].descriptionTruncated).toBe(true);
-    expect(data.jobs[0].descriptionIncomplete).toBe(true);
-    expect(data.jobs[0].uncertainties).toContain("Adzuna returned a job-description excerpt; additional qualifications may not be shown");
+    const truncated = allVisibleJobs(data)[0] as { description: string; descriptionTruncated: boolean; descriptionIncomplete: boolean; uncertainties: string[] };
+    expect(truncated.description).toHaveLength(12_000);
+    expect(truncated.descriptionTruncated).toBe(true);
+    expect(truncated.descriptionIncomplete).toBe(true);
+    expect(truncated.uncertainties).toContain("Adzuna returned a job-description excerpt; additional qualifications may not be shown");
   });
 
   it("does not immediately retry a 429 and sets a shared provider cooldown", async () => {
@@ -726,7 +763,7 @@ describe("search-jobs", () => {
       targetTitles: ["Cloud Engineer"],
     });
     const data = await response.json();
-    expect(data.jobs.map((job: { externalId: string }) => job.externalId).sort()).toEqual(ids);
+    expect(allVisibleJobs(data).map((job: { externalId: string }) => job.externalId).sort()).toEqual(ids);
     expect(data.meta).toMatchObject({ seniority: "senior", inferredTitles: ["Cloud Engineer"] });
     expect(providerFetch).toHaveBeenCalledTimes(mode === "both" ? 2 : 1);
   });
@@ -781,11 +818,12 @@ describe("search-jobs", () => {
     const first = await (await post(searchJobs, input)).json();
     matchStatus = "saved";
     const second = await (await post(searchJobs, input)).json();
-    expect(second.jobs[0]).toMatchObject({ id: first.jobs[0].id, status: "saved", externalId: sampleListing.id });
+    expect(allVisibleJobs(second)[0]).toMatchObject({ id: allVisibleJobs(first)[0].id, status: "saved", externalId: sampleListing.id });
 
     matchStatus = "dismissed";
     const third = await (await post(searchJobs, input)).json();
     expect(third.jobs).toEqual([]);
+    expect(third.notRecommendedJobs).toEqual([]);
   });
 
   it("loads a selected résumé under user RLS without trusting caller text or user IDs", async () => {

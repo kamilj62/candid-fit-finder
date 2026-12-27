@@ -3,6 +3,7 @@ import JobCard, { type Job } from "@/components/JobCard";
 
 interface JobResultsListProps {
   jobs: Job[];
+  notRecommendedJobs?: Job[];
   resume?: string;
   resumeId?: string;
   actions?: (job: Job) => ReactNode;
@@ -50,31 +51,38 @@ const Section = ({
   );
 };
 
-const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps) => {
+const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actions }: JobResultsListProps) => {
+  const primaryJobs = jobs.filter((job) => job.recommendation !== "skip");
+  const separatedNotRecommended = [...notRecommendedJobs, ...jobs.filter((job) => job.recommendation === "skip")];
   const avgScore =
-    jobs.length > 0
-      ? Math.round(jobs.reduce((sum, j) => sum + j.fitScore, 0) / jobs.length)
+    primaryJobs.length > 0
+      ? Math.round(primaryJobs.reduce((sum, j) => sum + j.fitScore, 0) / primaryJobs.length)
       : 0;
 
-  const applyJobs = jobs.filter((j) => j.recommendation === "apply");
-  const maybeJobs = jobs.filter((j) => j.recommendation === "maybe");
-  const skipJobs = jobs.filter((j) => j.recommendation === "skip");
+  const applyJobs = primaryJobs.filter((j) => j.recommendation === "apply");
+  const maybeJobs = primaryJobs.filter((j) => j.recommendation === "maybe");
+
+  if (!jobs.length && !separatedNotRecommended.length) return null;
 
   return (
     <div className="mt-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {primaryJobs.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold tracking-tight text-foreground">
-          Found {jobs.length} Jobs
+          {primaryJobs.length} {primaryJobs.length === 1 ? "opportunity" : "opportunities"} for review
         </h2>
 
         <span className="text-sm text-muted-foreground">
           Average estimated fit: <span className="font-semibold text-primary">{avgScore}/100</span>
         </span>
-      </div>
+      </div>}
+
+      {primaryJobs.length === 0 && separatedNotRecommended.length > 0 && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        No suitable matches were found in the primary recommendations. Not-recommended listings are available below for review.
+      </p>}
 
       <Section
-        title="Apply First"
-        subtitle="Score 74+ with no missing required skills and no clearance mention."
+        title="Recommended"
+        subtitle="Meets the current fit threshold based on available evidence. Review the listing before applying."
         jobs={applyJobs}
         resume={resume}
         resumeId={resumeId}
@@ -83,8 +91,8 @@ const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps
       />
 
       <Section
-        title="Review Fit"
-        subtitle="The score or available requirements need a closer look."
+        title="Review required"
+        subtitle="A qualification, experience requirement, employer level, or incomplete description needs your review."
         jobs={maybeJobs}
         resume={resume}
         resumeId={resumeId}
@@ -92,15 +100,21 @@ const JobResultsList = ({ jobs, resume, resumeId, actions }: JobResultsListProps
         startRank={applyJobs.length + 1}
       />
 
-      <Section
-        title="Not Recommended"
-        subtitle="Below 43, or a confirmed disqualifier was identified."
-        jobs={skipJobs}
-        resume={resume}
-        resumeId={resumeId}
-        actions={actions}
-        startRank={applyJobs.length + maybeJobs.length + 1}
-      />
+      {separatedNotRecommended.length > 0 && <details className="rounded-xl border border-border bg-white px-4 py-3">
+        <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-foreground">
+          Not recommended · {separatedNotRecommended.length}
+        </summary>
+        <p className="pb-3 text-sm text-muted-foreground">These listings did not meet the existing fit threshold or contain a confirmed incompatibility. They are kept separate from primary recommendations.</p>
+        <div className="space-y-3">
+          {separatedNotRecommended.map((job, index) => <JobCard
+            key={job.id ?? job.externalId ?? `${job.title}-${job.company}-${index}`}
+            job={job}
+            rank={index + 1}
+            resume={resume}
+            resumeId={resumeId}
+          />)}
+        </div>
+      </details>}
     </div>
   );
 };

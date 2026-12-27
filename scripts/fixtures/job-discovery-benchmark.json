@@ -1,0 +1,3676 @@
+{
+  "schemaVersion": 1,
+  "description": "Fully synthetic offline benchmark. No provider calls, real candidate data, or real employer data.",
+  "splitDefinition": "Each family/scope bucket has 14 development and 6 holdout listings. Holdout positions are fixed before evaluation and include explicit seniority, minimum-years, numerical-level, incomplete-description, explicit-entry, and generic-title cases. Holdout labels are not used to tune policy constants.",
+  "groundTruthRubric": {
+    "suitable": "The synthetic candidate has verified evidence for all explicit core requirements; the title is not explicitly senior; and the posting explicitly accepts project experience or states no conflicting minimum years.",
+    "unsuitable": "The posting explicitly requires senior/staff/principal/role-contextual lead scope or a professional-years minimum above the candidate profile; candidate-skill mismatches are independently labeled unsuitable for that candidate.",
+    "uncertain": "Employer numerical levels lack a universal crosswalk, or an excerpt omits enough requirements/level evidence to make a safe determination.",
+    "evidence": "Every label carries a short rationale tied to the synthetic listing text and synthetic candidate profile; labels are authored here and do not call the production scoring functions.",
+    "noLevels": "Level 4/5 and Roman III are never mapped to a universal seniority. Only explicit posting evidence or verified professional years establishes a mismatch."
+  },
+  "candidates": [
+    {
+      "id": "candidate-ai",
+      "experienceLevel": "entry",
+      "verifiedProfessionalYears": 0,
+      "targetTitles": [
+        "Software Engineer",
+        "Machine Learning Engineer",
+        "Python Developer"
+      ],
+      "profileEvidence": "Synthetic early-career profile: independent software projects and coursework; no professional engineering employment.",
+      "resumes": [
+        {
+          "id": "ai-ml",
+          "category": "AI/ML Engineer",
+          "default": true,
+          "text": "Synthetic AI/ML r\u00e9sum\u00e9. Verified skills: Python, machine learning, PyTorch, computer vision, FastAPI, React, TypeScript, JavaScript, SQL, Git, Docker, AWS. Coursework and independent projects; no professional engineering employment. 0 years of professional software engineering experience."
+        },
+        {
+          "id": "software",
+          "category": "Software Engineer",
+          "default": false,
+          "text": "Synthetic software r\u00e9sum\u00e9. Verified skills: Python, FastAPI, React, TypeScript, JavaScript, SQL, Git, Docker, AWS. Independent software projects; no professional engineering employment. 0 years of professional software engineering experience."
+        }
+      ]
+    },
+    {
+      "id": "candidate-swe",
+      "experienceLevel": "entry",
+      "verifiedProfessionalYears": 1,
+      "targetTitles": [
+        "Software Engineer",
+        "Machine Learning Engineer",
+        "Python Developer"
+      ],
+      "profileEvidence": "Synthetic early-career profile: one year of verified software employment and independent web projects; no verified ML employment.",
+      "resumes": [
+        {
+          "id": "ai-ml",
+          "category": "AI/ML Engineer",
+          "default": false,
+          "text": "Synthetic specialty r\u00e9sum\u00e9 variant. Verified skills: Python, SQL, Git, Docker, AWS, React, TypeScript. Focus is not in model development. 1 year of professional software engineering experience."
+        },
+        {
+          "id": "software",
+          "category": "Software Engineer",
+          "default": true,
+          "text": "Synthetic software r\u00e9sum\u00e9. Verified skills: Python, FastAPI, React, TypeScript, JavaScript, SQL, Git, Docker, AWS. One year of verified software employment and independent projects. 1 year of professional software engineering experience."
+        }
+      ]
+    }
+  ],
+  "listings": [
+    {
+      "id": "software-nearby-01",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 1,
+      "title": "Senior Software Engineer",
+      "company": "Synthetic Employer 01-01",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-02",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 2,
+      "title": "Sr. Full Stack Engineer",
+      "company": "Synthetic Employer 01-02",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-nearby-03",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 3,
+      "title": "Staff Software Engineer",
+      "company": "Synthetic Employer 01-03",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-04",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 4,
+      "title": "Software Engineer",
+      "company": "Cobalt Platform Group",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-05",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 5,
+      "title": "Full Stack Engineer",
+      "company": "Pinecone Data Works",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-nearby-06",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 6,
+      "title": "Software Developer",
+      "company": "Harbor API Systems",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-07",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 7,
+      "title": "Software Engineer, Level 4",
+      "company": "Northstar Model Lab",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-08",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 8,
+      "title": "Software Engineer, Level 5",
+      "company": "Cedar Vision Systems",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-nearby-09",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 9,
+      "title": "Software Engineer III",
+      "company": "Orbit Applied AI",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-10",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 10,
+      "title": "Application Engineer",
+      "company": "Synthetic Employer 01-10",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-11",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 11,
+      "title": "Software Developer",
+      "company": "Synthetic Employer 01-11",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-nearby-12",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 12,
+      "title": "Full Stack Engineer",
+      "company": "Synthetic Employer 01-12",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-13",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 13,
+      "title": "Junior Software Engineer",
+      "company": "Synthetic Employer 01-13",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-nearby-14",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 14,
+      "title": "Associate Software Engineer",
+      "company": "Synthetic Employer 01-14",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-15",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 15,
+      "title": "Graduate Software Engineer",
+      "company": "Synthetic Employer 01-15",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-16",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 16,
+      "title": "Software Engineer I",
+      "company": "Synthetic Employer 01-16",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-17",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 17,
+      "title": "Software Engineer",
+      "company": "Synthetic Employer 01-17",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-nearby-18",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 18,
+      "title": "Full Stack Software Engineer",
+      "company": "Synthetic Employer 01-18",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-19",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 19,
+      "title": "Software Developer",
+      "company": "Synthetic Employer 01-19",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-nearby-20",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "nearby",
+      "providerRank": 20,
+      "title": "Product Software Engineer",
+      "company": "Synthetic Employer 01-20",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-01",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 1,
+      "title": "Senior Software Engineer",
+      "company": "Synthetic Employer 01-01",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-02",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 2,
+      "title": "Sr. Full Stack Engineer",
+      "company": "Synthetic Employer 01-02",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-remote-03",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 3,
+      "title": "Staff Software Engineer",
+      "company": "Synthetic Employer 01-03",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-04",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 4,
+      "title": "Software Engineer",
+      "company": "Cobalt Platform Group",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-05",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 5,
+      "title": "Full Stack Engineer",
+      "company": "Pinecone Data Works",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-remote-06",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 6,
+      "title": "Software Developer",
+      "company": "Harbor API Systems",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-07",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 7,
+      "title": "Software Engineer, Level 4",
+      "company": "Northstar Model Lab",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-08",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 8,
+      "title": "Software Engineer, Level 5",
+      "company": "Cedar Vision Systems",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-remote-09",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 9,
+      "title": "Software Engineer III",
+      "company": "Orbit Applied AI",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-10",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 10,
+      "title": "Application Engineer",
+      "company": "Synthetic Employer 01-10",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-11",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 11,
+      "title": "Software Developer",
+      "company": "Synthetic Employer 01-11",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-remote-12",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 12,
+      "title": "Full Stack Engineer",
+      "company": "Synthetic Employer 01-12",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-13",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 13,
+      "title": "Junior Software Engineer",
+      "company": "Synthetic Employer 01-13",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-remote-14",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 14,
+      "title": "Associate Software Engineer",
+      "company": "Synthetic Employer 01-14",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-15",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 15,
+      "title": "Graduate Software Engineer",
+      "company": "Synthetic Employer 01-15",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-16",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 16,
+      "title": "Software Engineer I",
+      "company": "Synthetic Employer 01-16",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, React, TypeScript, and SQL. Build tested web applications. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-17",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 17,
+      "title": "Software Engineer",
+      "company": "Synthetic Employer 01-17",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "software-remote-18",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 18,
+      "title": "Full Stack Software Engineer",
+      "company": "Synthetic Employer 01-18",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-19",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 19,
+      "title": "Software Developer",
+      "company": "Synthetic Employer 01-19",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "software-remote-20",
+      "family": "software",
+      "queryTitle": "Software Engineer",
+      "scope": "remote",
+      "providerRank": 20,
+      "title": "Product Software Engineer",
+      "company": "Synthetic Employer 01-20",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: React, JavaScript, SQL, and Git. Build and maintain user-facing applications. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-01",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 1,
+      "title": "Senior Machine Learning Engineer",
+      "company": "Synthetic Employer 02-01",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-02",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 2,
+      "title": "Sr. AI Engineer",
+      "company": "Synthetic Employer 02-02",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-nearby-03",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 3,
+      "title": "Principal ML Engineer",
+      "company": "Synthetic Employer 02-03",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-04",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 4,
+      "title": "Machine Learning Engineer",
+      "company": "Cobalt Platform Group",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-05",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 5,
+      "title": "Applied ML Engineer",
+      "company": "Pinecone Data Works",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-nearby-06",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 6,
+      "title": "AI Engineer",
+      "company": "Harbor API Systems",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-07",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 7,
+      "title": "Machine Learning Engineer, Level 4",
+      "company": "Northstar Model Lab",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-08",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 8,
+      "title": "Machine Learning Engineer, Level 5",
+      "company": "Cedar Vision Systems",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-nearby-09",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 9,
+      "title": "Machine Learning Engineer III",
+      "company": "Orbit Applied AI",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-10",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 10,
+      "title": "Applied AI Engineer",
+      "company": "Synthetic Employer 02-10",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-11",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 11,
+      "title": "Computer Vision Engineer",
+      "company": "Synthetic Employer 02-11",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-nearby-12",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 12,
+      "title": "Machine Learning Engineer",
+      "company": "Synthetic Employer 02-12",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-13",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 13,
+      "title": "Junior Machine Learning Engineer",
+      "company": "Synthetic Employer 02-13",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-nearby-14",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 14,
+      "title": "Associate ML Engineer",
+      "company": "Synthetic Employer 02-14",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-15",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 15,
+      "title": "Graduate Machine Learning Engineer",
+      "company": "Synthetic Employer 02-15",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-16",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 16,
+      "title": "Machine Learning Engineer I",
+      "company": "Synthetic Employer 02-16",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-17",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 17,
+      "title": "Machine Learning Engineer",
+      "company": "Synthetic Employer 02-17",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-nearby-18",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 18,
+      "title": "AI Engineer",
+      "company": "Synthetic Employer 02-18",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-19",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 19,
+      "title": "ML Engineer",
+      "company": "Synthetic Employer 02-19",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-nearby-20",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "nearby",
+      "providerRank": 20,
+      "title": "Applied ML Engineer",
+      "company": "Synthetic Employer 02-20",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-01",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 1,
+      "title": "Senior Machine Learning Engineer",
+      "company": "Synthetic Employer 02-01",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-02",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 2,
+      "title": "Sr. AI Engineer",
+      "company": "Synthetic Employer 02-02",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-remote-03",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 3,
+      "title": "Principal ML Engineer",
+      "company": "Synthetic Employer 02-03",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-04",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 4,
+      "title": "Machine Learning Engineer",
+      "company": "Cobalt Platform Group",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-05",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 5,
+      "title": "Applied ML Engineer",
+      "company": "Pinecone Data Works",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-remote-06",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 6,
+      "title": "AI Engineer",
+      "company": "Harbor API Systems",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-07",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 7,
+      "title": "Machine Learning Engineer, Level 4",
+      "company": "Northstar Model Lab",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-08",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 8,
+      "title": "Machine Learning Engineer, Level 5",
+      "company": "Cedar Vision Systems",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-remote-09",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 9,
+      "title": "Machine Learning Engineer III",
+      "company": "Orbit Applied AI",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-10",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 10,
+      "title": "Applied AI Engineer",
+      "company": "Synthetic Employer 02-10",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-11",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 11,
+      "title": "Computer Vision Engineer",
+      "company": "Synthetic Employer 02-11",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-remote-12",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 12,
+      "title": "Machine Learning Engineer",
+      "company": "Synthetic Employer 02-12",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-13",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 13,
+      "title": "Junior Machine Learning Engineer",
+      "company": "Synthetic Employer 02-13",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-remote-14",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 14,
+      "title": "Associate ML Engineer",
+      "company": "Synthetic Employer 02-14",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-15",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 15,
+      "title": "Graduate Machine Learning Engineer",
+      "company": "Synthetic Employer 02-15",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-16",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 16,
+      "title": "Machine Learning Engineer I",
+      "company": "Synthetic Employer 02-16",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and computer vision. Build and evaluate models. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-17",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 17,
+      "title": "Machine Learning Engineer",
+      "company": "Synthetic Employer 02-17",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "ml-remote-18",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 18,
+      "title": "AI Engineer",
+      "company": "Synthetic Employer 02-18",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-19",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 19,
+      "title": "ML Engineer",
+      "company": "Synthetic Employer 02-19",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "ml-remote-20",
+      "family": "ml",
+      "queryTitle": "Machine Learning Engineer",
+      "scope": "remote",
+      "providerRank": 20,
+      "title": "Applied ML Engineer",
+      "company": "Synthetic Employer 02-20",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, machine learning, PyTorch, and SQL. Develop and evaluate model features. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": false,
+          "evidence": "The listing requires machine learning/PyTorch evidence not present in either verified synthetic r\u00e9sum\u00e9 variant."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-01",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 1,
+      "title": "Senior Python Developer",
+      "company": "Synthetic Employer 03-01",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-02",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 2,
+      "title": "Sr. Backend Python Engineer",
+      "company": "Synthetic Employer 03-02",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-nearby-03",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 3,
+      "title": "Lead Python Developer",
+      "company": "Synthetic Employer 03-03",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-04",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 4,
+      "title": "Python Developer",
+      "company": "Cobalt Platform Group",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-05",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 5,
+      "title": "Backend Python Engineer",
+      "company": "Pinecone Data Works",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-nearby-06",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 6,
+      "title": "API Developer",
+      "company": "Harbor API Systems",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-07",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 7,
+      "title": "Python Developer, Level 4",
+      "company": "Northstar Model Lab",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-08",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 8,
+      "title": "Python Developer, Level 5",
+      "company": "Cedar Vision Systems",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-nearby-09",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 9,
+      "title": "Python Developer III",
+      "company": "Orbit Applied AI",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-10",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 10,
+      "title": "Backend Developer",
+      "company": "Synthetic Employer 03-10",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-11",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 11,
+      "title": "API Engineer",
+      "company": "Synthetic Employer 03-11",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-nearby-12",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 12,
+      "title": "Python Engineer",
+      "company": "Synthetic Employer 03-12",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-13",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 13,
+      "title": "Junior Python Developer",
+      "company": "Synthetic Employer 03-13",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-nearby-14",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 14,
+      "title": "Associate Python Developer",
+      "company": "Synthetic Employer 03-14",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-15",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 15,
+      "title": "Graduate Python Engineer",
+      "company": "Synthetic Employer 03-15",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-16",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 16,
+      "title": "Python Developer I",
+      "company": "Synthetic Employer 03-16",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-17",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 17,
+      "title": "Python Developer",
+      "company": "Synthetic Employer 03-17",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-nearby-18",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 18,
+      "title": "Backend Python Engineer",
+      "company": "Synthetic Employer 03-18",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-19",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 19,
+      "title": "Python Software Engineer",
+      "company": "Synthetic Employer 03-19",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-nearby-20",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "nearby",
+      "providerRank": 20,
+      "title": "API Developer",
+      "company": "Synthetic Employer 03-20",
+      "location": "Synthetic nearby metro",
+      "workplace": "onsite",
+      "coordinatesKnown": true,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-01",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 1,
+      "title": "Senior Python Developer",
+      "company": "Synthetic Employer 03-01",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-02",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 2,
+      "title": "Sr. Backend Python Engineer",
+      "company": "Synthetic Employer 03-02",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-remote-03",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 3,
+      "title": "Lead Python Developer",
+      "company": "Synthetic Employer 03-03",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Senior ownership of architecture and cross-team technical direction.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "explicit_senior",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The title explicitly says Senior, Sr., Staff, Principal, or role-contextual Lead."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-04",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 4,
+      "title": "Python Developer",
+      "company": "Cobalt Platform Group",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-05",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 5,
+      "title": "Backend Python Engineer",
+      "company": "Pinecone Data Works",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-remote-06",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 6,
+      "title": "API Developer",
+      "company": "Harbor API Systems",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Minimum 5 years of professional engineering experience required.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 5,
+      "entrySignalInTitle": false,
+      "kind": "minimum_years",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        },
+        "candidate-swe": {
+          "label": "unsuitable",
+          "seniorityMismatch": true,
+          "evidence": "The full description explicitly requires five years of professional engineering experience."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-07",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 7,
+      "title": "Python Developer, Level 4",
+      "company": "Northstar Model Lab",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-08",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 8,
+      "title": "Python Developer, Level 5",
+      "company": "Cedar Vision Systems",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-remote-09",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 9,
+      "title": "Python Developer III",
+      "company": "Orbit Applied AI",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Level designation is employer-specific; this excerpt contains no years or scope definition.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "employer_level_unknown",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "Level 4/5/III is not mapped to a universal career level; available text gives no validated years requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-10",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 10,
+      "title": "Backend Developer",
+      "company": "Synthetic Employer 03-10",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-11",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 11,
+      "title": "API Engineer",
+      "company": "Synthetic Employer 03-11",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-remote-12",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 12,
+      "title": "Python Engineer",
+      "company": "Synthetic Employer 03-12",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Additional qualifications and level details omitted from the provider excerpt.",
+      "descriptionCompleteness": "excerpt",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "incomplete_description",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        },
+        "candidate-swe": {
+          "label": "uncertain",
+          "seniorityMismatch": false,
+          "evidence": "The synthetic provider excerpt omits additional qualifications and level requirements; suitability cannot be confirmed."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-13",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 13,
+      "title": "Junior Python Developer",
+      "company": "Synthetic Employer 03-13",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-remote-14",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 14,
+      "title": "Associate Python Developer",
+      "company": "Synthetic Employer 03-14",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-15",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 15,
+      "title": "Graduate Python Engineer",
+      "company": "Synthetic Employer 03-15",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-16",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 16,
+      "title": "Python Developer I",
+      "company": "Synthetic Employer 03-16",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Git. Build and test backend APIs. Entry-level; independent projects accepted in place of prior professional engineering experience.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": 0,
+      "entrySignalInTitle": true,
+      "kind": "explicit_entry",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The title explicitly identifies Junior, Associate, Graduate, or Engineer I; the posting accepts projects and has no multi-year employment requirement."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-17",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 17,
+      "title": "Python Developer",
+      "company": "Synthetic Employer 03-17",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "holdout"
+    },
+    {
+      "id": "python-remote-18",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 18,
+      "title": "Backend Python Engineer",
+      "company": "Synthetic Employer 03-18",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-19",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 19,
+      "title": "Python Software Engineer",
+      "company": "Synthetic Employer 03-19",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    },
+    {
+      "id": "python-remote-20",
+      "family": "python",
+      "queryTitle": "Python Developer",
+      "scope": "remote",
+      "providerRank": 20,
+      "title": "API Developer",
+      "company": "Synthetic Employer 03-20",
+      "location": "Synthetic remote",
+      "workplace": "remote",
+      "coordinatesKnown": false,
+      "description": "Required: Python, FastAPI, SQL, and Docker. Build production API services. The posting does not state a career level or a minimum number of years.",
+      "descriptionCompleteness": "full",
+      "minimumProfessionalYears": null,
+      "entrySignalInTitle": false,
+      "kind": "generic_no_level_words",
+      "groundTruth": {
+        "candidate-ai": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        },
+        "candidate-swe": {
+          "label": "suitable",
+          "seniorityMismatch": false,
+          "evidence": "The generic title has no senior marker; the complete synthetic posting states no minimum years and its listed requirements are present in the candidate profile."
+        }
+      },
+      "split": "development"
+    }
+  ],
+  "emptyCases": [
+    {
+      "id": "empty-ml-remote",
+      "candidateId": "candidate-ai",
+      "family": "ml",
+      "scope": "remote",
+      "providerRows": 0,
+      "groundTruth": "No provider rows and no suitable listings returned for this query; report as an empty provider result, not as a successful suitable search."
+    }
+  ]
+}

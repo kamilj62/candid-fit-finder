@@ -12,6 +12,7 @@ import { JobActions } from "@/features/agent/job-actions";
 
 export default function FindJobs() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [notRecommendedJobs, setNotRecommendedJobs] = useState<Job[]>([]);
   const [excludedJobs, setExcludedJobs] = useState<Job[]>([]);
   const [emptyMessage, setEmptyMessage] = useState("No matching listings were found. Try different titles or search settings, or paste a job description for an independent assessment.");
   const [query, setQuery] = useState<Pick<SearchOptions, "resumeText" | "resumeId"> | null>(null);
@@ -35,6 +36,7 @@ export default function FindJobs() {
   async function submitAssessment(body: Record<string, unknown>, selectedResumeText: string, selectedResumeId?: string) {
     setLoading(true);
     setJobs(null);
+    setNotRecommendedJobs([]);
     setExcludedJobs([]);
     setPartialMessage("");
 
@@ -58,15 +60,13 @@ export default function FindJobs() {
       }
       setQuery({ resumeText: selectedResumeText, resumeId: selectedResumeId });
       setJobs(data.jobs);
+      setNotRecommendedJobs(data.notRecommendedJobs ?? []);
       setExcludedJobs(data.excludedJobs ?? []);
       if (!data.jobs.length) {
         const totalFetched = isRecord(meta) && typeof meta.totalFetched === "number" ? meta.totalFetched : 0;
-        const excludedCount = isRecord(meta) && typeof meta.excludedIncompatibleCount === "number" ? meta.excludedIncompatibleCount : 0;
         setEmptyMessage(totalFetched === 0
           ? "Adzuna returned no listings for these titles and search settings."
-          : excludedCount > 0
-          ? "No suitable matches were found. Listings explicitly marked with incompatible seniority were kept out of recommendations; you can inspect them below."
-          : "Adzuna returned listings, but none met the selected location and workplace filters.");
+          : "No suitable matches were found in the primary recommendations. Review-required and not-recommended listings remain available below when the posting evidence is incomplete or incompatible.");
       }
       void refresh();
     } catch (error) {
@@ -94,9 +94,10 @@ export default function FindJobs() {
       )}
       {partialMessage && <p role="status" className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{partialMessage}</p>}
       {jobs?.length ? (
-        <JobResultsList jobs={jobs} resume={query?.resumeText} resumeId={query?.resumeId}
+        <JobResultsList jobs={jobs} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId}
           actions={(job) => <JobActions job={job} onChange={(status) => update(job.id, status)} />} />
-      ) : jobs && <div className="mt-5"><EmptyState>{emptyMessage}</EmptyState></div>}
+      ) : jobs && notRecommendedJobs.length > 0 ? <JobResultsList jobs={[]} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} />
+        : jobs && <div className="mt-5"><EmptyState>{emptyMessage}</EmptyState></div>}
       {excludedJobs.length > 0 && <details className="mt-6 rounded-xl border border-slate-200 bg-white px-4 py-3">
         <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-slate-800">
           View {excludedJobs.length} excluded senior-level {excludedJobs.length === 1 ? "opportunity" : "opportunities"}

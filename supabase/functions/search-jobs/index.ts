@@ -1,13 +1,13 @@
 import { isRecord, isStringArray, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint, type ProviderBudgetContext } from "../_shared/protected-endpoint.ts";
 import {
-  extractSkills, inferSeniority, inferTitles, isSeniorityIncompatible, matchesSearchMode, scoreFit,
+  extractSkills, inferSeniority, inferTitles, matchesSearchMode,
 } from "./fit.ts";
+import { applySearchRankingPolicy } from "./policy.ts";
 import { createGeographicPlan, distanceFromOriginMiles, requiresLocationRegion, SEARCH_RADIUS_MILES, type SearchRadiusMiles } from "./locations.ts";
 import { AdzunaProvider } from "./providers/adzuna.ts";
 import { JobProviderError, type NormalizedJobRecord } from "./providers/types.ts";
 
-const recommendationOrder = { apply: 0, maybe: 1, skip: 2 };
 type TitleSearchStatus = "succeeded" | "no_results" | "failed" | "not_searched";
 
 Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
@@ -89,11 +89,6 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   });
   const titleSearches = summarizeTitleSearches(searchTitles, batches, modeMatches);
   const uniqueJobs = dedupeListings(modeMatches);
-  const excludedForSeniority = seniority === "entry" || seniority === "mid"
-    ? uniqueJobs.filter((job) => isSeniorityIncompatible(job.title, seniority)) : [];
-  const primaryJobs = excludedForSeniority.length
-    ? uniqueJobs.filter((job) => !isSeniorityIncompatible(job.title, seniority))
-    : uniqueJobs;
   const verifiedDistanceResults = uniqueJobs.filter((job) => job.locationDistanceStatus === "verified").length;
   const unknownDistanceResults = uniqueJobs.filter((job) => job.locationDistanceStatus === "unknown").length;
 
@@ -112,25 +107,36 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   if (failedQueries) context.markPartial();
 
   const rankingInput = { resume, resumeSkills, targets: searchTitles, seniority, nearby: mode !== "remote" };
-  const ranked = rankAndScore(primaryJobs, rankingInput);
-  const excludedRanked = rankAndScore(excludedForSeniority, rankingInput).slice(0, 20);
-  const saved = ranked.length ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: ranked }) : [];
-  const persisted = parsePersistedMatches(saved, ranked.length);
+  const policy = applySearchRankingPolicy(uniqueJobs, rankingInput, { titleFairness: true, separateNotRecommended: true, limit: 20 });
+  const ranked = policy.primary;
+  const excludedRanked = policy.excludedSeniority;
+  const extraNotRecommendedToPersist = policy.notRecommended.slice(0, Math.max(0, 20 - ranked.length));
+  const toPersist = [...ranked, ...extraNotRecommendedToPersist];
+  const saved = toPersist.length ? await context.rpc("record_job_search", { p_resume_id: resumeId ?? null, p_matches: toPersist }) : [];
+  const persisted = parsePersistedMatches(saved, toPersist.length);
   if (!persisted) throw new Error("Search results could not be fully persisted");
 
   const retryHeaders = failedQueries && retryAfterSeconds ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) } : undefined;
   return jsonResponse({
-    jobs: ranked.flatMap((job) => {
+    jobs: ranked.flatMap((job) => persistedJob(job, persisted.get(job.externalId))),
+    recommendedJobs: policy.recommended.flatMap((job) => persistedJob(job, persisted.get(job.externalId))),
+    reviewRequiredJobs: policy.reviewRequired.flatMap((job) => persistedJob(job, persisted.get(job.externalId))),
+    notRecommendedJobs: policy.notRecommended.flatMap((job) => {
       const match = persisted.get(job.externalId);
-      return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
+      return match ? persistedJob(job, match) : [{ ...job, url: job.url ?? undefined }];
     }),
     excludedJobs: excludedRanked.map((job) => ({ ...job, url: job.url ?? undefined })),
     meta: {
       providerStatus, provider: "Adzuna", inferredTitles: searchTitles, autoInferredTitles, expandedTitles: searchTitles,
       titleSearches, seniority, resumeSkills,
       totalFetched: allJobs.length, totalDeduped: uniqueJobs.length,
-      excludedIncompatibleCount: excludedForSeniority.length,
+      excludedIncompatibleCount: policy.excludedSeniorityCount,
+      notRecommendedCount: policy.notRecommendedCount,
+      suitableRecommendationCount: policy.recommended.length,
+      reviewRequiredCount: policy.reviewRequired.length,
+      experienceRequirementAnalysisApplied: true,
       experienceFilterApplied: seniority === "entry" || seniority === "mid",
+      titleFairnessTieBreakPoints: 3,
       location: mode === "remote" ? null : {
         original: preferredLocation, radiusMiles,
         providerLocation: geography?.primaryLocation ?? preferredLocation,
@@ -168,14 +174,19 @@ async function assessPastedJob(body: Record<string, unknown>, context: ProviderB
     ? body.seniority : inferSeniority(resume);
   const resumeSkills = extractSkills(resume);
   const targets = parseTargetTitles(body.targetTitles, body.targetJobTitles);
-  const ranked = rankAndScore([record], { resume, resumeSkills, targets: targets.length ? targets : inferTitles(resumeSkills), seniority, nearby: false });
+  const policy = applySearchRankingPolicy([record], {
+    resume, resumeSkills, targets: targets.length ? targets : inferTitles(resumeSkills), seniority, nearby: false,
+  }, { titleFairness: true, separateNotRecommended: true, excludeExplicitSeniority: false, limit: 1 });
+  const ranked = policy.primary.length ? policy.primary : policy.notRecommended.slice(0, 1);
   const saved = await context.rpc("record_job_search", { p_resume_id: resumeId, p_matches: ranked });
-  const persisted = parsePersistedMatches(saved, 1);
+  const persisted = parsePersistedMatches(saved, ranked.length);
   if (!persisted) throw new Error("Manual assessment could not be saved");
-  const match = persisted.get(record.externalId);
-  if (!match || match.status === "dismissed") throw new Error("Manual assessment was not available after saving");
+  const persistedResult = (job: (typeof ranked)[number]) => persistedJob(job, persisted.get(job.externalId));
   return jsonResponse({
-    jobs: [{ ...ranked[0], ...match, url: record.url ?? undefined }],
+    jobs: policy.primary.flatMap(persistedResult),
+    recommendedJobs: policy.recommended.flatMap(persistedResult),
+    reviewRequiredJobs: policy.reviewRequired.flatMap(persistedResult),
+    notRecommendedJobs: policy.notRecommended.slice(0, 1).flatMap(persistedResult),
     meta: { providerStatus: "not_used", provider: "User provided", externalProvidersUsed: 0, totalFetched: 1, totalDeduped: 1 },
   });
 }
@@ -225,26 +236,11 @@ function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord 
   };
 }
 
-function rankAndScore(
-  listings: Array<SearchRecord & { queryTitle?: string; locationDistanceStatus?: "verified" | "unknown" }>,
-  input: { resume: string; resumeSkills: string[]; targets: string[]; seniority: "entry" | "mid" | "senior" | null; nearby: boolean },
+function persistedJob<T extends { externalId: string; url: string | null }>(
+  job: T,
+  match: { id: string; status: "discovered" | "saved" | "dismissed" } | undefined,
 ) {
-  return listings.map(({ area: _area, coordinates: _coordinates, queryTitle: _queryTitle, locationDistanceStatus, ...job }) => {
-    const scored = scoreFit({
-      title: job.title, description: job.description, resume: input.resume, resumeSkills: input.resumeSkills,
-      targets: input.targets, seniority: input.seniority, workplace: job.workplace,
-      nearby: input.nearby && job.workplace !== "remote" && locationDistanceStatus === "verified",
-      descriptionIncomplete: job.descriptionIncomplete,
-    });
-    return {
-      ...job,
-      ...scored,
-      ...(locationDistanceStatus ? { locationDistanceStatus } : {}),
-      uncertainties: locationDistanceStatus === "unknown"
-        ? [...scored.uncertainties, "Listing distance could not be independently verified; confirm the location before relying on the selected radius."]
-        : scored.uncertainties,
-    };
-  }).sort((a, b) => recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore).slice(0, 20);
+  return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
 }
 
 function providerBudget(context: ProviderBudgetContext) {

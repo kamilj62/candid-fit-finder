@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { extractQualifications, extractSkills, isSeniorityIncompatible, scoreFit, senioritySearchKeywords, titleSeniority, workplaceFor } from "../supabase/functions/search-jobs/fit";
+import { extractExperienceRequirements, extractExplicitProfessionalYears, extractQualifications, extractSkills, hasUnmappedEmployerLevel, isSeniorityIncompatible, scoreFit, senioritySearchKeywords, titleSeniority, workplaceFor } from "../supabase/functions/search-jobs/fit";
 
 describe("fit facts", () => {
   it("matches standalone skills without substring false positives", () => {
@@ -86,7 +86,12 @@ describe("fit facts", () => {
     expect(titleSeniority("Graduate Software Engineer")).toBe("entry");
     expect(titleSeniority("New Grad Software Engineer")).toBe("entry");
     expect(titleSeniority("Entry-Level Software Engineer")).toBe("entry");
-    expect(titleSeniority("Software Engineer I")).toBe("entry");
+    expect(titleSeniority("Software Engineer I")).toBeNull();
+    expect(hasUnmappedEmployerLevel("Software Engineer I")).toBe(true);
+    expect(titleSeniority("Software Engineer II")).toBeNull();
+    expect(titleSeniority("Software Engineer 4")).toBeNull();
+    expect(hasUnmappedEmployerLevel("Software Engineer, Level 4")).toBe(true);
+    expect(hasUnmappedEmployerLevel("Software Engineer III")).toBe(true);
     expect(isSeniorityIncompatible("Senior Software Engineer", "senior")).toBe(false);
   });
 
@@ -95,6 +100,26 @@ describe("fit facts", () => {
     expect(senioritySearchKeywords("mid", "Software Engineer")).toBe("Software Engineer mid-level intermediate");
     expect(senioritySearchKeywords("senior", "Software Engineer")).toBe("Software Engineer senior staff principal lead");
     expect(senioritySearchKeywords(null, "Software Engineer")).toBeUndefined();
+  });
+
+  it("separates mandatory, preferred, and ambiguous minimum experience statements", () => {
+    expect(extractExperienceRequirements(
+      "Requirements:\nMinimum of five years of professional experience.\nPreferred: 3 years of relevant experience.",
+    )).toMatchObject({ requiredYears: 5, preferredYears: 3, ambiguousYears: null });
+    expect(extractExperienceRequirements("5 years of engineering experience."))
+      .toMatchObject({ requiredYears: null, preferredYears: null, ambiguousYears: 5 });
+    expect(extractExperienceRequirements("Required: 4 years of professional experience."))
+      .toMatchObject({ requiredYears: 4, preferredYears: null, ambiguousYears: null });
+    expect(extractExperienceRequirements("Minimum 5 years in production software roles required."))
+      .toMatchObject({ requiredYears: 5, preferredYears: null, ambiguousYears: null });
+    expect(extractExperienceRequirements("At least 4 years of experience required; 2 years preferred."))
+      .toMatchObject({ requiredYears: 4, preferredYears: 2, ambiguousYears: null });
+  });
+
+  it("only treats explicit candidate engineering experience statements as known years", () => {
+    expect(extractExplicitProfessionalYears("1 year of professional software engineering experience")).toBe(1);
+    expect(extractExplicitProfessionalYears("Zero years of professional engineering experience")).toBe(0);
+    expect(extractExplicitProfessionalYears("Laboratory assistant, 2019–2022. Salary: $5,000 per month.")).toBeNull();
   });
 
   it("does not recommend applying from an incomplete job-description excerpt", () => {

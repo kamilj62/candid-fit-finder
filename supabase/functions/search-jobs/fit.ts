@@ -65,9 +65,8 @@ export function inferSeniority(resume: string): Seniority | null {
 
 export function titleSeniority(title: string): Seniority | null {
   if (/\b(?:senior|sr)(?:\.|\b)|\b(?:staff|principal|architect|director|vp|head of)\b/i.test(title) || isLeadLevelTitle(title)) return "senior";
-  if (/\b(intern|internship|junior|jr|entry.level|associate|new grad|graduate)\b/i.test(title) ||
-    /\b(?:engineer|developer)\s+(?:i|1)\b/i.test(title)) return "entry";
-  if (/\b(mid.level|intermediate)\b/i.test(title) || /\b(?:engineer|developer)\s+(?:ii|2)\b/i.test(title)) return "mid";
+  if (/\b(intern|internship|junior|jr|entry.level|associate|new grad|graduate)\b/i.test(title)) return "entry";
+  if (/\b(mid.level|intermediate)\b/i.test(title)) return "mid";
   return null;
 }
 
@@ -209,6 +208,109 @@ export function extractQualifications(description: string) {
     preferredGroups: uniquePreferred,
     ambiguousGroups: uniqueAmbiguous,
   };
+}
+
+export interface ExperienceRequirementSummary {
+  requiredYears: number | null;
+  preferredYears: number | null;
+  ambiguousYears: number | null;
+  requiredEvidence: string[];
+  preferredEvidence: string[];
+  ambiguousEvidence: string[];
+}
+
+const yearWords: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+};
+
+/** Extracts explicit experience-year statements without assigning meaning to employer level numbers. */
+export function extractExperienceRequirements(description: string): ExperienceRequirementSummary {
+  const result: ExperienceRequirementSummary = {
+    requiredYears: null, preferredYears: null, ambiguousYears: null,
+    requiredEvidence: [], preferredEvidence: [], ambiguousEvidence: [],
+  };
+  let section: "required" | "preferred" | null = null;
+  const lines = description.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const heading = line.match(/^([^:]{2,50}):\s*(.*)$/);
+    const headingText = heading?.[1] ?? line;
+    const rest = heading?.[2];
+    if (/^\s*(?:preferred(?: qualifications| experience)?|nice to have|desired qualifications|bonus qualifications)\s*:?\s*$/i.test(line)) {
+      section = "preferred";
+      continue;
+    }
+    if (/^\s*(?:requirements?|required|required qualifications|minimum qualifications|minimum experience|must have)\s*:?\s*$/i.test(line)) {
+      section = "required";
+      continue;
+    }
+    if (/^(?:responsibilities|about us|benefits|compensation|what you(?:'|’)ll do)\b/i.test(line)) {
+      section = null;
+      continue;
+    }
+    const lineSection = heading && rest !== undefined && /^experience(?: requirements?)?$/i.test(headingText.trim())
+      ? null
+      : heading && rest !== undefined && /\b(?:preferred|nice to have|desired qualifications|bonus qualifications)\b/i.test(headingText)
+      ? "preferred"
+      : heading && rest !== undefined && /\b(?:requirements?|required|required qualifications|minimum qualifications|minimum experience|must have)\b/i.test(headingText)
+      ? "required"
+      : section;
+    const text = heading && rest ? rest : line;
+    const clauses = text.split(/(?<=[.!?;])\s+|,\s*(?=(?:preferred|ideally|nice.to.have|a plus|bonus|desired|desirable)\b)/i)
+      .map((clause) => clause.trim()).filter(Boolean);
+    for (const clause of clauses) {
+      for (const match of clause.matchAll(/\b(at least\s+|minimum(?: of)?\s+|min\.?\s+)?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\s*(?:[-–—]|to)\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten))?\s*\+?\s+years?\s*(?:of\s+)?(?:(?:relevant|related|professional|work|industry|commercial|engineering|software|hands.on)\s+)*(?:experience|exp\b|in\b)?/giu)) {
+        const yearToken = match[2].toLowerCase();
+        const years = /^\d+$/.test(yearToken) ? Number(yearToken) : yearWords[yearToken];
+        if (!Number.isInteger(years) || years < 0 || years > 50) continue;
+        const explicitlyPreferred = lineSection === "preferred" || /\b(preferred|ideally|nice.to.have|a plus|bonus|desired|desirable)\b/i.test(clause);
+        const explicitlyRequired = Boolean(match[1]) || /\b(required|requirement|must have|mandatory|minimum qualifications|essential)\b/i.test(clause) || lineSection === "required";
+        if (!/\bexperience\b|\bin\b/i.test(match[0]) && !explicitlyPreferred && !explicitlyRequired) continue;
+        const category = explicitlyPreferred ? "preferred" : explicitlyRequired ? "required" : "ambiguous";
+        if (category === "required") {
+          result.requiredYears = Math.max(result.requiredYears ?? 0, years);
+          result.requiredEvidence.push(clause);
+        } else if (category === "preferred") {
+          result.preferredYears = Math.max(result.preferredYears ?? 0, years);
+          result.preferredEvidence.push(clause);
+        } else {
+          result.ambiguousYears = Math.max(result.ambiguousYears ?? 0, years);
+          result.ambiguousEvidence.push(clause);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+/** Only recognizes explicit candidate statements scoped to professional software/engineering experience. */
+export function extractExplicitProfessionalYears(resume: string): number | null {
+  const clauses = resume.split(/\r?\n|[.!?;]/).map((item) => item.trim()).filter(Boolean);
+  const values: number[] = [];
+  for (const clause of clauses) {
+    if (/\bno\s+(?:paid\s+)?(?:professional\s+)?(?:software|engineering|technical)\s+experience\b/i.test(clause) ||
+      /\bzero\s+years?\s+(?:of\s+)?(?:professional\s+)?(?:software|engineering|technical)\s+experience\b/i.test(clause)) {
+      values.push(0);
+      continue;
+    }
+    const scoped = /\b(?:professional|software|engineering|technical)\b/i.test(clause);
+    if (!scoped) continue;
+    const matches = [
+      ...clause.matchAll(/\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s*\+?\s+years?\s+(?:of\s+)?(?:(?:professional|software|engineering|technical|relevant)\s+){1,3}experience\b/giu),
+      ...clause.matchAll(/\b(?:professional|software|engineering|technical)\s+(?:software\s+|engineering\s+)?experience\s*[:,-]?\s*(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s*\+?\s+years?\b/giu),
+    ];
+    for (const match of matches) {
+      const token = match[1].toLowerCase();
+      const years = /^\d+$/.test(token) ? Number(token) : yearWords[token];
+      if (Number.isInteger(years) && years >= 0 && years <= 50) values.push(years);
+    }
+  }
+  return values.length ? Math.max(...values) : null;
+}
+
+export function hasUnmappedEmployerLevel(title: string): boolean {
+  return /\b(?:level\s+(?:[1-9]|i|ii|iii|iv|v|vi|vii|viii|ix|x)|(?:engineer|developer|scientist)\s+(?:i|ii|iii|iv|v|[1-9]))\b/i.test(title);
 }
 
 function skillGroups(clause: string): string[][] {
