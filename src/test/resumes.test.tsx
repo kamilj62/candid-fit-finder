@@ -74,19 +74,31 @@ it("shows latest active family versions first and keeps upload collapsed until r
   ];
   renderPage();
 
-  expect(screen.getByText(/Latest active version 2/)).toBeInTheDocument();
-  expect(screen.getByText(/Archived · unavailable for new searches and applications/)).toBeInTheDocument();
-  expect(screen.queryByLabelText("Original file (optional)")).not.toBeInTheDocument();
+  expect(screen.getByText(/v2 · Updated .* · Default résumé/)).toBeInTheDocument();
+  expect(screen.getAllByText("Software Engineer", { exact: true })).toHaveLength(1);
+  expect(screen.getByText("Upload, update and manage your résumés in one place.")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "View" })[0]).toHaveClass("min-h-12", "w-full", "justify-center", "text-base", "bg-[#EAF3FC]", "text-[#234B70]");
+  expect(screen.getAllByRole("button", { name: "View" })[0].querySelector("svg")).toHaveClass("size-5");
+  expect(screen.getAllByRole("button", { name: "Delete" })[0]).toHaveClass("min-h-12", "w-full", "justify-center", "text-base", "bg-[#FFF0F0]", "text-[#A73333]");
+  expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Replace" })).not.toBeInTheDocument();
+  expect(screen.getByText(/· Archived/)).toBeInTheDocument();
+  expect(screen.getByText("Unavailable for new searches and applications")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Choose a résumé file")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Upload résumé" }));
-  expect(screen.getByLabelText("Original file (optional)")).toBeInTheDocument();
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(screen.getByLabelText("Name")).toBeInTheDocument();
+  expect(screen.getByLabelText("Category")).toBeInTheDocument();
+  expect(screen.getByLabelText("Choose a résumé file")).toBeInTheDocument();
 });
 
 it("previews private originals through a short-lived signed URL and offers download", async () => {
   mocks.resumes = [savedResume()];
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "Preview résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "View" }));
   expect(await screen.findByTitle("Preview Software Engineer")).toHaveAttribute("src", "https://private.example.test/signed");
   expect(mocks.signedUrl).toHaveBeenCalledWith("owner-id/original.pdf", 300);
+  expect(screen.getByRole("button", { name: "Download original" }).querySelector("svg")).toHaveClass("lucide-download");
   fireEvent.click(screen.getByRole("button", { name: "Download original" }));
   await waitFor(() => expect(mocks.download).toHaveBeenCalledWith("owner-id/original.pdf"));
 });
@@ -99,23 +111,36 @@ it("creates updated versions from the selected active version and can rename the
   mocks.extractResumeText.mockResolvedValue({ text: "New immutable source text" });
   renderPage();
 
-  fireEvent.click(screen.getByRole("button", { name: "Rename / category" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("heading", { name: "Version history" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Default selection" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Import details into profile" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Archive options" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Résumé name"), { target: { value: "Backend Engineer" } });
   fireEvent.change(screen.getByLabelText("Category"), { target: { value: "Software Engineer" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save name and category" }));
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("update_resume_family_metadata", {
     p_resume_id: "resume-v2", p_label: "Backend Engineer", p_category: "Software Engineer",
   }));
 
-  fireEvent.click(screen.getByText("View version history"));
-  fireEvent.click(screen.getAllByRole("button", { name: "Set as default" })[0]!);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Set as default" }));
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("set_default_resume", { p_resume_id: "resume-v2" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "Upload updated version" }));
-  fireEvent.change(screen.getByLabelText("Original file (optional)"), { target: { files: [new File(["new"], "v3.txt", { type: "text/plain" })] } });
+  fireEvent.click(screen.getByRole("button", { name: "Upload updated résumé" }));
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(screen.getByText("Software Engineer · Software Engineer · current version 2")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Category")).not.toBeInTheDocument();
+  const updatedSave = screen.getByRole("button", { name: "Save updated résumé" });
+  expect(updatedSave).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Choose a résumé file"), { target: { files: [new File(["new"], "v3.txt", { type: "text/plain" })] } });
   await screen.findByText(/Résumé text extracted successfully/);
-  fireEvent.click(screen.getByRole("button", { name: "Save new immutable version" }));
+  expect(screen.getByText("v3.txt")).toBeInTheDocument();
+  expect(updatedSave).toBeEnabled();
+  fireEvent.click(updatedSave);
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("create_resume_version", expect.objectContaining({
+    p_label: "Software Engineer", p_category: "Software Engineer",
     p_previous_id: "resume-v2", p_resume_text: "New immutable source text",
   })));
 });
@@ -124,7 +149,7 @@ it("archives referenced families instead of deleting historical application mate
   mocks.resumes = [savedResume()];
   mocks.rpc.mockResolvedValue({ data: { action: "archived", reference_count: 1 }, error: null });
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "Delete résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("begin_resume_family_delete", { p_resume_id: "resume-v1" }));
@@ -132,6 +157,17 @@ it("archives referenced families instead of deleting historical application mate
   expect(mocks.remove).not.toHaveBeenCalled();
   expect(mocks.rpc).not.toHaveBeenCalledWith("finalize_resume_family_delete", expect.anything());
   expect(mocks.refresh).toHaveBeenCalled();
+});
+
+it("keeps archive confirmation inside the edit panel and archives only after confirmation", async () => {
+  mocks.resumes = [savedResume()];
+  mocks.rpc.mockResolvedValue({ data: null, error: null });
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Archive family" }));
+  expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Archive résumé" }));
+  await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("archive_resume_family", { p_resume_id: "resume-v1" }));
 });
 
 it("removes private files before finalizing permanent deletion of unreferenced versions", async () => {
@@ -145,13 +181,37 @@ it("removes private files before finalizing permanent deletion of unreferenced v
     ? { data: { action: "delete", files: [{ object_path: "owner-id/original.pdf" }, { object_path: "owner-id/second.pdf" }] }, error: null }
     : { data: true, error: null });
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "Delete résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("finalize_resume_family_delete", { p_resume_id: "resume-v2" }));
   expect(mocks.remove).toHaveBeenCalledWith(["owner-id/original.pdf", "owner-id/second.pdf"]);
   expect(mocks.remove.mock.invocationCallOrder[0]).toBeLessThan(mocks.rpc.mock.invocationCallOrder[1]!);
   expect(await readResumeProposalCache(cachedProposal)).toBeNull();
+});
+
+it("immediately removes a successfully deleted résumé from the list without a page refresh", async () => {
+  mocks.resumes = [savedResume()];
+  const viewRef: { current?: ReturnType<typeof render> } = {};
+  mocks.rpc.mockImplementation(async (name: string) => {
+    if (name === "begin_resume_family_delete") return { data: { action: "delete", files: [] }, error: null };
+    if (name === "finalize_resume_family_delete") {
+      mocks.resumes = [];
+      return { data: true, error: null };
+    }
+    return { data: null, error: null };
+  });
+  mocks.refresh.mockImplementation(async () => {
+    viewRef.current?.rerender(<MemoryRouter><ResumesPage /></MemoryRouter>);
+  });
+  viewRef.current = renderPage();
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+
+  await waitFor(() => expect(screen.queryByRole("button", { name: "View" })).not.toBeInTheDocument());
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Résumé permanently deleted" }));
 });
 
 it("does not finalize deletion when the Storage API rejects the owner’s file removal", async () => {
@@ -161,7 +221,7 @@ it("does not finalize deletion when the Storage API rejects the owner’s file r
     : { data: true, error: null });
   mocks.remove.mockResolvedValue({ error: new Error("Storage API rejected deletion") });
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "Delete résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
   await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not finish résumé deletion" })));
@@ -186,12 +246,12 @@ it("safely retries an interrupted partial Storage deletion by listing only files
     ? { data: { action: "delete", files: [{ object_path: "owner-id/original.pdf" }] }, error: null }
     : { data: true, error: null });
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "Delete résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not finish résumé deletion" })));
   expect(mocks.rpc).not.toHaveBeenCalledWith("finalize_resume_family_delete", expect.anything());
 
-  fireEvent.click(screen.getByRole("button", { name: "Delete résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("finalize_resume_family_delete", { p_resume_id: "resume-v1" }));
   expect(mocks.remove).toHaveBeenCalledTimes(1);
@@ -201,14 +261,17 @@ it("safely retries an interrupted partial Storage deletion by listing only files
 it("keeps archived families available for safe deletion retry while hiding them from active actions", () => {
   mocks.resumes = [savedResume({ archived_at: "2026-12-11T00:00:00Z", deletion_pending_at: "2026-12-12T00:00:00Z" })];
   renderPage();
-  expect(screen.queryByRole("button", { name: "Upload updated version" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.queryByRole("button", { name: "Set as default" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Delete résumé" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Import details into profile" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Upload updated résumé" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
 });
 
 function selectFile(name: string, text = "original document") {
   const file = new File([text], name, { type: "application/octet-stream" });
-  fireEvent.change(screen.getByLabelText("Original file (optional)"), { target: { files: [file] } });
+  fireEvent.change(screen.getByLabelText("Choose a résumé file"), { target: { files: [file] } });
   return file;
 }
 
@@ -233,7 +296,7 @@ it("populates editable searchable text, shows progress, and preserves the origin
   fireEvent.change(textField, { target: { value: "Reviewed Python experience" } });
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Software résumé" } });
   fireEvent.change(screen.getByLabelText("Category"), { target: { value: "Software Engineer" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save original résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save résumé" }));
 
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("create_resume_version", expect.objectContaining({
     p_resume_text: "Reviewed Python experience",
@@ -251,7 +314,7 @@ it("saves a successful extraction without opening or editing searchable text", a
   expect(screen.queryByLabelText("Searchable text")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "AI Engineer résumé" } });
   fireEvent.change(screen.getByLabelText("Category"), { target: { value: "AI/ML Engineer" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save original résumé" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save résumé" }));
   await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("create_resume_version", expect.objectContaining({ p_resume_text: "Verified résumé experience" })));
   expect(mocks.upload).toHaveBeenCalledWith(expect.stringMatching(/^owner-id\//), file, expect.objectContaining({ upsert: false }));
 });
@@ -266,7 +329,7 @@ it("keeps failed extraction visible and blocks save until the user enters search
 
   expect(await screen.findByRole("alert")).toHaveTextContent("original file is still selected");
   expect(screen.getByRole("button", { name: "View or edit extracted text" })).toHaveAttribute("aria-expanded", "true");
-  const saveButton = screen.getByRole("button", { name: "Save original résumé" });
+  const saveButton = screen.getByRole("button", { name: "Save résumé" });
   expect(saveButton).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Searchable text"), { target: { value: "Manually verified text" } });
   expect(saveButton).toBeEnabled();
@@ -306,7 +369,7 @@ it("requires acknowledgment before saving a partial extraction", async () => {
   fireEvent.change(screen.getByLabelText("Category"), { target: { value: "Software Engineer" } });
 
   expect(await screen.findByRole("alert")).toHaveTextContent("PDF page 2");
-  const saveButton = screen.getByRole("button", { name: "Save original résumé" });
+  const saveButton = screen.getByRole("button", { name: "Save résumé" });
   expect(saveButton).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: /compared the extracted text/ }));
   expect(saveButton).toBeEnabled();
