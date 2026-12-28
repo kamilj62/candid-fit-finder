@@ -16,6 +16,7 @@ if not re.fullmatch(r"ci[0-9]+a[0-9]+", PROJECT_ID):
 
 CONTAINER = f"supabase_db_{PROJECT_ID}"
 OWNER_ID = str(uuid.uuid4())
+QUOTA_OWNER_ID = str(uuid.uuid4())
 RESUME_ID = str(uuid.uuid4())
 SERIES_ID = str(uuid.uuid4())
 LIBRARY_RESUME_ID = str(uuid.uuid4())
@@ -134,6 +135,8 @@ def main() -> int:
     fixture_sql = """
     insert into auth.users (id, email)
     values (:'owner_id', 'ci-concurrency@example.test');
+    insert into auth.users (id, email)
+    values (:'quota_owner_id', 'ci-quota-concurrency@example.test');
 
     insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
     values (:'resume_id', :'owner_id', :'series_id', 1, 'CI original', 'Custom', 'Synthetic test résumé');
@@ -212,6 +215,7 @@ def main() -> int:
     """
     variables = {
         "owner_id": OWNER_ID,
+        "quota_owner_id": QUOTA_OWNER_ID,
         "resume_id": RESUME_ID,
         "series_id": SERIES_ID,
         "library_resume_id": LIBRARY_RESUME_ID,
@@ -475,7 +479,7 @@ def main() -> int:
         end;
         $$;
         """
-        quota_outputs = run_pair(quota_sql, {"owner_id": OWNER_ID}, QUOTA_BARRIER_ID)
+        quota_outputs = run_pair(quota_sql, {"owner_id": QUOTA_OWNER_ID}, QUOTA_BARRIER_ID)
         if marker_count(quota_outputs, "CI_QUOTA=reserved") != 1 or marker_count(
             quota_outputs, "CI_QUOTA=blocked"
         ) != 1:
@@ -1295,8 +1299,8 @@ def main() -> int:
         return 0
     finally:
         psql(
-            "delete from public.himalayas_listing_tombstones where external_id_hash in (encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'), encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id', :'himalayas_agent_job_id') or external_id in (:'himalayas_external_id', :'himalayas_agent_external_id'); delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
-            {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID, "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
+            "delete from public.himalayas_listing_tombstones where external_id_hash in (encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'), encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id in (:'owner_id', :'quota_owner_id'); delete from public.jobs where id in (:'job_id', :'himalayas_job_id', :'himalayas_agent_job_id') or external_id in (:'himalayas_external_id', :'himalayas_agent_external_id'); delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
+            {"owner_id": OWNER_ID, "quota_owner_id": QUOTA_OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID, "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
         )
 
 
