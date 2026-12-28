@@ -23,6 +23,15 @@ psql = _harness["psql"]
 
 
 class ConcurrencyUuidParsingTests(unittest.TestCase):
+    def test_accepts_valid_psql_variable_names_with_digits(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, "", "")
+        with patch("subprocess.run", return_value=completed) as run:
+            psql("select :compare_resume_v2_id", {
+                "compare_resume_v2_id": "2b73798c-3ef1-4e39-83e1-4b2b35e44abe",
+            })
+        command = run.call_args.args[0]
+        self.assertIn("compare_resume_v2_id=2b73798c-3ef1-4e39-83e1-4b2b35e44abe", command)
+
     def test_accepts_single_uuid_from_postgres_single_column_output(self) -> None:
         value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
         self.assertEqual(parse_uuid_text(f"\n{value}\n", "resume id"), value)

@@ -93,7 +93,7 @@ def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
         "postgres",
     ]
     for name, value in (variables or {}).items():
-        if not re.fullmatch(r"[a-z_]+", name) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", name) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError("Unsafe psql variable rejected.")
         if name in UUID_PSQL_VARIABLES:
             value = parse_uuid_text(value, f"psql variable {name}")
