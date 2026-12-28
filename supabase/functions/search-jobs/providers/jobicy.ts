@@ -6,8 +6,10 @@ import {
   type ProviderBudgetDecision,
   type ProviderSearchQuery,
 } from "./types.ts";
+import { assessCountryEligibility } from "./geography.ts";
 
 const API_URL = "https://jobicy.com/api/jobs";
+const JOBICY_CACHE_KEY = "0".repeat(64);
 const SNAPSHOT_LIMIT = 100;
 const MAX_HTML_LENGTH = 120_000;
 const MAX_DESCRIPTION_LENGTH = 30_000;
@@ -48,17 +50,21 @@ export class JobicyProvider implements JobProvider {
       this.snapshotPromise = this.loadSnapshot(budget);
     }
     const records = await this.snapshotPromise;
-    return records.filter((record) => matchesTitle(query.title, record.title) && isEligibleSeniority(query.experienceLevel, record.seniority));
+    return records.flatMap((record) => {
+      if (!matchesTitle(query.title, record.title) || !isEligibleSeniority(query.experienceLevel, record.seniority)) return [];
+      const status = assessCountryEligibility(record.locationRestrictions ?? splitGeography(record.geographicEligibility ?? ""), query.country);
+      return status === "ineligible" ? [] : [{ ...record, geographicEligibilityStatus: status }];
+    });
   }
 
   private async loadSnapshot(budget: ProviderBudget): Promise<NormalizedJobRecord[]> {
-    if (!budget.claimJobicySnapshot || !budget.completeJobicySnapshot || !budget.releaseJobicySnapshot) {
+    if (!budget.claimSnapshot || !budget.completeSnapshot || !budget.releaseSnapshot) {
       throw new JobProviderError(this.id, "unavailable");
     }
 
     let envelope: SnapshotEnvelope;
     try {
-      const result: unknown = await budget.claimJobicySnapshot();
+      const result: unknown = await budget.claimSnapshot(this.id, JOBICY_CACHE_KEY);
       if (!isRecord(result) || typeof result.allowed !== "boolean") throw new Error("Invalid snapshot control response");
       envelope = result as SnapshotEnvelope;
     } catch {
@@ -135,7 +141,7 @@ export class JobicyProvider implements JobProvider {
         const record = normalizeJobicyListing(raw);
         return record ? [record] : [];
       });
-      await budget.completeJobicySnapshot(records, leaseId);
+      await budget.completeSnapshot(this.id, JOBICY_CACHE_KEY, records, leaseId);
       return records;
     } catch (error) {
       await this.releaseQuietly(budget, leaseId);
@@ -145,7 +151,7 @@ export class JobicyProvider implements JobProvider {
   }
 
   private async releaseQuietly(budget: ProviderBudget, leaseId: string) {
-    try { await budget.releaseJobicySnapshot?.(leaseId); } catch { /* The lease expires automatically. */ }
+    try { await budget.releaseSnapshot?.(this.id, JOBICY_CACHE_KEY, leaseId); } catch { /* The lease expires automatically. */ }
   }
 }
 
@@ -163,7 +169,6 @@ export function normalizeJobicyListing(value: unknown): NormalizedJobRecord | nu
   const rawEligibility = htmlToPlainText(stringField(value.jobGeo, 200));
   // The free feed is remote-only, but unknown/ambiguous regions are not treated
   // as US eligible. Worldwide and North American labels explicitly include US.
-  if (!isUsEligible(rawEligibility)) return null;
 
   const rawDescription = typeof value.jobDescription === "string" ? value.jobDescription : "";
   const descriptionSource = rawDescription.slice(0, MAX_HTML_LENGTH);
@@ -198,6 +203,8 @@ export function normalizeJobicyListing(value: unknown): NormalizedJobRecord | nu
     seniority,
     employmentType,
     geographicEligibility: rawEligibility,
+    locationRestrictions: splitGeography(rawEligibility),
+    geographicEligibilityStatus: "unknown",
   };
 }
 
@@ -263,9 +270,9 @@ function isRemoteQuery(location: string): boolean {
   return /^(remote|united states|usa|us)$/i.test(location.trim());
 }
 
-function isUsEligible(value: string): boolean {
-  const normalized = value.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
-  return /\b(us|usa|u s a|united states|north america|worldwide|anywhere|global|americas)\b/.test(normalized);
+function splitGeography(value: string): string[] {
+  if (/\b(worldwide|anywhere|global)\b/i.test(value)) return [];
+  return value.split(/[,;|/]|\s+and\s+/i).map((item) => item.trim()).filter(Boolean).slice(0, 20);
 }
 
 function safeJobicyUrl(value: unknown): string | null {
@@ -310,7 +317,7 @@ function parseCachedRecords(value: unknown): NormalizedJobRecord[] {
     typeof item.description === "string" && item.description.length <= MAX_DESCRIPTION_LENGTH &&
     item.workplace === "remote" && item.sourceAttribution === "Jobicy" &&
     typeof item.originalUrl === "string" && safeJobicyUrl(item.originalUrl) !== null &&
-    item.applicationUrl === item.originalUrl && typeof item.geographicEligibility === "string" && isUsEligible(item.geographicEligibility) &&
+    item.applicationUrl === item.originalUrl && typeof item.geographicEligibility === "string" &&
     (item.seniority == null || typeof item.seniority === "string") &&
     (item.employmentType == null || typeof item.employmentType === "string") &&
     (item.descriptionCompleteness === "full" || item.descriptionCompleteness === "excerpt" || item.descriptionCompleteness === "unknown"));

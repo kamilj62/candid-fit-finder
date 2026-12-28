@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { htmlToPlainText, JobicyProvider, normalizeJobicyListing } from "../supabase/functions/search-jobs/providers/jobicy";
-import type { NormalizedJobRecord, ProviderBudget, ProviderSearchQuery } from "../supabase/functions/search-jobs/providers/types";
+import type { JobProviderId, NormalizedJobRecord, ProviderBudget, ProviderSearchQuery } from "../supabase/functions/search-jobs/providers/types";
 
 const fixture = {
   id: 87123,
@@ -25,9 +25,9 @@ function budget(overrides: Partial<ProviderBudget> = {}, claim: unknown = {
   return {
     reserve: vi.fn(async () => ({ allowed: true as const })),
     cooldown: vi.fn(async () => undefined),
-    claimJobicySnapshot: vi.fn(async () => claim),
-    completeJobicySnapshot: vi.fn(async (_records: NormalizedJobRecord[]) => undefined),
-    releaseJobicySnapshot: vi.fn(async () => undefined),
+    claimSnapshot: vi.fn(async () => claim),
+    completeSnapshot: vi.fn(async (_provider: JobProviderId, _key: string, _records: NormalizedJobRecord[], _lease: string) => undefined),
+    releaseSnapshot: vi.fn(async () => undefined),
     ...overrides,
   } satisfies ProviderBudget;
 }
@@ -59,8 +59,8 @@ describe("Jobicy public provider adapter", () => {
   });
 
   it("rejects ambiguous or non-US eligibility and unsafe application links", () => {
-    expect(normalizeJobicyListing({ ...fixture, jobGeo: "Europe" })).toBeNull();
-    expect(normalizeJobicyListing({ ...fixture, jobGeo: "" })).toBeNull();
+    expect(normalizeJobicyListing({ ...fixture, jobGeo: "Europe" })).toMatchObject({ geographicEligibilityStatus: "unknown" });
+    expect(normalizeJobicyListing({ ...fixture, jobGeo: "" })).toMatchObject({ geographicEligibilityStatus: "unknown" });
     expect(normalizeJobicyListing({ ...fixture, url: "https://attacker.example/apply" })).toBeNull();
   });
 
@@ -82,7 +82,7 @@ describe("Jobicy public provider adapter", () => {
     const fetcher = vi.fn<typeof fetch>();
     const quota = budget();
     await expect(new JobicyProvider(fetcher).search(query({ location: "Los Angeles, CA" }), quota)).resolves.toEqual([]);
-    expect(quota.claimJobicySnapshot).not.toHaveBeenCalled();
+    expect(quota.claimSnapshot).not.toHaveBeenCalled();
     expect(quota.reserve).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -100,7 +100,7 @@ describe("Jobicy public provider adapter", () => {
       count: "100", geo: "usa", industry: "engineering,data-science", order: "newest",
     });
     expect(quota.reserve).toHaveBeenCalledTimes(1);
-    expect(quota.completeJobicySnapshot).toHaveBeenCalledTimes(1);
+    expect(quota.completeSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("coalesces concurrent searches into the same shared snapshot refresh", async () => {
@@ -158,7 +158,7 @@ describe("Jobicy public provider adapter", () => {
     const quota = budget();
     await expect(new JobicyProvider(fetcher).search(query(), quota)).rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: 120 });
     expect(quota.cooldown).toHaveBeenCalledWith("jobicy", 120);
-    expect(quota.releaseJobicySnapshot).toHaveBeenCalledTimes(1);
+    expect(quota.releaseSnapshot).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
@@ -171,9 +171,9 @@ describe("Jobicy public provider adapter", () => {
   it("fails closed if the shared reservation or cache persistence is unavailable", async () => {
     const noReservation = budget({ reserve: vi.fn(async () => ({ allowed: false as const, reason: "budget_exhausted" as const })) });
     await expect(new JobicyProvider(vi.fn<typeof fetch>()).search(query(), noReservation)).rejects.toMatchObject({ reason: "budget_exhausted" });
-    const cacheFailure = budget({ completeJobicySnapshot: vi.fn(async () => { throw new Error("database unavailable"); }) });
+    const cacheFailure = budget({ completeSnapshot: vi.fn(async () => { throw new Error("database unavailable"); }) });
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ success: true, jobs: [fixture] }));
     await expect(new JobicyProvider(fetcher).search(query(), cacheFailure)).rejects.toMatchObject({ reason: "unavailable" });
-    expect(cacheFailure.releaseJobicySnapshot).toHaveBeenCalledTimes(1);
+    expect(cacheFailure.releaseSnapshot).toHaveBeenCalledTimes(1);
   });
 });

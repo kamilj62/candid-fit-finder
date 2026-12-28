@@ -147,6 +147,10 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
   const canEdit = ["discovered", "shortlisted", "preparing", "ready_for_review", "approved"].includes(application.status);
   const dirty = resumeId !== application.resume_id || draftResume !== application.draft_resume || draftLetter !== application.draft_cover_letter;
   const complete = Boolean(draftResume.trim() && draftLetter.trim());
+  const listingExpired = Boolean(application.jobs?.provider_closed_at || application.jobs?.provider_redacted_at ||
+    (application.jobs?.provider_expires_at && Date.parse(application.jobs.provider_expires_at) <= Date.now()));
+  const applicationUrl = safeExternalJobUrl(application.jobs?.application_url ?? application.jobs?.url);
+  const sourceUrl = safeExternalJobUrl(application.jobs?.source_url);
 
   async function update(commit: () => PromiseLike<{ error: unknown }>, success: string) {
     setBusy(true);
@@ -193,6 +197,16 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
     <div className="grid items-start gap-4 lg:grid-cols-[2fr_1fr]">
       <Panel title={application.jobs ? `${application.jobs.title} at ${application.jobs.company}` : "Application materials"}>
         <p className="text-sm text-primary">{statusLabel[application.status]} · {application.draft_version ? `Draft v${application.draft_version}` : "Awaiting first draft"}</p>
+        {application.jobs?.source_attribution && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {sourceUrl ? <a className="text-primary underline-offset-2 hover:underline" href={sourceUrl} target="_blank" rel="noopener noreferrer">Source · {application.jobs.source_attribution}</a>
+            : <span>Source · {application.jobs.source_attribution}</span>}
+          {applicationUrl && <a className="text-primary underline-offset-2 hover:underline" href={applicationUrl} target="_blank" rel="noopener noreferrer">
+            {application.jobs.source.toLowerCase() === "himalayas" ? "Apply via Himalayas" : "Open job listing"}
+          </a>}
+        </div>}
+        {listingExpired && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Provider listing details are no longer available because this listing expired or closed. Your application history and saved materials are preserved.
+        </p>}
         <Field label="Original résumé version">
           <select className={selectClass} value={resumeId} disabled={!canEdit || busy}
             onChange={(event) => {
@@ -259,6 +273,14 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
       <ApplicationHistory application={application} />
     </div>
   );
+}
+
+function safeExternalJobUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? value : null;
+  } catch { return null; }
 }
 
 export default function ApplicationsPage() {

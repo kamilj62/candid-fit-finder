@@ -133,7 +133,7 @@ jobs:
             --expected-image-id "$(cat "$RUNNER_TEMP/pinned-postgres-image-id")" \
             --container "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
-      - name: Apply and verify all eleven application migrations
+      - name: Apply and verify all twelve application migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -159,13 +159,14 @@ jobs:
               '20261226000600',
               '20261226000900',
               '20261226001000',
-              '20261226001100'
+              '20261226001100',
+              '20261226001200'
             )")"
-          if [[ "$applied" != "11" ]]; then
-            echo "Expected eleven application migrations to be recorded; found ${applied}."
+          if [[ "$applied" != "12" ]]; then
+            echo "Expected twelve application migrations to be recorded; found ${applied}."
             exit 1
           fi
-          echo "All eleven application migrations are recorded in the isolated database."
+          echo "All twelve application migrations are recorded in the isolated database."
 
       - name: Verify the résumé migration preserves existing profiles
         shell: bash
@@ -187,7 +188,8 @@ jobs:
             supabase/tests/job_provider_budget.sql \
             supabase/tests/jobicy_provider.sql \
             supabase/tests/candidate_eligibility.sql \
-            supabase/tests/resume_library_management.sql >"$log" 2>&1; then
+            supabase/tests/resume_library_management.sql \
+            supabase/tests/himalayas_provider.sql >"$log" 2>&1; then
             echo "A SQL integration suite failed; sanitized CLI output follows."
             python3 scripts/ci/print-sanitized-log.py "$log"
             exit 1

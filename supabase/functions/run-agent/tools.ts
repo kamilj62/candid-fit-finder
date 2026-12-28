@@ -7,6 +7,11 @@ export interface AgentJob {
   company: string;
   location: string;
   description: string;
+  source?: string;
+  sourceAttribution?: string;
+  url?: string | null;
+  sourceUrl?: string | null;
+  applicationUrl?: string | null;
   fitScore: number;
   recommendation: "apply" | "maybe" | "skip";
   reasons: string[];

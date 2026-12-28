@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import JobCard, { type Job } from "@/components/JobCard";
 
@@ -26,5 +26,14 @@ describe("JobCard recommendation labels", () => {
 
     rerender(<JobCard job={{ ...job, fitScore: 18, recommendation: "skip" }} rank={1} />);
     expect(screen.getByText("Not recommended")).toBeInTheDocument();
+  });
+
+  it("shows Himalayas attribution and keeps the provider applicationLink byte-for-byte", () => {
+    const applicationLink = "https://jobs.example.test/role?source=himalayas&token=%2f";
+    const sourceLink = "https://himalayas.app/companies/example/jobs/role";
+    render(<JobCard job={{ ...job, source: "Himalayas", sourceAttribution: "Himalayas", sourceUrl: sourceLink, applicationUrl: applicationLink }} rank={1} />);
+    expect(screen.getByRole("link", { name: "Source · Himalayas" })).toHaveAttribute("href", sourceLink);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByRole("link", { name: "Apply via Himalayas" })).toHaveAttribute("href", applicationLink);
   });
 });

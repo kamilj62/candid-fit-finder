@@ -23,24 +23,29 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
     return jsonResponse({ error: "Missing job data" }, 400);
   }
 
-  const title = singleLine(job.title);
-  const employer = singleLine(job.company);
+  const jobId = isUuid(job.id) ? job.id : isUuid(body.jobId) ? body.jobId : null;
+  const persistedJob = jobId ? await context.readJob(jobId) : null;
+  if (jobId && !persistedJob) return jsonResponse({ error: "The saved job could not be verified" }, 404);
+  const title = singleLine(persistedJob?.title ?? job.title);
+  const employer = singleLine(persistedJob?.company ?? job.company);
   const sourceLines = eligibleLines(resume);
   const input = JSON.stringify({
     resume_lines: [...sourceLines].map(([line, text]) => ({ line, text })),
     job: {
-      title, company: employer, location: singleLine(job.location),
-      description: typeof job.description === "string" ? job.description.slice(0, 12000) : "",
+      title, company: employer, location: singleLine(persistedJob?.location),
+      description: persistedJob?.description.slice(0, 12000) ?? "",
     },
   });
 
   const anthropicKey = Deno.env.get("ANTHROPIC_API_KEY");
   const openAIKey = Deno.env.get("OPENAI_API_KEY");
   let excerpts: string[] | null = null;
-  if (anthropicKey && sourceLines.size) {
+  // Missing/unverifiable provenance uses the local deterministic template.
+  const blockedFromExternalAI = !persistedJob || persistedJob.source.toLowerCase() === "himalayas";
+  if (!blockedFromExternalAI && anthropicKey && sourceLines.size) {
     excerpts = readSelection(await callAnthropic(anthropicKey, input), sourceLines);
   }
-  if (!excerpts && openAIKey && sourceLines.size) {
+  if (!blockedFromExternalAI && !excerpts && openAIKey && sourceLines.size) {
     excerpts = readSelection(await callOpenAI(openAIKey, input), sourceLines);
   }
 

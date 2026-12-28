@@ -69,7 +69,11 @@ export function useMatches(scope: "recent" | "saved" | "dismissed" = "recent") {
       else query = query.eq("status", scope);
       const { data, error } = await query;
       if (error) throw error;
-      return data.flatMap((match) => match.jobs ? [toJob(match.jobs, match)] : []);
+      const now = Date.now();
+      return data.flatMap((match) => match.jobs &&
+        !(match.jobs.provider_expires_at && Date.parse(match.jobs.provider_expires_at) <= now)
+        && !match.jobs.provider_closed_at && !match.jobs.provider_redacted_at
+        ? [toJob(match.jobs, match)] : []);
     },
   });
 }
@@ -80,6 +84,8 @@ function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
   return {
     id: job.id, externalId: job.external_id, title: job.title, company: job.company, location: job.location,
     description: job.description, source: job.source, sourceAttribution: job.source_attribution,
+    sourceUrl: job.source_url, applicationUrl: job.application_url ?? job.url,
+    salaryCurrency: job.salary_currency, salaryPeriod: job.salary_period, expiresAt: job.provider_expires_at,
     descriptionCompleteness: job.description_completeness as Job["descriptionCompleteness"],
     descriptionIncomplete: job.description_completeness !== "full",
     url: job.url, workplace: job.workplace,

@@ -32,6 +32,7 @@ function isAgentJob(value: unknown): value is AgentJob {
     typeof value.company === "string" &&
     typeof value.location === "string" &&
     typeof value.description === "string" &&
+    (value.source === undefined || typeof value.source === "string") &&
     typeof value.fitScore === "number" &&
     Number.isFinite(value.fitScore) &&
     value.fitScore >= 0 &&
@@ -153,6 +154,8 @@ export function createAgentTools(
       const result = await invoke(
         "assess-fit",
         {
+          jobId: job.id,
+          source: job.source,
           jobDescription: job.description,
           resume,
         },
@@ -168,6 +171,8 @@ export function createAgentTools(
         {
           resumeId,
           job: {
+            id: job.id,
+            source: job.source,
             title: job.title,
             company: job.company,
             location: job.location,

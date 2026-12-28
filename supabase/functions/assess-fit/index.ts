@@ -1,5 +1,5 @@
 import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
-import { isRecord, jsonResponse } from "../_shared/http.ts";
+import { isRecord, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 import { candidateFactsOnly } from "../_shared/application-safety.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
@@ -88,7 +88,18 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
     ) {
       return jsonResponse({ error: "Both jobDescription and resume are required" }, 400);
     }
-    const { jobDescription, resume } = body;
+    const jobId = isUuid(body.jobId) ? body.jobId : null;
+    const persistedJob = jobId ? await context.readJob(jobId) : null;
+    if (!persistedJob) {
+      return jsonResponse({
+        assessment: "The listing source could not be verified. Review the local fit reasons and requirements before preparing an application.",
+        verdict: "review",
+      });
+    }
+    const { resume } = body;
+    // Use the owner-independent canonical listing text from the database. A
+    // client cannot pair Himalayas content with a forged source label or ID.
+    const jobDescription = persistedJob.description;
     const profile = normalizeCandidateProfile(await context.readCandidateProfile());
     const eligibility = assessMandatoryEligibility(jobDescription, resume, profile);
     const eligibilityOutput = eligibility.status === "not_required" ? {} : { eligibilityAssessment: eligibility };
@@ -97,6 +108,16 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
       return jsonResponse({
         assessment: `Confirmed mandatory eligibility conflict: ${conflicts}. This opportunity should not be prepared unless the listing or profile information is corrected.`,
         verdict: "reject",
+        ...eligibilityOutput,
+      });
+    }
+
+    // Himalayas' listing text stays in Candidate Fit Finder until external AI
+    // use is explicitly cleared. Provenance is read server-side for saved jobs.
+    if (persistedJob.source.toLowerCase() === "himalayas") {
+      return jsonResponse({
+        assessment: "This Himalayas listing was not sent to an external AI provider. Use the local estimated-fit reasons and unresolved requirements for review.",
+        verdict: "review",
         ...eligibilityOutput,
       });
     }

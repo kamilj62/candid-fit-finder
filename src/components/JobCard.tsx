@@ -24,6 +24,11 @@ export interface Job {
   descriptionTruncated?: boolean;
   descriptionCompleteness?: "full" | "excerpt" | "unknown";
   sourceAttribution?: string;
+  sourceUrl?: string | null;
+  applicationUrl?: string | null;
+  salaryCurrency?: string | null;
+  salaryPeriod?: string | null;
+  expiresAt?: string | null;
   seniority?: string | null;
   employmentType?: string | null;
   geographicEligibility?: string | null;
@@ -83,39 +88,43 @@ const getFitLabel = (score: number) => {
   return "Stretch";
 };
 
-const formatSalary = (salaryMin?: number | null, salaryMax?: number | null) => {
+const formatSalary = (salaryMin?: number | null, salaryMax?: number | null, currency = "USD", period?: string | null) => {
   const fmt = (value: number) =>
     new Intl.NumberFormat("en-US", {
       style: "currency",
-      currency: "USD",
+      currency: /^[A-Z]{3}$/.test(currency) ? currency : "USD",
       maximumFractionDigits: 0,
     }).format(value);
 
-  if (salaryMin && salaryMax) return `${fmt(salaryMin)} - ${fmt(salaryMax)}`;
-  if (salaryMin) return `${fmt(salaryMin)}+`;
-  if (salaryMax) return `Up to ${fmt(salaryMax)}`;
+  const suffix = period ? ` / ${period}` : "";
+  if (salaryMin !== null && salaryMin !== undefined && salaryMax !== null && salaryMax !== undefined) return `${fmt(salaryMin)} - ${fmt(salaryMax)}${suffix}`;
+  if (salaryMin !== null && salaryMin !== undefined) return `${fmt(salaryMin)}+${suffix}`;
+  if (salaryMax !== null && salaryMax !== undefined) return `Up to ${fmt(salaryMax)}${suffix}`;
   return "N/A";
 };
 
 const getJobLink = (job: Job) => {
-  if (!job.url) return "";
+  const destination = job.applicationUrl ?? job.url;
+  if (!destination) return "";
 
   try {
-    const { protocol } = new URL(job.url);
-    return protocol === "https:" || protocol === "http:" ? job.url : "";
+    const { protocol } = new URL(destination);
+    return protocol === "https:" || protocol === "http:" ? destination : "";
   } catch {
     return "";
   }
 };
 
-const getJobLinkLabel = (url: string) => {
+const getJobLinkLabel = (url: string, source?: string) => {
   if (!url) return "Link unavailable";
+  if (source?.toLowerCase() === "himalayas") return "Apply via Himalayas";
 
   try {
     const hostname = new URL(url).hostname.toLowerCase();
     if (hostname.includes("indeed.")) return "Open on Indeed";
     if (hostname.includes("adzuna.")) return "Open on Adzuna";
     if (hostname === "jobicy.com" || hostname.endsWith(".jobicy.com")) return "View on Jobicy";
+    if (hostname === "himalayas.app" || hostname.endsWith(".himalayas.app")) return "Apply on Himalayas";
     if (hostname.includes("linkedin.")) return "Open on LinkedIn";
     if (hostname.includes("greenhouse.")) return "Open on Greenhouse";
     if (hostname.includes("lever.")) return "Open on Lever";
@@ -140,8 +149,15 @@ const JobCard = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const jobLink = getJobLink(job);
-  const linkLabel = getJobLinkLabel(jobLink);
-  const salaryText = formatSalary(job.salaryMin, job.salaryMax);
+  const linkLabel = getJobLinkLabel(jobLink, job.source ?? job.sourceAttribution);
+  const salaryText = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency ?? "USD", job.salaryPeriod);
+  const safeSourceUrl = (() => {
+    try {
+      if (!job.sourceUrl) return null;
+      const url = new URL(job.sourceUrl);
+      return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+    } catch { return null; }
+  })();
 
   return (
     <article className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_2px_12px_-8px_rgba(15,23,42,0.2)] transition-shadow hover:shadow-[0_8px_24px_-16px_rgba(15,23,42,0.28)]">
@@ -186,7 +202,7 @@ const JobCard = ({
             )}
             {job.seniority && <span>{job.seniority}</span>}
             {job.employmentType && <span>{job.employmentType}</span>}
-            {job.geographicEligibility && <span>Eligible · {job.geographicEligibility}</span>}
+            {job.geographicEligibility && <span>Geographic restriction · {job.geographicEligibility}</span>}
             {job.workplaceAssessment?.conflict && <span className="font-medium text-amber-800">Workplace conflict · remote eligibility unverified</span>}
             {job.workplaceAssessment?.nearbyEligibility === "verified" && <span>Nearby eligibility · distance verified</span>}
 
@@ -196,7 +212,7 @@ const JobCard = ({
             </span>
 
             <span className="font-medium text-foreground">Estimated fit · {getFitLabel(job.fitScore)}</span>
-            {job.sourceAttribution && <span>Source · {job.sourceAttribution}</span>}
+            {job.sourceAttribution && (safeSourceUrl ? <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline-offset-2 hover:underline">Source · {job.sourceAttribution}</a> : <span>Source · {job.sourceAttribution}</span>)}
           </div>
         </div>
 

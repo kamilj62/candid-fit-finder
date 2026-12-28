@@ -1,0 +1,268 @@
+\set ON_ERROR_STOP on
+begin;
+select '1..1' as tap;
+
+create function pg_temp.check_true(p_result boolean, p_description text) returns void
+language plpgsql as $$
+begin
+  if p_result is not true then raise exception 'Failed: %', p_description; end if;
+end;
+$$;
+
+create function pg_temp.expect_error(p_statement text, p_code text) returns void
+language plpgsql as $$
+begin
+  begin
+    execute p_statement;
+  exception when others then
+    if sqlstate = p_code then return; end if;
+    raise;
+  end;
+  raise exception 'Expected SQLSTATE %: %', p_code, p_statement;
+end;
+$$;
+
+select pg_temp.check_true((select relrowsecurity from pg_class where oid = 'public.job_provider_query_cache'::regclass),
+  'shared provider query cache has RLS enabled');
+select pg_temp.check_true(not has_table_privilege('authenticated', 'public.job_provider_query_cache', 'select')
+    and not has_table_privilege('anon', 'public.job_provider_query_cache', 'select'),
+  'provider snapshot cache cannot be read directly by public clients');
+select pg_temp.check_true((select relrowsecurity from pg_class where oid = 'public.himalayas_listing_tombstones'::regclass)
+    and not has_table_privilege('authenticated', 'public.himalayas_listing_tombstones', 'select')
+    and not has_table_privilege('anon', 'public.himalayas_listing_tombstones', 'select'),
+  'hashed closure tombstones are private and protected by RLS');
+select pg_temp.check_true(exists (select 1 from cron.job
+    where jobname = 'candid-fit-finder-himalayas-retention' and schedule = '*/5 * * * *'
+      and command like '%redact_himalayas_listing_content%'),
+  'expired-listing redaction is scheduled every five minutes');
+select pg_temp.check_true(has_schema_privilege('postgres', 'cron', 'usage')
+    and has_table_privilege('postgres', 'cron.job', 'select')
+    and has_table_privilege('postgres', 'cron.job', 'insert')
+    and has_table_privilege('postgres', 'cron.job', 'update')
+    and has_table_privilege('postgres', 'cron.job', 'delete')
+    and not has_schema_privilege('authenticated', 'cron', 'usage')
+    and not has_schema_privilege('anon', 'cron', 'usage'),
+  'only the database administration role receives the required pg_cron access');
+select pg_temp.check_true(has_function_privilege('service_role', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
+    and not has_function_privilege('authenticated', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
+    and not has_function_privilege('anon', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute'),
+  'snapshot RPC is service-role-only');
+select pg_temp.check_true(has_function_privilege('service_role', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
+    and not has_function_privilege('authenticated', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
+    and has_function_privilege('service_role', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
+    and not has_function_privilege('authenticated', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
+    and has_function_privilege('service_role', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute')
+    and not has_function_privilege('authenticated', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute'),
+  'retention and fenced completion RPCs are service-role-only');
+select pg_temp.check_true(position('pg_advisory_xact_lock(4417094, 12)' in
+      pg_get_functiondef('public.redact_himalayas_listing_content(text[],timestamptz)'::regprocedure)) > 0
+    and position('pg_advisory_xact_lock(4417094, 12)' in
+      pg_get_functiondef('public.record_job_search(uuid,uuid,jsonb)'::regprocedure)) > 0,
+  'redaction and search persistence serialize tombstones against delayed upserts');
+
+set local role anon;
+select pg_temp.expect_error('select * from public.job_provider_query_cache', '42501');
+select pg_temp.expect_error($q$select public.claim_job_provider_snapshot('00000000-0000-4000-8000-000000000001','himalayas',repeat('0',64))$q$, '42501');
+reset role;
+
+insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000012', 'himalayas-owner@example.test');
+set local role service_role;
+select pg_temp.expect_error($q$select public.claim_job_provider_snapshot(null::uuid,'himalayas',repeat('0',64))$q$, '42501');
+
+do $$
+declare
+  v_user constant uuid := '00000000-0000-4000-8000-000000000012';
+  v_claim jsonb;
+  v_lease uuid;
+  v_stale uuid;
+  v_new_lease uuid;
+  v_resume uuid;
+  v_job uuid;
+  v_application uuid;
+  v_run uuid := '00000000-0000-4000-8000-000000000013';
+  v_late_run uuid := '00000000-0000-4000-8000-000000000014';
+  v_expired_job uuid;
+  v_checked timestamptz := clock_timestamp();
+begin
+  perform pg_temp.check_true(exists (
+    select 1 from public.job_provider_controls where provider = 'himalayas' and not enabled
+      and permission_status = 'review_required' and requests_per_minute = 6
+      and requests_per_day = 200 and requests_per_month = 3000
+      and minimum_refresh_interval_seconds = 14400
+  ), 'Himalayas starts disabled behind permission review with the configured shared limits');
+  perform pg_temp.check_true(not (select enabled from public.job_provider_controls where provider = 'adzuna'),
+    'Adzuna remains disabled by database provider control');
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  perform pg_temp.check_true(not (v_claim->>'allowed')::boolean and v_claim->>'reason' = 'disabled',
+    'disabled database gate blocks a refresh');
+  update public.job_provider_controls set enabled = true, permission_status = 'review_required' where provider = 'himalayas';
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  perform pg_temp.check_true(not (v_claim->>'allowed')::boolean and v_claim->>'reason' = 'permission_required',
+    'enabled provider still cannot bypass the permission gate');
+
+  update public.job_provider_controls set permission_status = 'verified' where provider = 'himalayas';
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  perform pg_temp.check_true((v_claim->>'allowed')::boolean and v_claim->>'action' = 'refresh',
+    'verified first caller receives a refresh lease');
+  v_lease := (v_claim->>'lease_id')::uuid;
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  perform pg_temp.check_true((v_claim->>'allowed')::boolean and v_claim->>'action' = 'refreshing',
+    'a second caller cannot start a concurrent refresh');
+
+  perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64), v_lease,
+    '[{"provider":"himalayas","providerJobId":"synthetic-1"}]');
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  perform pg_temp.check_true(v_claim->>'action' = 'fresh' and jsonb_array_length(v_claim->'records') = 1,
+    'successful snapshots are reused within the provider refresh interval');
+
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64));
+  perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64),
+    (v_claim->>'lease_id')::uuid,
+    '[{"provider":"himalayas","providerJobId":"expired","expiresAt":"2020-01-01T00:00:00Z"},' ||
+    '{"provider":"himalayas","providerJobId":"current","expiresAt":"2030-01-01T00:00:00Z"}]'::jsonb);
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64));
+  perform pg_temp.check_true(v_claim->>'action' = 'fresh' and jsonb_array_length(v_claim->'records') = 1
+      and v_claim->'records'->0->>'providerJobId' = 'current',
+    'expired listing content is removed from a reused shared snapshot');
+
+  update public.job_provider_query_cache set refreshed_at = clock_timestamp() - interval '4 hours',
+    refresh_lease_until = null, refresh_lease_id = null, retry_after_at = null
+    where provider = 'himalayas' and cache_key = repeat('a', 64);
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  v_stale := (v_claim->>'lease_id')::uuid;
+  update public.job_provider_query_cache set refresh_lease_until = clock_timestamp() - interval '1 second'
+    where provider = 'himalayas' and cache_key = repeat('a', 64);
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
+  v_new_lease := (v_claim->>'lease_id')::uuid;
+  perform pg_temp.check_true(v_claim->>'action' = 'refresh' and v_new_lease <> v_stale,
+    'expired lease is replaced by a new fencing token');
+  begin
+    perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64), v_stale, '[]');
+    raise exception 'Expected stale lease rejection';
+  exception when sqlstate '55000' then null;
+  end;
+
+  insert into public.resumes (user_id, version, label, category, resume_text)
+  values (v_user, 1, 'Synthetic original', 'Software Engineer', 'Synthetic candidate evidence') returning id into v_resume;
+  insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
+      source_attribution, application_url, source_url, provider_expires_at)
+  values ('Himalayas', 'synthetic-closed', 'Software Engineer', 'Example', 'Remote', 'Synthetic listing',
+      'https://apply.example.test/role', 'remote', 'Himalayas', 'https://apply.example.test/role',
+      'https://himalayas.app/companies/example/jobs/synthetic-closed', v_checked + interval '1 day') returning id into v_job;
+  update public.jobs set updated_at = v_checked - interval '1 second' where id = v_job;
+  insert into public.job_matches (user_id, job_id, resume_id, status, fit_score, recommendation, reasons, gaps)
+  values (v_user, v_job, v_resume, 'saved', 70, 'maybe', '{}', '{}');
+  insert into public.applications (user_id, job_id, resume_id, status, draft_resume, draft_cover_letter,
+      approved_at, approved_resume_id, approved_draft_version)
+  values (v_user, v_job, v_resume, 'approved', 'User-reviewed résumé draft', 'User-reviewed cover letter',
+      v_checked, v_resume, 0) returning id into v_application;
+  insert into public.agent_runs (id, user_id, operation, status, completed_at)
+  values (v_run, v_user, 'run-agent', 'completed', v_checked);
+  insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
+  values (v_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
+  insert into public.agent_run_jobs (user_id, run_id, job_id, rank, fit_score, recommendation,
+      reasons, gaps, uncertainties, assessment, verdict, draft_resume, draft_cover_letter)
+  values (v_user, v_run, v_job, 1, 72, 'apply', array['Synthetic listing requirement'], '{}', '{}',
+      'Synthetic listing-derived assessment', 'proceed', 'Agent-reviewed draft', 'Agent-reviewed letter');
+
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64));
+  v_new_lease := (v_claim->>'lease_id')::uuid;
+  v_stale := (v_claim->>'lease_id')::uuid;
+  update public.job_provider_query_cache set refresh_lease_until = clock_timestamp() - interval '1 second'
+    where provider = 'himalayas' and cache_key = repeat('d', 64);
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64));
+  begin
+    perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64), v_stale,
+      '[]'::jsonb, array['synthetic-closed']);
+    raise exception 'Expected stale closure lease rejection';
+  exception when sqlstate '55000' then null;
+  end;
+  perform pg_temp.check_true((select provider_redacted_at is null and description = 'Synthetic listing'
+      from public.jobs where id = v_job),
+    'a stale lease cannot partially redact a listing before fenced completion fails');
+  perform public.release_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64), v_stale,
+    array['synthetic-closed']);
+  perform pg_temp.check_true((select provider_redacted_at is not null and description = '' from public.jobs where id = v_job)
+      and (select refresh_lease_id = v_new_lease from public.job_provider_query_cache
+        where provider = 'himalayas' and cache_key = repeat('d', 64)),
+    'release after a failed completion still commits authoritative closure redaction without releasing a newer lease');
+
+  -- Put closed content in more than one query snapshot to verify shared-cache
+  -- removal is global, not limited to the query currently being refreshed.
+  update public.job_provider_query_cache set records = jsonb_build_array(
+    jsonb_build_object('providerJobId', 'synthetic-closed', 'title', 'private listing title', 'description', 'private listing body',
+      'expiresAt', (v_checked + interval '1 day')::text),
+    jsonb_build_object('providerJobId', 'synthetic-open', 'title', 'open title', 'description', 'open body',
+      'expiresAt', (v_checked + interval '1 day')::text))
+  where provider = 'himalayas' and cache_key = repeat('b', 64);
+  v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('c', 64));
+  perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('c', 64),
+    (v_claim->>'lease_id')::uuid, '[]'::jsonb, array['synthetic-closed']);
+  perform pg_temp.check_true((select provider_redacted_at is not null from public.jobs where id = v_job)
+      and (select description = '' and url = '' and application_url is null and source_url is null
+        and title = 'Listing details removed' and external_id like 'redacted-%'
+        from public.jobs where id = v_job),
+    'confirmed closure redacts provider listing content and URLs but keeps the job row');
+  perform pg_temp.check_true(exists (select 1 from public.himalayas_listing_tombstones
+      where external_id_hash = encode(pg_catalog.sha256(convert_to('synthetic-closed', 'UTF8')), 'hex'))
+      and not exists (select 1 from public.himalayas_listing_tombstones where external_id_hash = 'synthetic-closed'),
+    'concurrency tombstones retain only a one-way provider-ID digest');
+  perform pg_temp.check_true(not exists (select 1 from public.job_provider_query_cache as c,
+      lateral jsonb_array_elements(c.records) as item(value)
+      where c.provider = 'himalayas' and item.value->>'providerJobId' = 'synthetic-closed')
+      and exists (select 1 from public.job_provider_query_cache as c, lateral jsonb_array_elements(c.records) as item(value)
+      where c.provider = 'himalayas' and item.value->>'providerJobId' = 'synthetic-open'),
+    'confirmed closed listing is removed from every shared snapshot while unrelated entries remain');
+  v_claim := public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64), v_new_lease,
+    '[{"provider":"himalayas","providerJobId":"synthetic-closed","title":"late snapshot","description":"late body","expiresAt":"2030-01-01T00:00:00Z"}]'::jsonb);
+  perform pg_temp.check_true(jsonb_array_length(v_claim) = 0,
+    'a concurrent title query cannot reinsert a tombstoned closed provider ID');
+  perform pg_temp.check_true(jsonb_array_length(public.record_job_search(v_user, v_resume,
+      '[{"source":"Himalayas","externalId":"synthetic-closed"}]'::jsonb)) = 0,
+    'a stale search persistence request cannot recreate tombstoned provider content');
+  perform pg_temp.check_true(exists (select 1 from public.applications where id = v_application and status = 'approved'
+      and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
+      and approved_resume_id = v_resume and approved_draft_version = 0)
+      and exists (select 1 from public.job_matches where user_id = v_user and job_id = v_job and status = 'saved'
+        and fit_score = 0 and reasons = '{}' and gaps = '{}'),
+    'redaction preserves application drafts, approval references and saved-job status while clearing derived assessment');
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_run and job_id = v_job
+      and provider_listing_redacted_at is not null and fit_score = 0 and reasons = '{}' and assessment = 'Listing details removed after provider retention review.'
+      and verdict = 'review' and draft_resume = 'Agent-reviewed draft' and draft_cover_letter = 'Agent-reviewed letter'),
+    'redaction clears stored listing assessment details but preserves agent-generated drafts and run references');
+  insert into public.agent_runs (id, user_id, operation, status)
+  values (v_late_run, v_user, 'run-agent', 'running');
+  perform public.persist_agent_result(v_user, v_late_run, v_resume, 'completed', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb,
+    jsonb_build_array(jsonb_build_object(
+      'job', jsonb_build_object('id', v_job, 'fitScore', 88, 'recommendation', 'apply',
+        'reasons', jsonb_build_array('Late provider-derived reason'), 'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb),
+      'assessment', jsonb_build_object('assessment', 'Late provider-derived assessment', 'verdict', 'proceed'),
+      'draft', jsonb_build_object('resume', 'Late user draft', 'cover_letter', 'Late user letter')
+    )));
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_late_run and job_id = v_job
+      and provider_listing_redacted_at is not null and fit_score = 0 and reasons = '{}'
+      and assessment = 'Listing details removed after provider retention review.' and verdict = 'review'
+      and draft_resume = 'Late user draft' and draft_cover_letter = 'Late user letter'),
+    'a delayed agent persistence cannot restore listing-derived assessment details after redaction');
+
+  insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
+      source_attribution, application_url, source_url, provider_expires_at)
+  values ('Himalayas', 'synthetic-expired', 'Expired Engineer', 'Example', 'Remote', 'expired provider content',
+      'https://apply.example.test/expired', 'remote', 'Himalayas', 'https://apply.example.test/expired',
+      'https://himalayas.app/companies/example/jobs/synthetic-expired', v_checked - interval '1 second')
+    returning id into v_expired_job;
+  update public.job_provider_query_cache set records = jsonb_build_array(
+    jsonb_build_object('providerJobId', 'synthetic-expired', 'title', 'Expired Engineer', 'description', 'expired provider content',
+      'expiresAt', (v_checked - interval '1 second')::text))
+  where provider = 'himalayas' and cache_key = repeat('b', 64);
+  perform public.redact_himalayas_listing_content('{}'::text[], v_checked);
+  perform pg_temp.check_true((select provider_redacted_at is not null and description = '' and title = 'Listing details removed'
+      from public.jobs where id = v_expired_job)
+      and not exists (select 1 from public.job_provider_query_cache as c, lateral jsonb_array_elements(c.records) as item(value)
+        where c.provider = 'himalayas' and item.value->>'providerJobId' = 'synthetic-expired'),
+    'expiry sweep redacts persisted job content and prunes expired entries from all shared snapshots');
+end;
+$$;
+
+select 'ok 1 - Himalayas activation, RLS, fenced cache, fair reconciliation, redaction, and application history' as tap;
+rollback;

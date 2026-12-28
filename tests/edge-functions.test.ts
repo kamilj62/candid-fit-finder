@@ -16,10 +16,13 @@ let storedIds: Map<string, string>;
 let authStatus: number;
 let storedResume: string | null;
 let storedProfile: unknown | null;
+let storedJobSource: string | null;
+let storedJobDescription: string;
 let authUser: unknown;
 let providerBudgetDecision: unknown;
 let providerBudgetRpcFails: boolean;
 let jobicySnapshot: unknown;
+let himalayasSnapshot: unknown;
 
 const env = new Map<string, string>();
 
@@ -56,8 +59,11 @@ beforeEach(() => {
   providerBudgetDecision = { allowed: true, retry_after: 0 };
   providerBudgetRpcFails = false;
   jobicySnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000099", records: [] };
+  himalayasSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000098", records: [] };
   storedResume = null;
   storedProfile = null;
+  storedJobSource = "Adzuna";
+  storedJobDescription = "Maintain distributed services.";
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
   fetchMock.mockReset().mockImplementation(async (input, init) => {
@@ -79,6 +85,11 @@ beforeEach(() => {
       expect(url.searchParams.get("select")).toBe("education,employment,certifications,projects,technical_skills,eligibility");
       return Response.json(storedProfile === null ? [] : [storedProfile]);
     }
+    if (url.pathname === "/rest/v1/jobs") {
+      expect(new Headers(init?.headers).get("apikey")).toBe("fixture-server-key");
+      return Response.json(storedJobSource ? [{ source: storedJobSource, title: "Backend Engineer", company: "Example Labs",
+        location: "Remote", description: storedJobDescription }] : []);
+    }
     const body = JSON.parse(String(init?.body));
     expect(body.p_user_id).toBe(userId);
     if (url.pathname.endsWith("/reserve_agent_run")) return Response.json(quotaResponse);
@@ -88,6 +99,9 @@ beforeEach(() => {
       return Response.json(providerBudgetDecision);
     }
     if (url.pathname.endsWith("/set_job_provider_cooldown")) return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/claim_job_provider_snapshot")) return Response.json(body.p_provider === "himalayas" ? himalayasSnapshot : jobicySnapshot);
+    if (url.pathname.endsWith("/complete_job_provider_snapshot")) return Response.json(body.p_records);
+    if (url.pathname.endsWith("/release_job_provider_snapshot")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/claim_jobicy_snapshot")) return Response.json(jobicySnapshot);
     if (url.pathname.endsWith("/complete_jobicy_snapshot") || url.pathname.endsWith("/release_jobicy_snapshot")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/record_job_search")) {
@@ -143,6 +157,18 @@ describe("search-jobs", () => {
     const response = await post(searchJobs, { resumeText: "Python, React, SQL and machine learning", remoteOnly: true });
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: "provider_disabled" });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("requires the independent database activation gate after the server flag is enabled", async () => {
+    env.delete("ADZUNA_ENABLED");
+    env.set("HIMALAYAS_ENABLED", "true");
+    himalayasSnapshot = { allowed: false, reason: "disabled", records: [] };
+    const response = await post(searchJobs, {
+      resumeText: "Python and software projects.", targetTitles: ["Software Engineer"], searchMode: "remote",
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("disabled") });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1048,6 +1074,7 @@ describe("search-jobs", () => {
 const tailorRequest = {
   resume: "Taylor Example\n\nBuilt Python services.",
   job: {
+    id: "81639c92-e478-48b8-9db5-8c6492793031",
     title: "Backend Engineer",
     company: "Example Labs",
     location: "Remote",
@@ -1066,6 +1093,31 @@ function expectGroundedDraft(data: { resume: string; cover_letter: string }) {
 }
 
 describe("tailor-application", () => {
+  it("does not forward a persisted Himalayas listing to external AI providers", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    env.set("OPENAI_API_KEY", "fixture-openai");
+    storedJobSource = "Himalayas";
+    const jobId = "81639c92-e478-48b8-9db5-8c6492793031";
+    const response = await post(tailorApplication, {
+      ...tailorRequest, job: { ...tailorRequest.job, id: jobId, source: "Adzuna" },
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).resume).toContain("Review your original experience for this role.");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("does not trust a client source label or unpersisted job description for external drafting", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    env.set("OPENAI_API_KEY", "fixture-openai");
+    storedJobSource = null;
+    const response = await post(tailorApplication, {
+      ...tailorRequest,
+      job: { ...tailorRequest.job, id: undefined, source: "Adzuna", description: "Himalayas-only synthetic listing content" },
+    });
+    expect(response.status).toBe(200);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("returns typed Anthropic output and keeps listing data out of system instructions", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("ANTHROPIC_MODEL", "configured-test-model");
@@ -1169,7 +1221,30 @@ describe("tailor-application", () => {
 });
 
 describe("assess-fit", () => {
-  const request = { resume: tailorRequest.resume, jobDescription: "Backend Engineer" };
+  const request = { resume: tailorRequest.resume, jobDescription: "Backend Engineer", jobId: "81639c92-e478-48b8-9db5-8c6492793031" };
+
+  it("keeps persisted Himalayas listing descriptions out of external AI providers", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    storedJobSource = "Himalayas";
+    const response = await post(assessFit, {
+      ...request, jobId: "81639c92-e478-48b8-9db5-8c6492793031", source: "Adzuna",
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).assessment).toContain("was not sent to an external AI provider");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("does not trust client source labels or unpersisted descriptions for assessment", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    const response = await post(assessFit, {
+      resume: tailorRequest.resume,
+      jobDescription: "Synthetic Himalayas listing content",
+      source: "Adzuna",
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).verdict).toBe("review");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
 
   it("joins valid text blocks and skips other or malformed provider blocks", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
@@ -1279,6 +1354,7 @@ describe("protected endpoints", () => {
 
 describe("Structured fit assessment responses", () => {
   const request = {
+    jobId: "81639c92-e478-48b8-9db5-8c6492793031",
     resume: "Python, FastAPI, machine learning",
     jobDescription: "AI Engineer",
   };
@@ -1312,6 +1388,7 @@ describe("Structured fit assessment responses", () => {
   );
 
   it("rejects before AI assessment when the authenticated profile confirms a mandatory eligibility conflict", async () => {
+    storedJobDescription = "Required: Applicants must currently be enrolled in a PhD program in Economics.";
     storedProfile = {
       education: [], employment: [], certifications: [], projects: [], technical_skills: [],
       eligibility: { current_enrollment: { status: "contradicted", degree_level: "doctoral", field_of_study: "Economics" } },
@@ -1326,6 +1403,7 @@ describe("Structured fit assessment responses", () => {
   });
 
   it("downgrades a provider proceed verdict to review when authenticated eligibility remains unknown", async () => {
+    storedJobDescription = "Required: Applicants must currently be enrolled in a PhD program in Economics.";
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     providerFetch.mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: JSON.stringify({ assessment: "Technical fit", verdict: "proceed" }) }] }));
     const response = await post(assessFit, {

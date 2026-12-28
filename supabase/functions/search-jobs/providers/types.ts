@@ -1,4 +1,4 @@
-export type JobProviderId = "adzuna" | "jobicy" | "greenhouse" | "lever" | "ashby";
+export type JobProviderId = "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby";
 export type DescriptionCompleteness = "full" | "excerpt" | "unknown";
 
 export interface NormalizedJobRecord {
@@ -16,8 +16,12 @@ export interface NormalizedJobRecord {
   originalUrl: string | null;
   applicationUrl: string | null;
   publishedAt: string | null;
+  /** Provider-declared expiry; never inferred from publication/update time. */
+  expiresAt?: string | null;
   salaryMin: number | null;
   salaryMax: number | null;
+  salaryCurrency?: string | null;
+  salaryPeriod?: string | null;
   category: string | null;
   workplace: "remote" | "hybrid" | "onsite" | "unknown";
   /** Provider supplied seniority label; intentionally retained as raw text. */
@@ -26,6 +30,10 @@ export interface NormalizedJobRecord {
   employmentType?: string | null;
   /** Provider supplied remote eligibility region, not a physical worksite. */
   geographicEligibility?: string | null;
+  /** Source listing URL and the provider-supplied application destination. */
+  locationRestrictions?: string[];
+  geographicEligibilityStatus?: "eligible" | "ineligible" | "unknown";
+  availabilityCheckedAt?: string | null;
 }
 
 export interface ProviderSearchQuery {
@@ -34,6 +42,8 @@ export interface ProviderSearchQuery {
   /** Provider-neutral maximum search radius in kilometers, when supported. */
   radiusKm?: number;
   experienceLevel?: "entry" | "mid" | "senior" | null;
+  /** Country inferred from the user's saved/search location, not their résumé. */
+  country?: string | null;
 }
 
 export interface ProviderBudgetDecision {
@@ -45,10 +55,10 @@ export interface ProviderBudgetDecision {
 export interface ProviderBudget {
   reserve(provider: JobProviderId): Promise<ProviderBudgetDecision>;
   cooldown(provider: JobProviderId, seconds: number): Promise<void>;
-  /** Shared, service-only Jobicy snapshot lease and cache operations. */
-  claimJobicySnapshot?(): Promise<unknown>;
-  completeJobicySnapshot?(records: NormalizedJobRecord[], leaseId: string): Promise<void>;
-  releaseJobicySnapshot?(leaseId: string): Promise<void>;
+  /** Shared service-only provider/query snapshot lease and cache operations. */
+  claimSnapshot?(provider: JobProviderId, cacheKey: string): Promise<unknown>;
+  completeSnapshot?(provider: JobProviderId, cacheKey: string, records: NormalizedJobRecord[], leaseId: string, closedProviderJobIds?: string[]): Promise<NormalizedJobRecord[] | void>;
+  releaseSnapshot?(provider: JobProviderId, cacheKey: string, leaseId: string, closedProviderJobIds?: string[]): Promise<void>;
 }
 
 export interface JobProvider {

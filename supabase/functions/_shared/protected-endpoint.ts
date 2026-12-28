@@ -17,6 +17,7 @@ type AgentQuota = {
   remainingDay: number | null;
   observedAt: string;
 };
+export type ServerJobRecord = { source: string; title: string; company: string; location: string; description: string };
 type AgentContext = {
   runId: string;
   quota: AgentQuota;
@@ -25,8 +26,9 @@ type AgentContext = {
     anonKey: string;
     accessToken: string;
   };
-  rpc: (name: "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot", args: Record<string, unknown>) => Promise<unknown>;
+  rpc: (name: "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
+  readJob: (id: string) => Promise<ServerJobRecord | null>;
   readCandidateProfile: () => Promise<unknown | null>;
   markPartial: () => void;
 };
@@ -194,7 +196,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       const secretKey = Deno.env.get("SUPABASE_SECRET_KEY") || legacyServiceKey;
       if (!secretKey) throw new Error("Supabase RPC configuration unavailable");
 
-      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot", args: Record<string, unknown>) => {
+      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => {
         const rpcHeaders: Record<string, string> = { apikey: secretKey, "Content-Type": "application/json" };
         if (secretKey === legacyServiceKey) rpcHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
@@ -205,7 +207,9 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
           signal: AbortSignal.timeout(6_000),
         });
         if (!response.ok) throw new Error("Supabase RPC unavailable");
-        return name === "finish_agent_run" || name === "set_job_provider_cooldown" || name === "complete_jobicy_snapshot" || name === "release_jobicy_snapshot" ? null : (await response.json() as unknown);
+        return name === "finish_agent_run" || name === "set_job_provider_cooldown" || name === "complete_jobicy_snapshot" ||
+          name === "release_jobicy_snapshot" || name === "release_job_provider_snapshot"
+          ? null : (await response.json() as unknown);
       };
 
       const prefix = operation.replaceAll("-", "_").toUpperCase();
@@ -255,12 +259,32 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         return Array.isArray(rows) ? rows[0] ?? null : null;
       };
 
+      const readJob = async (jobId: string): Promise<ServerJobRecord | null> => {
+        if (!isUuid(jobId)) return null;
+        const query = new URLSearchParams({ select: "source,title,company,location,description", id: `eq.${jobId}`, limit: "1" });
+        const jobHeaders: Record<string, string> = { apikey: secretKey };
+        if (secretKey === legacyServiceKey) jobHeaders.authorization = `Bearer ${legacyServiceKey}`;
+        const response = await fetch(`${url}/rest/v1/jobs?${query}`, {
+          headers: jobHeaders,
+          redirect: "error",
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Job source lookup failed");
+        const rows: unknown = await response.json();
+        const row: unknown = Array.isArray(rows) ? rows[0] : null;
+        return isRecord(row) && typeof row.source === "string" && typeof row.title === "string" &&
+          typeof row.company === "string" && typeof row.location === "string" && typeof row.description === "string"
+          ? { source: row.source, title: row.title, company: row.company, location: row.location, description: row.description }
+          : null;
+      };
+
       let finalStatus: RunStatus = "failed";
       let partial = false;
       try {
         const response = await endpoint(body, {
           rpc,
           readResume,
+          readJob,
           readCandidateProfile,
           runId: reservation.run_id,
           quota,

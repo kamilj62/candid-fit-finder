@@ -144,6 +144,7 @@ describe("Agent tool adapters", () => {
       "https://db.example.test/functions/v1/assess-fit",
     );
     expect(JSON.parse(String(options?.body))).toEqual({
+      jobId: job.id,
       jobDescription: job.description,
       resume: "Python experience",
     });
@@ -198,6 +199,8 @@ describe("Agent tool adapters", () => {
     expect(JSON.parse(String(options?.body))).toEqual({
       resumeId: request.resumeId,
       job: {
+        id: job.id,
+        source: job.source,
         title: job.title,
         company: job.company,
         location: job.location,

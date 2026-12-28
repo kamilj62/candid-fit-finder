@@ -100,6 +100,7 @@ export type Database = {
           uncertainties: string[]
           user_id: string
           verdict: string | null
+          provider_listing_redacted_at: string | null
         }
         Insert: {
           assessment?: string | null
@@ -116,6 +117,7 @@ export type Database = {
           uncertainties?: string[]
           user_id: string
           verdict?: string | null
+          provider_listing_redacted_at?: string | null
         }
         Update: {
           assessment?: string | null
@@ -132,6 +134,7 @@ export type Database = {
           uncertainties?: string[]
           user_id?: string
           verdict?: string | null
+          provider_listing_redacted_at?: string | null
         }
         Relationships: [
           {
@@ -355,6 +358,7 @@ export type Database = {
         Row: {
           cooldown_until: string | null
           enabled: boolean
+          failed_refresh_backoff_seconds: number
           minimum_refresh_interval_seconds: number
           permission_status: string
           provider: string
@@ -366,6 +370,7 @@ export type Database = {
         Insert: {
           cooldown_until?: string | null
           enabled?: boolean
+          failed_refresh_backoff_seconds?: number
           minimum_refresh_interval_seconds?: number
           permission_status: string
           provider: string
@@ -377,6 +382,7 @@ export type Database = {
         Update: {
           cooldown_until?: string | null
           enabled?: boolean
+          failed_refresh_backoff_seconds?: number
           minimum_refresh_interval_seconds?: number
           permission_status?: string
           provider?: string
@@ -424,6 +430,53 @@ export type Database = {
             referencedColumns: ["provider"]
           },
         ]
+      }
+      job_provider_query_cache: {
+        Row: {
+          cache_key: string
+          provider: string
+          records: Json
+          refreshed_at: string | null
+          refresh_lease_until: string | null
+          refresh_lease_id: string | null
+          retry_after_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          cache_key: string
+          provider: string
+          records?: Json
+          refreshed_at?: string | null
+          refresh_lease_until?: string | null
+          refresh_lease_id?: string | null
+          retry_after_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          cache_key?: string
+          provider?: string
+          records?: Json
+          refreshed_at?: string | null
+          refresh_lease_until?: string | null
+          refresh_lease_id?: string | null
+          retry_after_at?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_provider_query_cache_provider_fkey"
+            columns: ["provider"]
+            isOneToOne: false
+            referencedRelation: "job_provider_controls"
+            referencedColumns: ["provider"]
+          },
+        ]
+      }
+      himalayas_listing_tombstones: {
+        Row: { external_id_hash: string; redacted_at: string }
+        Insert: { external_id_hash: string; redacted_at?: string }
+        Update: { external_id_hash?: string; redacted_at?: string }
+        Relationships: []
       }
       job_provider_request_budget: {
         Row: {
@@ -531,6 +584,7 @@ export type Database = {
       }
       jobs: {
         Row: {
+          application_url: string | null
           category: string | null
           company: string
           created_at: string
@@ -543,16 +597,24 @@ export type Database = {
           id: string
           location: string
           posted_at: string | null
+          provider_availability_checked_at: string | null
+          provider_closed_at: string | null
+          provider_expires_at: string | null
+          provider_redacted_at: string | null
           salary_max: number | null
           salary_min: number | null
+          salary_currency: string | null
+          salary_period: string | null
           seniority: string | null
           source: string
           title: string
           updated_at: string
           url: string | null
+          source_url: string | null
           workplace: string
         }
         Insert: {
+          application_url?: string | null
           category?: string | null
           company: string
           created_at?: string
@@ -565,16 +627,24 @@ export type Database = {
           id?: string
           location: string
           posted_at?: string | null
+          provider_availability_checked_at?: string | null
+          provider_closed_at?: string | null
+          provider_expires_at?: string | null
+          provider_redacted_at?: string | null
           salary_max?: number | null
           salary_min?: number | null
+          salary_currency?: string | null
+          salary_period?: string | null
           seniority?: string | null
           source: string
           title: string
           updated_at?: string
           url?: string | null
+          source_url?: string | null
           workplace: string
         }
         Update: {
+          application_url?: string | null
           category?: string | null
           company?: string
           created_at?: string
@@ -587,13 +657,20 @@ export type Database = {
           id?: string
           location?: string
           posted_at?: string | null
+          provider_availability_checked_at?: string | null
+          provider_closed_at?: string | null
+          provider_expires_at?: string | null
+          provider_redacted_at?: string | null
           salary_max?: number | null
           salary_min?: number | null
+          salary_currency?: string | null
+          salary_period?: string | null
           seniority?: string | null
           source?: string
           title?: string
           updated_at?: string
           url?: string | null
+          source_url?: string | null
           workplace?: string
         }
         Relationships: []
@@ -676,6 +753,22 @@ export type Database = {
       set_job_provider_cooldown: {
         Args: { p_provider: string; p_seconds: number; p_user_id: string }
         Returns: undefined
+      }
+      claim_job_provider_snapshot: {
+        Args: { p_cache_key: string; p_provider: string; p_user_id: string }
+        Returns: Json
+      }
+      complete_job_provider_snapshot: {
+        Args: { p_cache_key: string; p_closed_external_ids?: string[]; p_lease_id: string; p_provider: string; p_records: Json; p_user_id: string }
+        Returns: Json
+      }
+      release_job_provider_snapshot: {
+        Args: { p_cache_key: string; p_closed_external_ids?: string[]; p_lease_id: string; p_provider: string; p_user_id: string }
+        Returns: undefined
+      }
+      redact_himalayas_listing_content: {
+        Args: { p_as_of?: string; p_closed_external_ids?: string[] }
+        Returns: number
       }
       claim_jobicy_snapshot: {
         Args: { p_user_id: string }
