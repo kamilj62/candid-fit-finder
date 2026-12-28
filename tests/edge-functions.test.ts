@@ -23,6 +23,7 @@ let storedJobSourceUrl: string | null;
 let storedJobApplicationUrl: string | null;
 let storedJobExpiresAt: string | null;
 let storedJobClosedAt: string | null;
+let storedJobMatch: { fit_score: number; original_fit_score: number; recommendation: "apply" | "maybe" | "skip" } | null;
 let authUser: unknown;
 let providerBudgetDecision: unknown;
 let providerBudgetRpcFails: boolean;
@@ -76,6 +77,7 @@ beforeEach(() => {
   storedJobApplicationUrl = null;
   storedJobExpiresAt = null;
   storedJobClosedAt = null;
+  storedJobMatch = null;
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
   fetchMock.mockReset().mockImplementation(async (input, init) => {
@@ -106,6 +108,11 @@ beforeEach(() => {
         ...(storedJobExpiresAt ? { provider_expires_at: storedJobExpiresAt } : {}),
         ...(storedJobClosedAt ? { provider_closed_at: storedJobClosedAt } : {}),
         ...(storedJobMetadata ? { provider_metadata: storedJobMetadata } : {}) }] : []);
+    }
+    if (url.pathname === "/rest/v1/job_matches") {
+      expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
+      expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+      return Response.json(storedJobMatch ? [storedJobMatch] : []);
     }
     const body = JSON.parse(String(init?.body));
     expect(body.p_user_id).toBe(userId);
@@ -1577,6 +1584,19 @@ describe("Structured fit assessment responses", () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ verdict: "review", eligibilityAssessment: { status: "unknown" } });
+  });
+
+  it("returns the saved matching and eligibility-adjusted scores from an owner-scoped assessment lookup", async () => {
+    storedJobDescription = "Applicants must currently be enrolled in a PhD program in Economics.";
+    storedJobMatch = { fit_score: 66, original_fit_score: 91, recommendation: "maybe" };
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    providerFetch.mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: JSON.stringify({ assessment: "Review enrollment.", verdict: "review" }) }] }));
+    const response = await post(assessFit, request);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      fitScore: 66, originalFitScore: 91, eligibilityPenalty: 25,
+      recommendation: "maybe", eligibilityAssessment: { status: "unknown" },
+    });
   });
 
   it("defaults to review for a missing verdict", async () => {

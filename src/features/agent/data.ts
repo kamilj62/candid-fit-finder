@@ -94,6 +94,9 @@ function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
   }) : undefined;
   const recommendation = match.recommendation === "apply" || match.recommendation === "skip"
     ? match.recommendation : "maybe";
+  const eligibilityAssessment = isRecord(match.eligibility_assessment) &&
+    (match.eligibility_assessment.status === "eligible" || match.eligibility_assessment.status === "incompatible" || match.eligibility_assessment.status === "unknown" || match.eligibility_assessment.status === "not_required")
+    ? match.eligibility_assessment as Job["eligibilityAssessment"] : undefined;
   return {
     id: job.id, externalId: job.external_id, title: job.title, company: job.company, location: job.location,
     description: job.description, source: job.source, sourceAttribution: job.source_attribution,
@@ -109,7 +112,13 @@ function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
     ...(dutyStations ? { dutyStations } : {}),
     ...(salaryRanges ? { salaryRanges } : {}),
     postedDate: job.posted_at, salaryMin: job.salary_min, salaryMax: job.salary_max, category: job.category,
-    fitScore: match.fit_score, reasons: match.reasons, gaps: match.gaps, status: match.status,
+    fitScore: match.fit_score, originalFitScore: match.original_fit_score,
+    eligibilityPenalty: match.eligibility_penalty,
+    eligibilityPenalties: Array.isArray(match.eligibility_penalties)
+      ? match.eligibility_penalties.filter((item): item is { requirement: string; points: number } => isRecord(item) && typeof item.requirement === "string" && typeof item.points === "number")
+      : [],
+    ...(eligibilityAssessment ? { eligibilityAssessment } : {}),
+    reasons: match.reasons, gaps: match.gaps, status: match.status,
     uncertainties: match.uncertainties, requiredSkills: match.required_skills, preferredSkills: match.preferred_skills,
     recommendation,
   };

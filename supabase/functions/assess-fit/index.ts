@@ -3,6 +3,7 @@ import { isRecord, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 import { candidateFactsOnly } from "../_shared/application-safety.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
+import { applyEligibilityAdjustedScore } from "../search-jobs/policy.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 import { isClosedUSAJobsListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
 
@@ -107,12 +108,20 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
     const profile = normalizeCandidateProfile(await context.readCandidateProfile());
     const eligibility = assessMandatoryEligibility(jobDescription, resume, profile, new Date(), persistedJob.providerMetadata);
     const eligibilityOutput = eligibility.status === "not_required" ? {} : { eligibilityAssessment: eligibility };
+    const persistedMatch = jobId ? await context.readJobMatch(jobId) : null;
+    const scoreOutput = persistedMatch ? {
+      ...applyEligibilityAdjustedScore(persistedMatch.originalFitScore, eligibility),
+      recommendation: eligibility.status === "incompatible" ? "skip" as const
+        : persistedMatch.recommendation === "skip" ? "skip" as const
+        : eligibility.status === "unknown" ? "maybe" as const : persistedMatch.recommendation,
+    } : {};
     if (eligibility.status === "incompatible") {
       const conflicts = eligibility.conflicts.join("; ");
       return jsonResponse({
         assessment: `Confirmed mandatory eligibility conflict: ${conflicts}. This opportunity should not be prepared unless the listing or profile information is corrected.`,
         verdict: "reject",
         ...eligibilityOutput,
+        ...scoreOutput,
       });
     }
 
@@ -124,6 +133,7 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
         assessment: `This ${provenance.provider === "unresolved" ? "listing with unresolved source provenance" : provenance.provider} content was not sent to an external AI provider. Use the local estimated-fit reasons and unresolved requirements for review.`,
         verdict: "review",
         ...eligibilityOutput,
+        ...scoreOutput,
       });
     }
 
@@ -190,6 +200,7 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
           : parsed.assessment.trim(),
         verdict: eligibility.status === "unknown" && verdict === "proceed" ? "review" : verdict,
         ...eligibilityOutput,
+        ...scoreOutput,
       });
     }
 
@@ -197,6 +208,7 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
       assessment,
       verdict: "review",
       ...eligibilityOutput,
+      ...scoreOutput,
     });
   } catch {
     console.error("Fit assessment could not complete");

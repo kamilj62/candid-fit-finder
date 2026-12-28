@@ -57,6 +57,10 @@ const result: AgentResult = {
     job_id: "job-id",
     rank: 1,
     fit_score: 88,
+    original_fit_score: 88,
+    eligibility_penalty: 0,
+    eligibility_penalties: [],
+    eligibility_assessment: { status: "not_required", checks: [], conflicts: [], unresolved: [] },
     recommendation: "apply",
     reasons: ["Python aligns"],
     gaps: [],
@@ -190,6 +194,15 @@ it("copies a suggested draft only after user action into a new preparing applica
     p_draft_cover_letter: "Dear Hiring Team",
   });
   expect(onTransferred).toHaveBeenCalledTimes(1);
+});
+
+it("labels legacy agent scores as stored when eligibility evidence was not persisted", () => {
+  const legacy = { ...result, jobs: [{ ...result.jobs[0], eligibility_assessment: {} }] };
+  render(<MemoryRouter><AgentHistory results={[legacy]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText("Stored fit · eligibility not assessed · 88/100")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Score and eligibility details"));
+  expect(screen.getByText("Mandatory eligibility · not assessed")).toBeInTheDocument();
+  expect(screen.queryByText("Original matching score · 88/100")).not.toBeInTheDocument();
 });
 
 it("renders job and AI generated text as text rather than executable markup", () => {

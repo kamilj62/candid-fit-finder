@@ -49,6 +49,9 @@ export interface Job {
   candidateCapabilityEvidence?: Array<{ id: string; label: string; evidence: string; source?: "resume" | "profile" }>;
   qualificationEvidenceAssessments?: Array<{ section: "required" | "preferred" | "ambiguous" | "bonus"; qualification: string; status: "matched" | "missing_evidence" | "confirmed_gap" | "unresolved"; candidateEvidence: Array<string | { source: "resume" | "profile"; evidence: string }> }>;
   eligibilityAssessment?: { status: "eligible" | "incompatible" | "unknown" | "not_required"; checks: Array<{ kind: string; status: string; requirement: string; evidence: string[]; alternatives?: string[] }>; conflicts: string[]; unresolved: string[] };
+  originalFitScore?: number;
+  eligibilityPenalty?: number;
+  eligibilityPenalties?: Array<{ requirement: string; points: number }>;
   candidateEvidenceCompleteness?: { status: "assessed"; sourceCharacters: number; recognizedSkillCount: number; recognizedCapabilityCount: number; requiredWithoutEvidenceCount: number; confirmedSkillGapCount: number };
   requirementExtractionCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number; descriptionComplete: boolean; unresolvedMandatoryStatements: number };
   evidenceCompleteness?: { status: "complete" | "partial" | "limited"; mandatorySignals: number; unresolvedSignals: number };
@@ -222,7 +225,7 @@ const JobCard = ({
               {salaryRangeTexts.length ? salaryRangeTexts.join("; ") : salaryText}
             </span>
 
-            <span className="font-medium text-foreground">Estimated fit · {getFitLabel(job.fitScore)}</span>
+            <span className="font-medium text-foreground">Estimated fit · {!job.eligibilityAssessment ? "Eligibility not assessed" : job.eligibilityAssessment.status === "unknown" ? "Review required" : job.eligibilityAssessment.status === "incompatible" ? "Not eligible" : getFitLabel(job.fitScore)}</span>
             {job.sourceAttribution && (safeSourceUrl ? <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline-offset-2 hover:underline">Source · {job.sourceAttribution}</a> : <span>Source · {job.sourceAttribution}</span>)}
             {job.sourceAttribution === "USAJOBS" && <span>Candidate Fit Finder is not affiliated with or endorsed by OPM.</span>}
             {federal && typeof federal.whoMayApply === "string" && federal.whoMayApply && <span>Applicant scope · {federal.whoMayApply}</span>}
@@ -243,6 +246,14 @@ const JobCard = ({
 
       {expanded && (
         <div className="space-y-4 border-t border-border px-4 pb-5 pt-4 sm:px-5">
+          <div className="rounded-md bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            <p><span className="font-medium text-foreground">{job.eligibilityAssessment ? "Eligibility-adjusted overall fit" : "Stored matching score"} · {job.fitScore}/100</span> · heuristic, not a hiring probability</p>
+            {!job.eligibilityAssessment && <p className="mt-1">Mandatory eligibility was not recorded for this saved result; this score is not represented as eligibility-adjusted.</p>}
+            <p className="mt-1">Recommendation · {job.recommendation === "apply" ? "Apply" : job.recommendation === "maybe" ? "Review" : "Skip"}</p>
+            {job.originalFitScore !== undefined && <p className="mt-1">Original matching score · {job.originalFitScore}/100</p>}
+            {job.eligibilityAssessment && job.eligibilityAssessment.status !== "not_required" && <p className="mt-1">Mandatory eligibility · {job.eligibilityAssessment.status === "eligible" ? "Eligible based on available evidence" : job.eligibilityAssessment.status === "incompatible" ? "Confirmed incompatibility · Skip" : "Unresolved · Review"}</p>}
+            {!!job.eligibilityPenalties?.length && <ul className="mt-1 space-y-0.5">{job.eligibilityPenalties.map((item, index) => <li key={`${item.requirement}-${index}`}>−{item.points} points · {item.requirement} is unconfirmed</li>)}</ul>}
+          </div>
           {job.description && (
             <p className="whitespace-pre-line break-words text-sm leading-6 text-foreground/80">
               {job.description}

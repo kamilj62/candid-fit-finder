@@ -22,6 +22,7 @@ export type ServerJobRecord = {
   sourceUrl?: string | null; applicationUrl?: string | null; expiresAt?: string | null; closedAt?: string | null;
   providerMetadata?: Record<string, unknown>;
 };
+export type ServerJobMatch = { fitScore: number; originalFitScore: number; recommendation: "apply" | "maybe" | "skip" };
 type AgentContext = {
   runId: string;
   quota: AgentQuota;
@@ -33,6 +34,7 @@ type AgentContext = {
   rpc: (name: "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
   readJob: (id: string) => Promise<ServerJobRecord | null>;
+  readJobMatch: (id: string) => Promise<ServerJobMatch | null>;
   readCandidateProfile: () => Promise<unknown | null>;
   markPartial: () => void;
 };
@@ -287,6 +289,23 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
           : null;
       };
 
+      const readJobMatch = async (jobId: string): Promise<ServerJobMatch | null> => {
+        if (!isUuid(jobId)) return null;
+        const query = new URLSearchParams({ select: "fit_score,original_fit_score,recommendation", job_id: `eq.${jobId}`, user_id: `eq.${userId}`, limit: "1" });
+        const response = await fetch(`${url}/rest/v1/job_matches?${query}`, {
+          headers: userHeaders,
+          redirect: "error",
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Saved job match lookup failed");
+        const rows: unknown = await response.json();
+        const row: unknown = Array.isArray(rows) ? rows[0] : null;
+        return isRecord(row) && typeof row.fit_score === "number" && typeof row.original_fit_score === "number" &&
+          (row.recommendation === "apply" || row.recommendation === "maybe" || row.recommendation === "skip")
+          ? { fitScore: row.fit_score, originalFitScore: row.original_fit_score, recommendation: row.recommendation }
+          : null;
+      };
+
       let finalStatus: RunStatus = "failed";
       let partial = false;
       try {
@@ -294,6 +313,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
           rpc,
           readResume,
           readJob,
+          readJobMatch,
           readCandidateProfile,
           runId: reservation.run_id,
           quota,

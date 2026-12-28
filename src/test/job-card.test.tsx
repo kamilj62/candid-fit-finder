@@ -10,6 +10,7 @@ const job: Job = {
   reasons: ["Python aligns"],
   gaps: [],
   recommendation: "apply",
+  eligibilityAssessment: { status: "not_required", checks: [], conflicts: [], unresolved: [] },
 };
 
 describe("JobCard recommendation labels", () => {
@@ -26,6 +27,26 @@ describe("JobCard recommendation labels", () => {
 
     rerender(<JobCard job={{ ...job, fitScore: 18, recommendation: "skip" }} rank={1} />);
     expect(screen.getByText("Not recommended")).toBeInTheDocument();
+  });
+
+  it("shows the adjusted score for unresolved eligibility and reserves the original score and penalty details for expansion", () => {
+    render(<JobCard job={{ ...job, fitScore: 66, originalFitScore: 91, eligibilityPenalty: 25,
+      eligibilityPenalties: [{ requirement: "3–5+ years production experience", points: 25 }],
+      recommendation: "maybe", eligibilityAssessment: { status: "unknown", checks: [{ kind: "professional_experience", status: "unknown", requirement: "3–5+ years production experience", evidence: [] }], conflicts: [], unresolved: ["3–5+ years production experience"] } }} rank={1} />);
+    expect(screen.getByText("Estimated fit · Review required")).toBeInTheDocument();
+    expect(screen.queryByText("Estimated fit · Strong Fit")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText("Eligibility-adjusted overall fit · 66/100")).toBeInTheDocument();
+    expect(screen.getByText("Original matching score · 91/100")).toBeInTheDocument();
+    expect(screen.getByText("−25 points · 3–5+ years production experience is unconfirmed")).toBeInTheDocument();
+  });
+
+  it("does not label a legacy saved score eligibility-adjusted without a stored assessment", () => {
+    render(<JobCard job={{ ...job, eligibilityAssessment: undefined, fitScore: 88, originalFitScore: 88 }} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText("Stored matching score · 88/100")).toBeInTheDocument();
+    expect(screen.getByText("Mandatory eligibility was not recorded for this saved result; this score is not represented as eligibility-adjusted.")).toBeInTheDocument();
+    expect(screen.queryByText("Eligibility-adjusted overall fit · 88/100")).not.toBeInTheDocument();
   });
 
   it("shows Himalayas attribution and keeps the provider applicationLink byte-for-byte", () => {

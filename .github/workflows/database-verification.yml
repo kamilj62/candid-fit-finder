@@ -137,7 +137,7 @@ jobs:
             --expected-image-id "$(cat "$RUNNER_TEMP/pinned-postgres-image-id")" \
             --container "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
-      - name: Apply and verify all thirteen application migrations
+      - name: Apply and verify all fourteen application migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -165,13 +165,14 @@ jobs:
               '20261226001000',
               '20261226001100',
               '20261226001200',
-              '20261226001300'
+              '20261226001300',
+              '20261227000100'
             )")"
-          if [[ "$applied" != "13" ]]; then
-            echo "Expected thirteen application migrations to be recorded; found ${applied}."
+          if [[ "$applied" != "14" ]]; then
+            echo "Expected fourteen application migrations to be recorded; found ${applied}."
             exit 1
           fi
-          echo "All thirteen application migrations are recorded in the isolated database."
+          echo "All fourteen application migrations are recorded in the isolated database."
 
       - name: Verify the résumé migration preserves existing profiles
         shell: bash

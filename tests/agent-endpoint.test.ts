@@ -447,6 +447,30 @@ describe("Authenticated agent endpoint", () => {
     expect(persisted.p_jobs[0].draft).toBeUndefined();
   });
 
+  it("applies the same eligibility score adjustment to unresolved mandatory requirements during agent execution", async () => {
+    storedProfile = { education: [], employment: [], certifications: [], projects: [], technical_skills: [], eligibility: {} };
+    searchJobsPayload = {
+      jobs: [{ ...makeAgentJob(0), description: "Required: Python. Applicants must currently be enrolled in a doctoral program." }],
+      meta: { failedQueries: 0 },
+    };
+    const response = await post(request);
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.jobs[0].job).toMatchObject({
+      originalFitScore: 95,
+      fitScore: 70,
+      eligibilityPenalty: 25,
+      recommendation: "maybe",
+      eligibilityAssessment: { status: "unknown" },
+    });
+    const persisted = JSON.parse(String(callsTo("/rest/v1/rpc/persist_agent_result")[0]?.[1]?.body));
+    expect(persisted.p_jobs[0].job.fitScore).toBe(70);
+    expect(persisted.p_jobs[0].job.eligibilityPenalties).toEqual([
+      { requirement: "Applicants must currently be enrolled in a doctoral program.", points: 25 },
+    ]);
+    expect(persisted.p_jobs[0].draft).toBeUndefined();
+  });
+
   it("persists partial results before returning them", async () => {
     mockAgentExecution({ failedQueries: 1 });
 

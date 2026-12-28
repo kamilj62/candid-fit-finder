@@ -1,0 +1,344 @@
+-- Preserve original matching scores and eligibility adjustment details for saved
+-- matches and historical agent results. Existing rows remain readable: their
+-- former score is retained as the original score with a zero penalty.
+alter table public.job_matches
+  add column original_fit_score integer,
+  add column eligibility_penalty integer not null default 0,
+  add column eligibility_penalties jsonb not null default '[]'::jsonb,
+  add column eligibility_assessment jsonb not null default '{}'::jsonb;
+update public.job_matches set original_fit_score = fit_score where original_fit_score is null;
+alter table public.job_matches alter column original_fit_score set not null;
+alter table public.job_matches
+  add constraint job_matches_original_fit_score_check check (original_fit_score between 0 and 100),
+  add constraint job_matches_eligibility_penalty_check check (eligibility_penalty between 0 and 45),
+  add constraint job_matches_adjusted_score_check check (fit_score = greatest(0, original_fit_score - eligibility_penalty)),
+  add constraint job_matches_eligibility_penalties_check check (jsonb_typeof(eligibility_penalties) = 'array' and jsonb_array_length(eligibility_penalties) <= 8 and octet_length(eligibility_penalties::text) <= 8192),
+  add constraint job_matches_eligibility_assessment_check check (jsonb_typeof(eligibility_assessment) = 'object' and octet_length(eligibility_assessment::text) <= 16384);
+
+alter table public.agent_run_jobs
+  add column original_fit_score integer,
+  add column eligibility_penalty integer not null default 0,
+  add column eligibility_penalties jsonb not null default '[]'::jsonb,
+  add column eligibility_assessment jsonb not null default '{}'::jsonb;
+update public.agent_run_jobs set original_fit_score = fit_score where original_fit_score is null;
+alter table public.agent_run_jobs alter column original_fit_score set not null;
+alter table public.agent_run_jobs
+  add constraint agent_run_jobs_original_fit_score_check check (original_fit_score between 0 and 100),
+  add constraint agent_run_jobs_eligibility_penalty_check check (eligibility_penalty between 0 and 45),
+  add constraint agent_run_jobs_adjusted_score_check check (fit_score = greatest(0, original_fit_score - eligibility_penalty)),
+  add constraint agent_run_jobs_eligibility_penalties_check check (jsonb_typeof(eligibility_penalties) = 'array' and jsonb_array_length(eligibility_penalties) <= 8 and octet_length(eligibility_penalties::text) <= 8192),
+  add constraint agent_run_jobs_eligibility_assessment_check check (jsonb_typeof(eligibility_assessment) = 'object' and octet_length(eligibility_assessment::text) <= 16384);
+
+comment on column public.job_matches.fit_score is 'Eligibility-adjusted overall fit score.';
+comment on column public.job_matches.original_fit_score is 'Original matching score before mandatory eligibility penalty.';
+comment on column public.job_matches.eligibility_penalties is 'Bounded explanation of provisional penalties for unresolved mandatory eligibility.';
+
+create function public.initialize_original_fit_score()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.original_fit_score is null then new.original_fit_score := new.fit_score; end if;
+  return new;
+end;
+$$;
+revoke all on function public.initialize_original_fit_score() from public, anon, authenticated;
+create trigger job_matches_original_fit_score_default
+before insert on public.job_matches for each row execute function public.initialize_original_fit_score();
+create trigger agent_run_jobs_original_fit_score_default
+before insert on public.agent_run_jobs for each row execute function public.initialize_original_fit_score();
+
+create or replace function public.record_job_search(p_user_id uuid, p_resume_id uuid, p_matches jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_listing jsonb;
+  v_persistent_id uuid;
+  v_saved_status public.job_match_status;
+  v_stored jsonb := '[]'::jsonb;
+  v_source_name text;
+  v_apply_url text;
+  v_source_url text;
+  v_provider_metadata jsonb;
+  v_expiration timestamptz;
+begin
+  if p_user_id is null then raise exception 'Authenticated caller required' using errcode = '42501'; end if;
+  if p_resume_id is not null and not exists (
+    select 1 from public.resumes where user_id = p_user_id and id = p_resume_id
+  ) then raise exception 'Résumé version is unavailable' using errcode = '42501'; end if;
+  if jsonb_typeof(p_matches) is distinct from 'array' or jsonb_array_length(p_matches) > 20 then
+    raise exception 'Invalid search result batch' using errcode = '22023';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_matches) as item(value)
+      where item.value->>'source' = 'Himalayas') then
+    -- Keep the existing closure tombstone lock and ordering unchanged.
+    perform pg_catalog.pg_advisory_xact_lock(4417094, 12);
+  end if;
+  for v_listing in select value from jsonb_array_elements(p_matches) order by value->>'source', value->>'externalId' loop
+    v_source_name := coalesce(nullif(v_listing->>'source', ''), 'Adzuna');
+    -- Final write-time fence: an announcement can close after provider fetch
+    -- or while waiting for this RPC. Invalid nonempty deadlines fail closed.
+    if v_source_name = 'USAJOBS' and nullif(v_listing->>'expiresAt', '') is not null then
+      begin
+        v_expiration := (v_listing->>'expiresAt')::timestamptz;
+      exception when others then
+        raise exception 'Invalid USAJOBS application deadline' using errcode = '22023';
+      end;
+      if v_expiration <= clock_timestamp() then continue; end if;
+    end if;
+    if v_source_name = 'Himalayas' and exists (
+      select 1 from public.himalayas_listing_tombstones as t
+      where t.external_id_hash = encode(pg_catalog.sha256(convert_to(v_listing->>'externalId', 'UTF8')), 'hex')
+    ) then
+      continue;
+    end if;
+    if v_listing ? 'providerMetadata' and (
+      jsonb_typeof(v_listing->'providerMetadata') is distinct from 'object' or
+      octet_length((v_listing->'providerMetadata')::text) > 8000
+    ) then
+      raise exception 'Invalid bounded provider metadata' using errcode = '22023';
+    end if;
+    v_provider_metadata := coalesce(v_listing->'providerMetadata', '{}'::jsonb);
+    v_apply_url := coalesce(nullif(v_listing->>'applicationUrl', ''), nullif(v_listing->>'url', ''));
+    v_source_url := coalesce(nullif(v_listing->>'sourceUrl', ''), nullif(v_listing->>'url', ''));
+    insert into public.jobs (
+      source, external_id, title, company, location, description, url, workplace,
+      posted_at, salary_min, salary_max, category, description_completeness,
+      source_attribution, seniority, employment_type, geographic_eligibility,
+      application_url, source_url, salary_currency, salary_period, provider_expires_at,
+      provider_availability_checked_at, provider_closed_at, provider_redacted_at, provider_metadata
+    ) values (
+      v_source_name, v_listing->>'externalId', v_listing->>'title', v_listing->>'company',
+      v_listing->>'location', v_listing->>'description', v_apply_url,
+      coalesce(nullif(v_listing->>'workplace', ''), 'unknown'),
+      nullif(v_listing->>'postedDate', '')::timestamptz,
+      nullif(v_listing->>'salaryMin', '')::numeric, nullif(v_listing->>'salaryMax', '')::numeric,
+      v_listing->>'category', coalesce(nullif(v_listing->>'descriptionCompleteness', ''), 'unknown'),
+      coalesce(nullif(v_listing->>'sourceAttribution', ''), v_source_name),
+      nullif(v_listing->>'seniority', ''), nullif(v_listing->>'employmentType', ''),
+      nullif(v_listing->>'geographicEligibility', ''), v_apply_url, v_source_url,
+      nullif(v_listing->>'salaryCurrency', ''), nullif(v_listing->>'salaryPeriod', ''),
+      nullif(v_listing->>'expiresAt', '')::timestamptz,
+      nullif(v_listing->>'availabilityCheckedAt', '')::timestamptz, null, null, v_provider_metadata
+    ) on conflict (source, external_id) do update set
+      title = excluded.title, company = excluded.company, location = excluded.location,
+      description = excluded.description, url = excluded.url, workplace = excluded.workplace,
+      posted_at = excluded.posted_at, salary_min = excluded.salary_min, salary_max = excluded.salary_max,
+      category = excluded.category, description_completeness = excluded.description_completeness,
+      source_attribution = excluded.source_attribution, seniority = excluded.seniority,
+      employment_type = excluded.employment_type, geographic_eligibility = excluded.geographic_eligibility,
+      application_url = excluded.application_url, source_url = excluded.source_url,
+      salary_currency = excluded.salary_currency, salary_period = excluded.salary_period,
+      provider_expires_at = excluded.provider_expires_at,
+      provider_availability_checked_at = excluded.provider_availability_checked_at,
+      provider_closed_at = null, provider_redacted_at = null,
+      provider_metadata = case when v_listing ? 'providerMetadata' then excluded.provider_metadata else public.jobs.provider_metadata end,
+      updated_at = clock_timestamp()
+    returning id into v_persistent_id;
+    insert into public.job_matches (
+      user_id, job_id, resume_id, fit_score, original_fit_score, eligibility_penalty, eligibility_penalties, eligibility_assessment, recommendation, reasons, gaps,
+      required_skills, preferred_skills, uncertainties
+    ) values (
+      p_user_id, v_persistent_id, p_resume_id, (v_listing->>'fitScore')::integer,
+      coalesce((v_listing->>'originalFitScore')::integer, (v_listing->>'fitScore')::integer),
+      coalesce((v_listing->>'eligibilityPenalty')::integer, 0),
+      coalesce(v_listing->'eligibilityPenalties', '[]'::jsonb),
+      coalesce(v_listing->'eligibilityAssessment', '{}'::jsonb),
+      v_listing->>'recommendation', array(select jsonb_array_elements_text(v_listing->'reasons')),
+      array(select jsonb_array_elements_text(v_listing->'gaps')),
+      array(select jsonb_array_elements_text(v_listing->'requiredSkills')),
+      array(select jsonb_array_elements_text(v_listing->'preferredSkills')),
+      array(select jsonb_array_elements_text(v_listing->'uncertainties'))
+    ) on conflict (user_id, job_id) do update set
+      resume_id = excluded.resume_id, fit_score = excluded.fit_score,
+      original_fit_score = excluded.original_fit_score, eligibility_penalty = excluded.eligibility_penalty,
+      eligibility_penalties = excluded.eligibility_penalties, eligibility_assessment = excluded.eligibility_assessment, recommendation = excluded.recommendation, reasons = excluded.reasons, gaps = excluded.gaps,
+      required_skills = excluded.required_skills, preferred_skills = excluded.preferred_skills,
+      uncertainties = excluded.uncertainties
+    returning status into v_saved_status;
+    v_stored := v_stored || jsonb_build_array(jsonb_build_object(
+      'source', v_source_name, 'externalId', v_listing->>'externalId',
+      'id', v_persistent_id, 'status', v_saved_status
+    ));
+  end loop;
+  return v_stored;
+end;
+$$;
+
+revoke all on function public.record_job_search(uuid, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.record_job_search(uuid, uuid, jsonb) to service_role;
+
+create or replace function public.persist_agent_result(
+  p_user_id uuid,
+  p_run_id uuid,
+  p_resume_id uuid,
+  p_status text,
+  p_request jsonb,
+  p_usage jsonb,
+  p_events jsonb,
+  p_jobs jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  execution public.agent_runs;
+  candidate jsonb;
+  ranking integer := 0;
+begin
+  select *
+  into execution
+  from public.agent_runs
+  where user_id = p_user_id
+    and id = p_run_id
+    and operation = 'run-agent'
+  for update;
+
+  if not found then
+    raise exception 'Agent execution unavailable'
+      using errcode = '42501';
+  end if;
+
+  if execution.status <> 'running'
+    or execution.created_at <=
+      clock_timestamp() - interval '5 minutes'
+  then
+    raise exception 'Agent execution is no longer active'
+      using errcode = '23514';
+  end if;
+
+  if not exists (
+    select 1
+    from public.resumes
+    where user_id = p_user_id
+      and id = p_resume_id
+  ) then
+    raise exception 'Resume version unavailable'
+      using errcode = '42501';
+  end if;
+
+  if p_status is null or p_status not in (
+    'completed',
+    'partial',
+    'failed',
+    'awaiting_approval'
+  ) then
+    raise exception 'Invalid execution status'
+      using errcode = '23514';
+  end if;
+
+  if jsonb_typeof(p_jobs) is distinct from 'array' then
+    raise exception 'Invalid job results'
+      using errcode = '23514';
+  end if;
+
+  if jsonb_array_length(p_jobs) > 20
+    or octet_length(p_jobs::text) > 1048576
+  then
+    raise exception 'Job result limit exceeded'
+      using errcode = '23514';
+  end if;
+
+  insert into public.agent_run_results (
+    run_id,
+    user_id,
+    resume_id,
+    status,
+    request,
+    usage,
+    events
+  )
+  values (
+    p_run_id,
+    p_user_id,
+    p_resume_id,
+    p_status,
+    p_request,
+    p_usage,
+    p_events
+  );
+
+  for candidate in
+    select value
+    from jsonb_array_elements(p_jobs)
+  loop
+    ranking := ranking + 1;
+
+    insert into public.agent_run_jobs (
+      user_id,
+      run_id,
+      job_id,
+      rank,
+      fit_score,
+      original_fit_score,
+      eligibility_penalty,
+      eligibility_penalties,
+      eligibility_assessment,
+      recommendation,
+      reasons,
+      gaps,
+      uncertainties,
+      assessment,
+      verdict,
+      draft_resume,
+      draft_cover_letter
+    )
+    values (
+      p_user_id,
+      p_run_id,
+      (candidate->'job'->>'id')::uuid,
+      ranking,
+      (candidate->'job'->>'fitScore')::integer,
+      coalesce((candidate->'job'->>'originalFitScore')::integer, (candidate->'job'->>'fitScore')::integer),
+      coalesce((candidate->'job'->>'eligibilityPenalty')::integer, 0),
+      coalesce(candidate->'job'->'eligibilityPenalties', '[]'::jsonb),
+      coalesce(candidate->'job'->'eligibilityAssessment', '{}'::jsonb),
+      candidate->'job'->>'recommendation',
+      array(
+        select jsonb_array_elements_text(
+          candidate->'job'->'reasons'
+        )
+      ),
+      array(
+        select jsonb_array_elements_text(
+          candidate->'job'->'gaps'
+        )
+      ),
+      array(
+        select jsonb_array_elements_text(
+          candidate->'job'->'uncertainties'
+        )
+      ),
+      candidate->'assessment'->>'assessment',
+      candidate->'assessment'->>'verdict',
+      candidate->'draft'->>'resume',
+      candidate->'draft'->>'cover_letter'
+    );
+  end loop;
+
+  -- Finalize execution in the same transaction.
+  update public.agent_runs
+  set status = case
+        when p_status = 'awaiting_approval'
+          then 'completed'
+        else p_status
+      end,
+      completed_at = clock_timestamp()
+  where user_id = p_user_id
+    and id = p_run_id
+    and status = 'running';
+
+  return jsonb_build_object(
+    'saved', true,
+    'run_id', p_run_id,
+    'job_count', ranking
+  );
+end;
+$$;
+
+revoke all on function public.persist_agent_result(
+  uuid, uuid, uuid, text, jsonb, jsonb, jsonb, jsonb
+) from public, anon, authenticated;
+
+grant execute on function public.persist_agent_result(
+  uuid, uuid, uuid, text, jsonb, jsonb, jsonb, jsonb
+) to service_role;

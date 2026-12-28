@@ -17,6 +17,7 @@ import {
   type DraftResult,
 } from "./tools.ts";
 import type { MandatoryEligibilityAssessment } from "../search-jobs/eligibility.ts";
+import { applyEligibilityAdjustedScore } from "../search-jobs/policy.ts";
 
 export interface EvaluatedJob {
   job: AgentJob;
@@ -148,9 +149,12 @@ export async function runAgent(
   const screened = discovered.map((job) => ({ job, eligibility: evaluateEligibility?.(job) }));
   for (const item of screened.filter((candidate) => candidate.eligibility?.status === "incompatible")) {
     const conflicts = item.eligibility?.conflicts ?? [];
+    const eligibilityScore = item.eligibility ? applyEligibilityAdjustedScore(item.job.originalFitScore ?? item.job.fitScore, item.eligibility) : {};
     jobs.push({
       job: {
         ...item.job,
+        ...eligibilityScore,
+        ...(item.eligibility ? { eligibilityAssessment: item.eligibility } : {}),
         recommendation: "skip",
         gaps: [...new Set([...item.job.gaps, `Confirmed mandatory eligibility conflict: ${conflicts.join("; ")}`])],
       },
@@ -160,11 +164,19 @@ export async function runAgent(
   }
 
   const candidates = selectCandidates(
-    screened.filter((item) => item.eligibility?.status !== "incompatible").map(({ job, eligibility }) => eligibility?.status === "unknown" ? {
-      ...job,
-      recommendation: "maybe" as const,
-      uncertainties: [...new Set([...job.uncertainties, "Mandatory eligibility needs review before this opportunity can be prepared."])],
-    } : job),
+    screened.filter((item) => item.eligibility?.status !== "incompatible").map(({ job, eligibility }) => {
+      if (!eligibility) return job;
+      const eligibilityScore = applyEligibilityAdjustedScore(job.originalFitScore ?? job.fitScore, eligibility);
+      return {
+        ...job,
+        ...eligibilityScore,
+        eligibilityAssessment: eligibility,
+        ...(eligibility.status === "unknown" ? {
+          recommendation: job.recommendation === "skip" ? "skip" as const : "maybe" as const,
+          uncertainties: [...new Set([...job.uncertainties, "Mandatory eligibility needs review before this opportunity can be prepared."])],
+        } : {}),
+      };
+    }),
     budget.maxJobs,
   );
   for (const job of candidates) {

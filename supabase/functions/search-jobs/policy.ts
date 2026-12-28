@@ -52,12 +52,20 @@ export interface SearchPolicyOptions {
   /** Move only similarly scored, same-recommendation jobs to give selected titles representation. */
   titleFairness?: boolean;
   excludeExplicitSeniority?: boolean;
+  /** Targeted offline evaluation only; production uses the default 25-point first-unknown penalty. */
+  initialUnknownEligibilityPenalty?: number;
+  /** Reproduces the pre-eligibility-adjustment baseline for offline comparison only. */
+  disableEligibilityPenalty?: boolean;
   /** Primary and separate not-recommended results each have this cap. */
   limit?: number;
 }
 
 export type RankedSearchListing<T extends SearchPolicyListing = SearchPolicyListing> = T & {
   fitScore: number;
+  /** Original overall matching score before mandatory eligibility adjustment. */
+  originalFitScore: number;
+  eligibilityPenalty: number;
+  eligibilityPenalties: Array<{ requirement: string; points: number }>;
   recommendation: Recommendation;
   reasons: string[];
   gaps: string[];
@@ -121,13 +129,14 @@ export function applySearchRankingPolicy<T extends SearchPolicyListing>(
     : [];
   const excludedIds = new Set(excludedSeniorityListings.map((listing) => listing.externalId));
   const scorableListings = listings.filter((listing) => !excludedIds.has(listing.externalId));
-  const scored = scorableListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence));
+  const firstUnknownPenalty = options.initialUnknownEligibilityPenalty ?? 25;
+  const scored = scorableListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence, firstUnknownPenalty, options.disableEligibilityPenalty === true));
   const ordered = options.titleFairness ? fairWithinScoreBands(scored) : sortByRecommendationAndScore(scored);
   const notRecommended = ordered.filter((item) => item.recommendation === "skip");
   const primary = options.separateNotRecommended === false
     ? ordered.slice(0, limit)
     : ordered.filter((item) => item.recommendation !== "skip").slice(0, limit);
-  const excludedScored = excludedSeniorityListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence));
+  const excludedScored = excludedSeniorityListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence, firstUnknownPenalty, options.disableEligibilityPenalty === true));
   return {
     primary,
     recommended: primary.filter((item) => item.recommendation === "apply"),
@@ -145,6 +154,8 @@ function scoreListing<T extends SearchPolicyListing>(
   candidateYears: number | null,
   parseMinimumExperience: boolean,
   profileEvidence: ProfileEvidence,
+  firstUnknownPenalty: number,
+  disableEligibilityPenalty: boolean,
 ): RankedSearchListing<T> {
   const experience = parseMinimumExperience ? extractExperienceRequirements(listing.description) : {
     requiredYears: null, preferredYears: null, bonusYears: null, ambiguousYears: null, records: [],
@@ -200,6 +211,9 @@ function scoreListing<T extends SearchPolicyListing>(
   const eligibilityAssessment = assessMandatoryEligibility(
     listing.description, input.resume, input.profile ?? emptyCandidateProfile(), new Date(), listing.providerMetadata,
   );
+  const eligibilityScore = disableEligibilityPenalty
+    ? { fitScore: scored.fitScore, originalFitScore: scored.fitScore, eligibilityPenalty: 0, eligibilityPenalties: [] }
+    : applyEligibilityAdjustedScore(scored.fitScore, eligibilityAssessment, firstUnknownPenalty);
   const needsReview = unknownRequired || hasAmbiguous || hasUnmappedLevel || eligibilityAssessment.status === "unknown";
   const recommendation: Recommendation = eligibilityAssessment.status === "incompatible" || insufficient || explicitDescriptionMismatch || remoteWorkplaceConflict ? "skip"
     : eligibilityAssessment.status === "unknown" ? "maybe"
@@ -259,6 +273,7 @@ function scoreListing<T extends SearchPolicyListing>(
   return {
     ...listing,
     ...scored,
+    ...eligibilityScore,
     recommendation,
     reasons,
     gaps,
@@ -289,6 +304,60 @@ function scoreListing<T extends SearchPolicyListing>(
       descriptionComplete: !listing.descriptionIncomplete,
     },
   };
+}
+
+/**
+ * Apply a bounded provisional penalty only to distinct, unresolved mandatory
+ * eligibility checks. Confirmed conflicts are represented by Skip and are not
+ * described as unknown penalties. Preferred qualifications never reach this
+ * assessor. The requirement key deduplicates repeated/formatting variants.
+ */
+export function calculateEligibilityPenalty(
+  assessment: ReturnType<typeof assessMandatoryEligibility>,
+  firstUnknownPenalty = 25,
+): Array<{ requirement: string; points: number }> {
+  if (assessment.status !== "unknown") return [];
+  const seen = new Set<string>();
+  const unresolved = assessment.checks.filter((check) => check.status === "unknown").filter((check) => {
+    const normalized = check.requirement.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
+      .replace(/\bph\s*d\b|\bphd\b|\bdoctor of philosophy\b|\bdoctoral(?: degree| program| student| candidate)?\b/g, "doctorate")
+      .replace(/\bb\s*s\b|\bb\s*a\b|\bbs\b|\bba\b|\bbachelor(?: s)?\b/g, "bachelor degree")
+      .replace(/\bm\s*s\b|\bm\s*a\b|\bms\b|\bma\b|\bmaster(?: s)?\b/g, "master degree");
+    const rawRequirement = check.requirement.toLowerCase();
+    const experience = check.kind === "professional_experience"
+      ? rawRequirement.match(/(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?(\s*\+)?\s+years?\s+(production|professional|general)?/)
+      : null;
+    const equivalentRequirement = experience
+      ? `${experience[1]}:${experience[4] ?? "general"}`
+      : normalized;
+    // Requirements with equivalent wording but the same eligibility category
+    // represent one decision. This also collapses repeated exact statements.
+    const key = `${check.kind}:${equivalentRequirement}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  let remaining = 45;
+  return unresolved.flatMap((check, index) => {
+    const points = Math.min(index === 0 ? Math.max(0, Math.min(45, Math.round(firstUnknownPenalty))) : 10, remaining);
+    remaining -= points;
+    return points > 0 ? [{ requirement: check.requirement, points }] : [];
+  });
+}
+
+export function applyEligibilityAdjustedScore(
+  originalFitScore: number,
+  assessment: ReturnType<typeof assessMandatoryEligibility>,
+  firstUnknownPenalty = 25,
+): { fitScore: number; originalFitScore: number; eligibilityPenalty: number; eligibilityPenalties: Array<{ requirement: string; points: number }> } {
+  const safeOriginal = clampScore(originalFitScore);
+  const eligibilityPenalties = calculateEligibilityPenalty(assessment, firstUnknownPenalty);
+  const eligibilityPenalty = eligibilityPenalties.reduce((sum, item) => sum + item.points, 0);
+  return { fitScore: clampScore(safeOriginal - eligibilityPenalty), originalFitScore: safeOriginal, eligibilityPenalty, eligibilityPenalties };
+}
+
+function clampScore(score: number): number {
+  return Math.max(0, Math.min(100, Math.round(score)));
 }
 
 function explicitDescriptionSeniority(description: string): Seniority | null {

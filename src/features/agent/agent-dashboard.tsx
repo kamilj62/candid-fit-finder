@@ -272,6 +272,10 @@ function ResultJobCard({ result, job, application, onTransferred }: {
 }) {
   const listing = job.listing;
   if (!listing) return null;
+  const eligibilityPenalties = Array.isArray(job.eligibility_penalties)
+    ? job.eligibility_penalties.filter((item): item is { requirement: string; points: number } => isRecord(item) && typeof item.requirement === "string" && typeof item.points === "number")
+    : [];
+  const eligibilityAssessment = isRecord(job.eligibility_assessment) ? job.eligibility_assessment : null;
   return (
     <li className="border-b border-border py-3 first:pt-0 last:border-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -279,8 +283,9 @@ function ResultJobCard({ result, job, application, onTransferred }: {
           <h4 className="font-medium">{listing.title} · {listing.company}</h4>
           <p className="text-sm text-muted-foreground">{listing.location}</p>
         </div>
-        <div className="flex items-center gap-2"><EstimatedFitIndicator score={job.fit_score} recommendation={toFitRecommendation(job.recommendation)} className="size-10" /><span className="text-right text-xs text-muted-foreground"><span className="block font-medium text-foreground">Estimated fit</span>{recommendationLabel[toFitRecommendation(job.recommendation)]}</span></div>
+        <div className="flex items-center gap-2"><EstimatedFitIndicator score={job.fit_score} recommendation={toFitRecommendation(job.recommendation)} className="size-10" /><span className="text-right text-xs text-muted-foreground"><span className="block font-medium text-foreground">{eligibilityAssessment && typeof eligibilityAssessment.status === "string" ? "Eligibility-adjusted fit" : "Stored fit · eligibility not assessed"} · {job.fit_score}/100</span>{recommendationLabel[toFitRecommendation(job.recommendation)]}</span></div>
       </div>
+      <details className="mt-2 text-xs text-muted-foreground"><summary className="min-h-9 cursor-pointer py-2 font-medium text-primary">Score and eligibility details</summary>{eligibilityAssessment && typeof eligibilityAssessment.status === "string" && <p>Original matching score · {job.original_fit_score}/100</p>}<p>Recommendation · {job.recommendation === "apply" ? "Apply" : job.recommendation === "skip" ? "Skip" : "Review"}</p><p>Mandatory eligibility · {eligibilityAssessment && typeof eligibilityAssessment.status === "string" ? eligibilityAssessment.status : "not assessed"}</p>{eligibilityPenalties.map((item, index) => <p key={`${item.requirement}-${index}`}>−{item.points} points · {item.requirement} is unconfirmed</p>)}</details>
       {isValidListingUrl(listing.url) && <a className="mt-2 inline-flex min-h-9 items-center text-sm font-medium text-primary hover:underline" href={listing.url} target="_blank" rel="noopener noreferrer">View job listing</a>}
       <div className="mt-3 space-y-2 text-sm">
         <section><h5 className="flex items-center gap-1.5 font-medium"><CheckCircle2 className="size-4 text-emerald-700" />Matching qualifications</h5><ul className="mt-1 space-y-1 pl-5 text-muted-foreground">{job.reasons.map((reason, index) => <li key={`${index}-${reason}`}>{reason}</li>)}</ul></section>

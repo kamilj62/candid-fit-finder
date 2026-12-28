@@ -38,6 +38,10 @@ function isAgentJob(value: unknown): value is AgentJob {
     Number.isFinite(value.fitScore) &&
     value.fitScore >= 0 &&
     value.fitScore <= 100 &&
+    (value.originalFitScore === undefined || (typeof value.originalFitScore === "number" && Number.isInteger(value.originalFitScore) && value.originalFitScore >= 0 && value.originalFitScore <= 100)) &&
+    (value.eligibilityPenalty === undefined || (typeof value.eligibilityPenalty === "number" && Number.isInteger(value.eligibilityPenalty) && value.eligibilityPenalty >= 0 && value.eligibilityPenalty <= 45)) &&
+    (value.eligibilityPenalties === undefined || (Array.isArray(value.eligibilityPenalties) && value.eligibilityPenalties.length <= 8 && value.eligibilityPenalties.every((item) => isRecord(item) && typeof item.requirement === "string" && item.requirement.length <= 1000 && typeof item.points === "number" && Number.isInteger(item.points) && item.points >= 1 && item.points <= 25))) &&
+    (value.eligibilityAssessment === undefined || (isRecord(value.eligibilityAssessment) && (value.eligibilityAssessment.status === "eligible" || value.eligibilityAssessment.status === "incompatible" || value.eligibilityAssessment.status === "unknown" || value.eligibilityAssessment.status === "not_required") && Array.isArray(value.eligibilityAssessment.checks) && value.eligibilityAssessment.checks.length <= 30 && isStringArray(value.eligibilityAssessment.conflicts) && isStringArray(value.eligibilityAssessment.unresolved))) &&
     (
       value.recommendation === "apply" ||
       value.recommendation === "maybe" ||

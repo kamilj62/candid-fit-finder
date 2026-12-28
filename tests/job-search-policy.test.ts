@@ -107,4 +107,64 @@ describe("production job-search policy", () => {
     ], input, { titleFairness: false });
     expect(result.primary.map((item) => item.externalId)).toEqual(["near", "far", "unknown"]);
   });
+
+  it("preserves the original match score and applies the provisional penalty to unresolved production experience", () => {
+    const noDuration = { ...input, resume: "Python React SQL Docker", resumeSkills: ["python", "react", "sql", "docker"] };
+    const result = applySearchRankingPolicy([
+      listing({ externalId: "reddit-style", title: "Machine Learning Engineer", description: "Minimum qualifications: Python, React, SQL and Docker. Must have 3–5+ years of production machine learning experience." }),
+    ], noDuration);
+    const job = result.reviewRequired[0];
+    expect(job.eligibilityAssessment.status).toBe("unknown");
+    expect(job.recommendation).toBe("maybe");
+    expect(job.originalFitScore).toBeGreaterThan(job.fitScore);
+    expect(job.eligibilityPenalty).toBe(25);
+    expect(job.eligibilityPenalties).toHaveLength(1);
+    expect(job.fitScore).toBe(job.originalFitScore - 25);
+  });
+
+  it("penalizes unresolved doctoral enrollment, leaves confirmed incompatibility as Skip, and does not penalize preferred education", () => {
+    const unknown = applySearchRankingPolicy([
+      listing({ externalId: "phd-intern", title: "Machine Learning Intern", description: "Candidates must currently be enrolled in a doctoral program in economics or a related field. Required: Python, React, SQL, Docker." }),
+    ], { ...input, resume: "Python React SQL Docker", resumeSkills: ["python", "react", "sql", "docker"] });
+    expect(unknown.reviewRequired[0]).toMatchObject({ recommendation: "maybe", eligibilityAssessment: { status: "unknown" }, eligibilityPenalty: 25 });
+
+    const profile = { education: [], employment: [], certifications: [], projects: [], technicalSkills: [], currentEnrollment: { status: "contradicted", degreeLevel: "unknown", fieldOfStudy: "" }, recentGraduate: { status: "unknown", degreeLevel: "unknown", fieldOfStudy: "", graduationDate: "" }, professionalExperience: { status: "unknown", years: null }, federalEligibility: {}, educationHistoryComplete: false } as never;
+    const conflict = applySearchRankingPolicy([
+      listing({ externalId: "confirmed-not-enrolled", description: "Must currently be enrolled in a doctoral program. Required: Python, React, SQL, Docker." }),
+    ], { ...input, profile });
+    expect(conflict.notRecommended[0].recommendation).toBe("skip");
+    expect(conflict.notRecommended[0].eligibilityAssessment.status).toBe("incompatible");
+    expect(conflict.notRecommended[0].eligibilityPenalty).toBe(0);
+
+    const preferred = applySearchRankingPolicy([
+      listing({ externalId: "preferred-phd", description: "Preferred: PhD in machine learning. Required: Python, React, SQL, Docker." }),
+    ], input);
+    expect(preferred.primary[0].eligibilityPenalty).toBe(0);
+    expect(preferred.primary[0].originalFitScore).toBe(preferred.primary[0].fitScore);
+  });
+
+  it("deduplicates repeated unresolved requirements and caps independent uncertainty penalties at 45", () => {
+    const noDuration = { ...input, resume: "Python React SQL Docker", resumeSkills: ["python", "react", "sql", "docker"] };
+    const repeatedExperience = applySearchRankingPolicy([
+      listing({ externalId: "duplicate", description: "Minimum qualifications: 3 years of professional experience. Required: Python, React, SQL, Docker.\nExperience requirements: 3–5+ years of professional experience." }),
+    ], noDuration);
+    expect(repeatedExperience.reviewRequired[0].eligibilityPenalties).toHaveLength(1);
+    expect(repeatedExperience.reviewRequired[0].eligibilityPenalty).toBe(25);
+
+    const multiple = applySearchRankingPolicy([
+      listing({ externalId: "multi", title: "ML Intern", description: "A PhD is required. Must currently be enrolled in a doctoral program. At least 2 years of professional experience is required. Required: Python, React, SQL, Docker." }),
+    ], noDuration);
+    expect(multiple.reviewRequired[0].eligibilityPenalties.reduce((sum, item) => sum + item.points, 0)).toBe(45);
+    expect(multiple.reviewRequired[0].eligibilityPenalty).toBe(45);
+    expect(multiple.reviewRequired[0].fitScore).toBeGreaterThanOrEqual(0);
+  });
+
+  it("ranks otherwise similarly relevant, eligible roles above review-required roles by adjusted score", () => {
+    const noDuration = { ...input, resume: "Python React SQL Docker", resumeSkills: ["python", "react", "sql", "docker"] };
+    const result = applySearchRankingPolicy([
+      listing({ externalId: "unknown", description: "Must currently be enrolled in a doctoral program. Required: Python, React, SQL, Docker." }),
+      listing({ externalId: "eligible", description: "Required: Python, React, SQL and Docker." }),
+    ], noDuration, { titleFairness: false });
+    expect(result.primary.map((item) => item.externalId)).toEqual(["eligible", "unknown"]);
+  });
 });

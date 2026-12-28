@@ -33,6 +33,7 @@ declare
   v_other_id constant uuid := '00000000-0000-4000-8000-000000000022';
   v_resume_id uuid;
   v_job_id uuid;
+  v_eligible_job_id uuid;
   v_run_id uuid;
   v_second_run_id uuid;
   v_result jsonb;
@@ -57,23 +58,41 @@ begin
   v_result := public.record_job_search(v_owner_id, v_resume_id, '[{
     "externalId":"results-fixture-1","title":"Engineer","company":"Example",
     "location":"Remote","description":"Python required","url":"https://example.test/job",
-    "workplace":"remote","fitScore":82,"recommendation":"apply",
+    "workplace":"remote","fitScore":69,"originalFitScore":94,"eligibilityPenalty":25,
+    "eligibilityPenalties":[{"requirement":"3 years production experience","points":25}],
+    "eligibilityAssessment":{"status":"unknown","checks":[],"conflicts":[],"unresolved":["3 years production experience"]},"recommendation":"maybe",
     "reasons":["Python matches"],"gaps":[],"requiredSkills":["Python"],
     "preferredSkills":[],"uncertainties":[]
   }]');
   v_job_id := (v_result->0->>'id')::uuid;
+  v_result := public.record_job_search(v_owner_id, v_resume_id, '[{
+    "externalId":"results-fixture-eligible","title":"Engineer","company":"Example",
+    "location":"Remote","description":"Python required","url":"https://example.test/eligible",
+    "workplace":"remote","fitScore":82,"recommendation":"apply",
+    "reasons":["Python matches"],"gaps":[],"requiredSkills":["Python"],
+    "preferredSkills":[],"uncertainties":[]
+  }]');
+  v_eligible_job_id := (v_result->0->>'id')::uuid;
   v_job_payload := jsonb_build_array(jsonb_build_object(
     'job', jsonb_build_object(
-      'id', v_job_id, 'fitScore', 82, 'recommendation', 'apply',
+      'id', v_job_id, 'fitScore', 69, 'originalFitScore', 94, 'eligibilityPenalty', 25,
+      'eligibilityPenalties', jsonb_build_array(jsonb_build_object('requirement', '3 years production experience', 'points', 25)),
+      'eligibilityAssessment', jsonb_build_object('status', 'unknown', 'checks', '[]'::jsonb, 'conflicts', '[]'::jsonb, 'unresolved', jsonb_build_array('3 years production experience')),
+      'recommendation', 'maybe',
       'reasons', jsonb_build_array('Python matches'),
       'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb
     ),
-    'assessment', jsonb_build_object(
-      'assessment', 'Evidence maps to the stored résumé.', 'verdict', 'proceed'
+    'assessment', jsonb_build_object('assessment', 'Eligibility is unresolved.', 'verdict', 'review')
+  ), jsonb_build_object(
+    'job', jsonb_build_object(
+      'id', v_eligible_job_id, 'fitScore', 82, 'originalFitScore', 82, 'eligibilityPenalty', 0,
+      'eligibilityPenalties', '[]'::jsonb,
+      'eligibilityAssessment', jsonb_build_object('status', 'not_required', 'checks', '[]'::jsonb, 'conflicts', '[]'::jsonb, 'unresolved', '[]'::jsonb),
+      'recommendation', 'apply', 'reasons', jsonb_build_array('Python matches'),
+      'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb
     ),
-    'draft', jsonb_build_object(
-      'resume', 'Confirmed Python experience', 'cover_letter', 'Dear Hiring Team'
-    )
+    'assessment', jsonb_build_object('assessment', 'Evidence maps to the stored résumé.', 'verdict', 'proceed'),
+    'draft', jsonb_build_object('resume', 'Confirmed Python experience', 'cover_letter', 'Dear Hiring Team')
   ));
 
   v_result := public.reserve_agent_run(v_owner_id, 'run-agent', 10, 10);
@@ -86,7 +105,7 @@ begin
   );
   perform pg_temp.check_true(
     v_result->>'saved' = 'true' and v_result->>'run_id' = v_run_id::text
-      and v_result->>'job_count' = '1',
+      and v_result->>'job_count' = '2',
     'result acknowledgment matches the persisted rows'
   );
   perform pg_temp.check_true(
@@ -95,10 +114,28 @@ begin
     'result and execution completion are committed together'
   );
   perform pg_temp.check_true(
+    exists (select 1 from public.job_matches as jm where jm.user_id = v_owner_id and jm.job_id = v_job_id
+      and jm.fit_score = 69 and jm.original_fit_score = 94 and jm.eligibility_penalty = 25
+      and jm.eligibility_assessment->>'status' = 'unknown' and jsonb_array_length(jm.eligibility_penalties) = 1),
+    'saved match preserves adjusted score, original score, and eligibility explanation'
+  );
+  perform pg_temp.check_true(
     exists (select 1 from public.agent_run_jobs as arj
-      where arj.run_id = v_run_id and arj.user_id = v_owner_id
-        and arj.draft_resume = 'Confirmed Python experience'),
-    'eligible draft is stored for the owner'
+      where arj.run_id = v_run_id and arj.user_id = v_owner_id and arj.job_id = v_eligible_job_id
+        and arj.draft_resume = 'Confirmed Python experience'
+        and arj.fit_score = 82 and arj.original_fit_score = 82
+        and arj.eligibility_penalty = 0 and arj.eligibility_assessment->>'status' = 'not_required'),
+    'eligible draft is stored for the owner without an eligibility penalty'
+  );
+  perform pg_temp.check_true(
+    exists (select 1 from public.agent_run_jobs as arj where arj.run_id = v_run_id and arj.job_id = v_job_id
+      and arj.fit_score = 69 and arj.original_fit_score = 94 and arj.eligibility_penalty = 25
+      and arj.eligibility_assessment->>'status' = 'unknown' and jsonb_array_length(arj.eligibility_penalties) = 1),
+    'unresolved eligibility score and explanation are preserved in agent history'
+  );
+  perform pg_temp.expect_error(
+    format('update public.job_matches set fit_score = 94 where user_id = %L and job_id = %L', v_owner_id, v_job_id),
+    '23514'
   );
   begin
     perform public.persist_agent_result(
@@ -208,7 +245,7 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000021';
 select pg_temp.check_true((select count(*) = 2 from public.agent_run_results),
   'owner sees the persisted run result');
-select pg_temp.check_true((select count(*) = 1 from public.agent_run_jobs),
+select pg_temp.check_true((select count(*) = 2 from public.agent_run_jobs),
   'owner sees persisted run jobs');
 reset role;
 

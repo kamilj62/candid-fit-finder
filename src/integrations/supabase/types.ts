@@ -91,6 +91,10 @@ export type Database = {
           draft_cover_letter: string | null
           draft_resume: string | null
           fit_score: number
+          original_fit_score: number
+          eligibility_penalty: number
+          eligibility_penalties: Json
+          eligibility_assessment: Json
           gaps: string[]
           job_id: string
           rank: number
@@ -108,6 +112,10 @@ export type Database = {
           draft_cover_letter?: string | null
           draft_resume?: string | null
           fit_score: number
+          original_fit_score: number
+          eligibility_penalty: number
+          eligibility_penalties: Json
+          eligibility_assessment: Json
           gaps?: string[]
           job_id: string
           rank: number
@@ -125,6 +133,10 @@ export type Database = {
           draft_cover_letter?: string | null
           draft_resume?: string | null
           fit_score?: number
+          original_fit_score?: number
+          eligibility_penalty?: number
+          eligibility_penalties?: Json
+          eligibility_assessment?: Json
           gaps?: string[]
           job_id?: string
           rank?: number
@@ -523,6 +535,10 @@ export type Database = {
         Row: {
           created_at: string
           fit_score: number
+          original_fit_score: number
+          eligibility_penalty: number
+          eligibility_penalties: Json
+          eligibility_assessment: Json
           gaps: string[]
           job_id: string
           preferred_skills: string[]
@@ -538,6 +554,10 @@ export type Database = {
         Insert: {
           created_at?: string
           fit_score: number
+          original_fit_score: number
+          eligibility_penalty: number
+          eligibility_penalties: Json
+          eligibility_assessment: Json
           gaps: string[]
           job_id: string
           preferred_skills?: string[]
@@ -553,6 +573,10 @@ export type Database = {
         Update: {
           created_at?: string
           fit_score?: number
+          original_fit_score?: number
+          eligibility_penalty?: number
+          eligibility_penalties?: Json
+          eligibility_assessment?: Json
           gaps?: string[]
           job_id?: string
           preferred_skills?: string[]

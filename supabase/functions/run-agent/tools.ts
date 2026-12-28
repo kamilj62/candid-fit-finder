@@ -14,6 +14,15 @@ export interface AgentJob {
   applicationUrl?: string | null;
   providerMetadata?: Record<string, unknown>;
   fitScore: number;
+  originalFitScore?: number;
+  eligibilityPenalty?: number;
+  eligibilityPenalties?: Array<{ requirement: string; points: number }>;
+  eligibilityAssessment?: {
+    status: "eligible" | "incompatible" | "unknown" | "not_required";
+    checks: Array<{ kind: string; status: string; requirement: string; evidence: string[]; alternatives?: string[] }>;
+    conflicts: string[];
+    unresolved: string[];
+  };
   recommendation: "apply" | "maybe" | "skip";
   reasons: string[];
   gaps: string[];
