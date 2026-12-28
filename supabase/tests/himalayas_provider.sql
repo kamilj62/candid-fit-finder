@@ -293,10 +293,14 @@ begin
       and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
       and approved_resume_id = v_resume and approved_draft_version = 0)
       and exists (select 1 from public.job_matches where user_id = v_user and job_id = v_job and status = 'saved'
-        and fit_score = 0 and reasons = '{}' and gaps = '{}'),
+        and fit_score = 0 and original_fit_score = 0 and eligibility_penalty = 0
+        and eligibility_penalties = '[]'::jsonb and eligibility_assessment = '{}'::jsonb
+        and reasons = '{}' and gaps = '{}'),
     'redaction preserves application drafts, approval references and saved-job status while clearing derived assessment');
   perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_run and job_id = v_job
-      and provider_listing_redacted_at is not null and fit_score = 0 and reasons = '{}' and assessment = 'Listing details removed after provider retention review.'
+      and provider_listing_redacted_at is not null and fit_score = 0 and original_fit_score = 0
+      and eligibility_penalty = 0 and eligibility_penalties = '[]'::jsonb
+      and eligibility_assessment = '{}'::jsonb and reasons = '{}' and assessment = 'Listing details removed after provider retention review.'
       and verdict = 'review' and draft_resume = 'Agent-reviewed draft' and draft_cover_letter = 'Agent-reviewed letter'),
     'redaction clears stored listing assessment details but preserves agent-generated drafts and run references');
   insert into public.agent_runs (id, user_id, operation, status)

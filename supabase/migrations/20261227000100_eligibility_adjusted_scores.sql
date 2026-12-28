@@ -46,6 +46,105 @@ before insert on public.job_matches for each row execute function public.initial
 create trigger agent_run_jobs_original_fit_score_default
 before insert on public.agent_run_jobs for each row execute function public.initialize_original_fit_score();
 
+-- Keep the provider-retention redaction RPC compatible with the new score invariant.
+-- Redacted listing-derived score/evidence is cleared while user application history remains intact.
+create or replace function public.redact_himalayas_listing_content(
+  p_closed_external_ids text[] default '{}',
+  p_as_of timestamptz default clock_timestamp()
+) returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_job record;
+  v_cache record;
+  v_removed integer := 0;
+  v_records jsonb;
+begin
+  if p_closed_external_ids is null or cardinality(p_closed_external_ids) > 100 or
+     exists (select 1 from unnest(p_closed_external_ids) as item(value)
+       where value is null or length(value) < 1 or length(value) > 200) or p_as_of is null then
+    raise exception 'Invalid Himalayas retention request' using errcode = '22023';
+  end if;
+
+  -- Serialize tombstone/redaction against the final job-search persistence
+  -- check-and-upsert. This closes the window where a request could observe no
+  -- tombstone, pause, and restore listing content after redaction committed.
+  perform pg_catalog.pg_advisory_xact_lock(4417094, 12);
+
+  insert into public.himalayas_listing_tombstones as tombstone (external_id_hash, redacted_at)
+  select distinct encode(pg_catalog.sha256(convert_to(item.value, 'UTF8')), 'hex'), p_as_of
+  from unnest(p_closed_external_ids) as item(value)
+  on conflict (external_id_hash) do update set redacted_at = least(
+    tombstone.redacted_at, excluded.redacted_at);
+
+  -- Match record_job_search's source/external_id ordering and update each
+  -- job before its match rows, preventing reverse-order row-lock cycles.
+  for v_job in
+    select j.id, j.external_id from public.jobs as j
+    where j.source = 'Himalayas' and j.provider_redacted_at is null
+      and ((j.provider_expires_at is null or j.provider_expires_at <= p_as_of)
+        or j.external_id = any(p_closed_external_ids))
+    order by j.source, j.external_id for update
+  loop
+    insert into public.himalayas_listing_tombstones as tombstone (external_id_hash, redacted_at)
+    values (encode(pg_catalog.sha256(convert_to(v_job.external_id, 'UTF8')), 'hex'), p_as_of)
+    on conflict (external_id_hash) do update set redacted_at = least(
+      tombstone.redacted_at, excluded.redacted_at);
+    update public.jobs as j set
+      external_id = 'redacted-' || j.id::text,
+      title = 'Listing details removed', company = 'Listing details removed',
+      location = 'Location unavailable', description = '', url = '',
+      application_url = null, source_url = null, workplace = 'unknown',
+      posted_at = null, salary_min = null, salary_max = null, category = null,
+      description_completeness = 'unknown', source_attribution = 'Listing details removed',
+      seniority = null, employment_type = null, geographic_eligibility = null,
+      salary_currency = null, salary_period = null, provider_expires_at = null,
+      provider_availability_checked_at = null, provider_closed_at = p_as_of,
+      provider_redacted_at = p_as_of, updated_at = p_as_of
+    where j.id = v_job.id;
+
+    -- Preserve whether the user saved/dismissed the opportunity and its FKs,
+    -- but clear provider-derived score/explanation material.
+    update public.job_matches as jm set fit_score = 0, original_fit_score = 0, eligibility_penalty = 0,
+      eligibility_penalties = '[]'::jsonb, eligibility_assessment = '{}'::jsonb, recommendation = 'maybe',
+      reasons = '{}', gaps = '{}', required_skills = '{}', preferred_skills = '{}', uncertainties = '{}',
+      updated_at = p_as_of
+    where jm.job_id = v_job.id;
+    update public.agent_run_jobs as arj set
+      fit_score = 0, original_fit_score = 0, eligibility_penalty = 0,
+      eligibility_penalties = '[]'::jsonb, eligibility_assessment = '{}'::jsonb,
+      recommendation = case when arj.draft_resume is null then 'skip' else 'apply' end,
+      reasons = '{}', gaps = '{}', uncertainties = '{}',
+      assessment = case when arj.draft_resume is null then null else 'Listing details removed after provider retention review.' end,
+      verdict = case when arj.draft_resume is null then null else 'review' end,
+      provider_listing_redacted_at = p_as_of
+    where arj.job_id = v_job.id;
+    v_removed := v_removed + 1;
+  end loop;
+
+  for v_cache in
+    select c.provider, c.cache_key, c.records from public.job_provider_query_cache as c
+    where c.provider = 'himalayas' order by c.cache_key for update
+  loop
+    select coalesce(jsonb_agg(e.value order by e.ordinality), '[]'::jsonb) into v_records
+    from jsonb_array_elements(v_cache.records) with ordinality as e(value, ordinality)
+    where (e.value->>'providerJobId') <> all(p_closed_external_ids)
+      and jsonb_typeof(e.value->'expiresAt') = 'string'
+      and pg_catalog.pg_input_is_valid(e.value->>'expiresAt', 'timestamp with time zone')
+      and (e.value->>'expiresAt')::timestamptz > p_as_of
+      and not exists (
+        select 1 from public.himalayas_listing_tombstones as t
+        where t.external_id_hash = encode(pg_catalog.sha256(convert_to(e.value->>'providerJobId', 'UTF8')), 'hex')
+      );
+    if v_records is distinct from v_cache.records then
+      update public.job_provider_query_cache set records = v_records, updated_at = p_as_of
+      where provider = v_cache.provider and cache_key = v_cache.cache_key;
+    end if;
+  end loop;
+  return v_removed;
+end;
+$$;
+revoke all on function public.redact_himalayas_listing_content(text[], timestamptz) from public, anon, authenticated;
+grant execute on function public.redact_himalayas_listing_content(text[], timestamptz) to service_role;
+
 create or replace function public.record_job_search(p_user_id uuid, p_resume_id uuid, p_matches jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
