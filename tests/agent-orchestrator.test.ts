@@ -221,6 +221,18 @@ describe("Agent orchestrator", () => {
       .not.toHaveBeenCalled();
   });
 
+  it("assesses and drafts each automatically selected job using its own original résumé", async () => {
+    const job = { ...makeJob("per-resume", 89, "apply"), resumeId: "resume-ml", resumeSelectionMode: "automatic" as const };
+    const tools = mockTools([job]);
+    const mlResume = "Synthetic PyTorch and machine learning résumé";
+    const evaluate = vi.fn(() => ({ status: "eligible", checks: [], conflicts: [], unresolved: [] }) as MandatoryEligibilityAssessment);
+    const result = await runAgent("test", { ...request, resumeSelectionMode: "automatic" }, resume, tools, DEFAULT_AGENT_BUDGET, evaluate, (id) => id === "resume-ml" ? mlResume : undefined);
+    expect(evaluate).toHaveBeenCalledWith(job, mlResume);
+    expect(tools.assess_fit).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }), mlResume, expect.any(AbortSignal));
+    expect(tools.tailor_application).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }), "resume-ml", expect.any(AbortSignal));
+    expect(result.jobs[0].job.resumeId).toBe("resume-ml");
+  });
+
   it("handles search failures", async () => {
     const tools = mockTools();
 

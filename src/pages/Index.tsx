@@ -15,7 +15,7 @@ export default function FindJobs() {
   const [notRecommendedJobs, setNotRecommendedJobs] = useState<Job[]>([]);
   const [excludedJobs, setExcludedJobs] = useState<Job[]>([]);
   const [emptyMessage, setEmptyMessage] = useState("No matching listings were found. Try different titles or search settings, or paste a job description for an independent assessment.");
-  const [query, setQuery] = useState<Pick<SearchOptions, "resumeText" | "resumeId"> | null>(null);
+  const [query, setQuery] = useState<Pick<SearchOptions, "resumeText" | "resumeId" | "resumeSelectionMode"> | null>(null);
   const [partialMessage, setPartialMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const { toast } = useToast();
@@ -82,6 +82,17 @@ export default function FindJobs() {
       : status === "dismissed" ? [] : [{ ...listing, status }]) ?? null);
   }
 
+  async function selectResume(job: Job, resumeId: string | null) {
+    if (!job.id) return;
+    const { error } = await supabase.rpc("set_job_match_resume_selection", { p_job_id: job.id, p_resume_id: resumeId });
+    if (error) throw error;
+    setJobs((current) => current?.map((item) => item.id !== job.id ? item : {
+      ...item, resumeId: resumeId ?? item.recommendedResumeId, resumeOverrideId: resumeId ?? undefined,
+    }) ?? null);
+    void refresh();
+    toast({ title: resumeId ? "Résumé selected for preparation" : "Recommended résumé restored", description: "Existing application materials and approvals were not changed." });
+  }
+
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeading title="Find Jobs" description="Search available listings or privately assess a job description you paste. Fit scores are estimates based on the selected résumé and available posting text." />
@@ -94,9 +105,9 @@ export default function FindJobs() {
       )}
       {partialMessage && <p role="status" className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{partialMessage}</p>}
       {jobs?.length ? (
-        <JobResultsList jobs={jobs} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId}
+        <JobResultsList jobs={jobs} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume}
           actions={(job) => <JobActions job={job} onChange={(status) => update(job.id, status)} />} />
-      ) : jobs && notRecommendedJobs.length > 0 ? <JobResultsList jobs={[]} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} />
+      ) : jobs && notRecommendedJobs.length > 0 ? <JobResultsList jobs={[]} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} />
         : jobs && <div className="mt-5"><EmptyState>{emptyMessage}</EmptyState></div>}
       {excludedJobs.length > 0 && <details className="mt-6 rounded-xl border border-slate-200 bg-white px-4 py-3">
         <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-slate-800">
@@ -104,7 +115,7 @@ export default function FindJobs() {
         </summary>
         <p className="pb-3 text-sm text-muted-foreground">These listings had an explicit seniority marker in the title and are not included in your primary recommendations. Review the employer listing to confirm the level.</p>
         <div className="space-y-3">
-          {excludedJobs.map((job, index) => <JobCard key={job.externalId ?? `${job.title}-${job.company}-${index}`} job={job} rank={index + 1} resume={query?.resumeText} resumeId={query?.resumeId} />)}
+          {excludedJobs.map((job, index) => <JobCard key={job.externalId ?? `${job.title}-${job.company}-${index}`} job={job} rank={index + 1} resume={query?.resumeText} resumeId={query?.resumeId} resumeOptions={resumes.data ?? []} />)}
         </div>
       </details>}
     </div>

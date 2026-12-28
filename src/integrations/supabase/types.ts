@@ -100,7 +100,11 @@ export type Database = {
           rank: number
           reasons: string[]
           recommendation: string
+          recommended_resume_id: string | null
           run_id: string
+          resume_id: string | null
+          resume_selection_mode: string
+          resume_scores: Json
           uncertainties: string[]
           user_id: string
           verdict: string | null
@@ -121,7 +125,11 @@ export type Database = {
           rank: number
           reasons?: string[]
           recommendation: string
+          recommended_resume_id?: string | null
           run_id: string
+          resume_id?: string | null
+          resume_selection_mode?: string
+          resume_scores?: Json
           uncertainties?: string[]
           user_id: string
           verdict?: string | null
@@ -142,7 +150,11 @@ export type Database = {
           rank?: number
           reasons?: string[]
           recommendation?: string
+          recommended_resume_id?: string | null
           run_id?: string
+          resume_id?: string | null
+          resume_selection_mode?: string
+          resume_scores?: Json
           uncertainties?: string[]
           user_id?: string
           verdict?: string | null
@@ -162,6 +174,20 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "agent_run_results"
             referencedColumns: ["user_id", "run_id"]
+          },
+          {
+            foreignKeyName: "agent_run_jobs_resume_owner_fkey"
+            columns: ["user_id", "resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+          {
+            foreignKeyName: "agent_run_jobs_recommended_resume_owner_fkey"
+            columns: ["user_id", "recommended_resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
           },
         ]
       }
@@ -544,8 +570,11 @@ export type Database = {
           preferred_skills: string[]
           reasons: string[]
           recommendation: string
+          recommended_resume_id: string | null
           required_skills: string[]
+          resume_override_id: string | null
           resume_id: string | null
+          resume_selection_mode: string
           status: Database["public"]["Enums"]["job_match_status"]
           uncertainties: string[]
           updated_at: string
@@ -563,8 +592,11 @@ export type Database = {
           preferred_skills?: string[]
           reasons: string[]
           recommendation: string
+          recommended_resume_id?: string | null
           required_skills?: string[]
+          resume_override_id?: string | null
           resume_id?: string | null
+          resume_selection_mode?: string
           status?: Database["public"]["Enums"]["job_match_status"]
           uncertainties?: string[]
           updated_at?: string
@@ -582,8 +614,11 @@ export type Database = {
           preferred_skills?: string[]
           reasons?: string[]
           recommendation?: string
+          recommended_resume_id?: string | null
           required_skills?: string[]
+          resume_override_id?: string | null
           resume_id?: string | null
+          resume_selection_mode?: string
           status?: Database["public"]["Enums"]["job_match_status"]
           uncertainties?: string[]
           updated_at?: string
@@ -604,6 +639,74 @@ export type Database = {
             referencedRelation: "resumes"
             referencedColumns: ["user_id", "id"]
           },
+          {
+            foreignKeyName: "job_matches_recommended_resume_owner_fkey"
+            columns: ["user_id", "recommended_resume_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+          {
+            foreignKeyName: "job_matches_resume_override_owner_fkey"
+            columns: ["user_id", "resume_override_id"]
+            isOneToOne: false
+            referencedRelation: "resumes"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
+      job_match_resume_scores: {
+        Row: {
+          created_at: string
+          eligibility_assessment: Json
+          eligibility_penalties: Json
+          eligibility_penalty: number
+          fit_score: number
+          gaps: string[]
+          job_id: string
+          matching_qualifications: string[]
+          original_fit_score: number
+          recommendation: string
+          resume_id: string
+          uncertainties: string[]
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          eligibility_assessment?: Json
+          eligibility_penalties?: Json
+          eligibility_penalty?: number
+          fit_score: number
+          gaps?: string[]
+          job_id: string
+          matching_qualifications?: string[]
+          original_fit_score: number
+          recommendation: string
+          resume_id: string
+          uncertainties?: string[]
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          eligibility_assessment?: Json
+          eligibility_penalties?: Json
+          eligibility_penalty?: number
+          fit_score?: number
+          gaps?: string[]
+          job_id?: string
+          matching_qualifications?: string[]
+          original_fit_score?: number
+          recommendation?: string
+          resume_id?: string
+          uncertainties?: string[]
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          { foreignKeyName: "job_match_resume_scores_user_id_job_id_fkey"; columns: ["user_id", "job_id"]; isOneToOne: false; referencedRelation: "job_matches"; referencedColumns: ["user_id", "job_id"] },
+          { foreignKeyName: "job_match_resume_scores_user_id_resume_id_fkey"; columns: ["user_id", "resume_id"]; isOneToOne: false; referencedRelation: "resumes"; referencedColumns: ["user_id", "id"] },
         ]
       }
       jobs: {
@@ -854,6 +957,14 @@ export type Database = {
           p_resume_id: string
           p_user_id: string
         }
+        Returns: Json
+      }
+      record_job_search_with_resume_selection: {
+        Args: { p_matches: Json; p_resume_id: string | null; p_selection_mode: string; p_user_id: string }
+        Returns: Json
+      }
+      set_job_match_resume_selection: {
+        Args: { p_job_id: string; p_resume_id: string | null }
         Returns: Json
       }
       reserve_agent_run: {

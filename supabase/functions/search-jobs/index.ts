@@ -4,6 +4,7 @@ import {
   analyzeWorkplace, extractSkills, inferSeniority, inferTitles, matchesSearchMode,
 } from "./fit.ts";
 import { applySearchRankingPolicy } from "./policy.ts";
+import { applyAutomaticResumeRanking } from "./resume-selection.ts";
 import { normalizeCandidateProfile } from "./profile-evidence.ts";
 import { createGeographicPlan, distanceFromOriginMiles, requiresLocationRegion, SEARCH_RADIUS_MILES, type SearchRadiusMiles } from "./locations.ts";
 import { AdzunaProvider } from "./providers/adzuna.ts";
@@ -19,8 +20,36 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   if (!isRecord(body)) return jsonResponse({ error: "Expected a JSON object" }, 400);
   const { resumeId } = body;
   if (resumeId != null && !isUuid(resumeId)) return jsonResponse({ error: "Invalid résumé version" }, 400);
+  const resumeSelectionMode = body.resumeSelectionMode === "automatic" ? "automatic" : "manual";
+  if (body.resumeSelectionMode != null && body.resumeSelectionMode !== "automatic" && body.resumeSelectionMode !== "manual") {
+    return jsonResponse({ error: "Choose automatic or manual résumé selection" }, 400);
+  }
+  let requestedResumeIds: string[] | undefined;
+  if (body.resumeCandidateIds != null) {
+    if (resumeSelectionMode !== "automatic" || !Array.isArray(body.resumeCandidateIds) || body.resumeCandidateIds.length < 1 ||
+      body.resumeCandidateIds.length > 5 || body.resumeCandidateIds.some((id) => !isUuid(id)) ||
+      new Set(body.resumeCandidateIds).size !== body.resumeCandidateIds.length) {
+      return jsonResponse({ error: "Invalid résumé comparison set" }, 400);
+    }
+    requestedResumeIds = body.resumeCandidateIds as string[];
+  }
   const suppliedResume = typeof body.resumeText === "string" ? body.resumeText : typeof body.resume === "string" ? body.resume : "";
-  const original = isUuid(resumeId) ? await context.readResume(resumeId) : suppliedResume;
+  const automaticResumes = resumeSelectionMode === "automatic" ? await context.readActiveResumes(5, requestedResumeIds) : [];
+  if (resumeSelectionMode === "automatic" && automaticResumes.length === 0) {
+    return jsonResponse({ error: "Add an active résumé with searchable text before automatically comparing résumés." }, 400);
+  }
+  if (requestedResumeIds && automaticResumes.length !== requestedResumeIds.length) {
+    return jsonResponse({ error: "A résumé in this agent run's comparison set is no longer active. Restart the run to use the current résumé library." }, 409);
+  }
+  if (resumeSelectionMode === "automatic" && automaticResumes.some((item) => !item.resumeText.trim() || item.resumeText.length > 20_000)) {
+    return jsonResponse({ error: "One of the active résumés cannot be safely compared. Review your résumé library and try again." }, 400);
+  }
+  const seedResume = resumeSelectionMode === "automatic"
+    ? automaticResumes.find((item) => item.id === resumeId) ?? automaticResumes[0]
+    : null;
+  const original = resumeSelectionMode === "automatic"
+    ? seedResume?.resumeText ?? null
+    : isUuid(resumeId) ? await context.readResume(resumeId) : suppliedResume;
   if (original === null) return jsonResponse({ error: "Résumé version is unavailable" }, 404);
   const resume = original.trim();
   if (!resume || resume.length > 20_000) return jsonResponse({ error: "Provide résumé text between 1 and 20,000 characters" }, 400);
@@ -206,14 +235,17 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   if (failedQueries || (usaJobs?.diagnostics().partialQueries ?? 0) > 0) context.markPartial();
 
   const rankingInput = { resume, resumeSkills, profile: candidateProfile, targets: searchTitles, seniority, nearby: mode !== "remote", searchMode: mode as "remote" | "nearby" | "both" };
-  const policy = applySearchRankingPolicy(uniqueJobs, rankingInput, { titleFairness: true, separateNotRecommended: true, limit: 20 });
+  const policy = resumeSelectionMode === "automatic"
+    ? applyAutomaticResumeRanking(uniqueJobs, rankingInput, automaticResumes)
+    : applySearchRankingPolicy(uniqueJobs, rankingInput, { titleFairness: true, separateNotRecommended: true, limit: 20 });
   const ranked = policy.primary;
   const excludedRanked = policy.excludedSeniority;
   const extraNotRecommendedToPersist = policy.notRecommended.slice(0, Math.max(0, 20 - ranked.length));
   const toPersist = [...ranked, ...extraNotRecommendedToPersist];
-  const saved = toPersist.length ? await context.rpc("record_job_search", {
+  const saved = toPersist.length ? await context.rpc("record_job_search_with_resume_selection", {
     p_resume_id: resumeId ?? null,
     p_matches: toPersist.map(withoutCandidateEvidence),
+    p_selection_mode: resumeSelectionMode,
   }) : [];
   const persisted = parsePersistedMatches(saved, toPersist);
   if (!persisted) throw new Error("Search results could not be fully persisted");
@@ -236,6 +268,8 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
     excludedJobs: excludedRanked.filter((job) => job.source !== "Himalayas").map((job) => ({ ...job, url: job.url ?? undefined })),
     meta: {
       providerStatus, providers: [...new Set(activeBatches.map((batch) => batch.provider))], inferredTitles: searchTitles, autoInferredTitles, expandedTitles: searchTitles,
+      resumeSelectionMode,
+      comparedResumeCount: resumeSelectionMode === "automatic" ? automaticResumes.length : 1,
       titleSearches, seniority, resumeSkills,
       providerBlocks: [...new Map(blockedBatches.map((batch) => {
         const reason = batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError
@@ -384,7 +418,7 @@ function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord 
 
 function persistedJob<T extends { externalId: string; url: string | null; source?: string; expiresAt?: string | null }>(
   job: T,
-  match: { id: string; status: "discovered" | "saved" | "dismissed" } | undefined,
+  match: { id: string; status: "discovered" | "saved" | "dismissed"; resumeId?: string | null; recommendedResumeId?: string | null; resumeOverrideId?: string | null } | undefined,
 ) {
   if (job.source && isClosedUsaJobsRecord({ source: job.source, expiresAt: job.expiresAt })) return [];
   return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
@@ -487,7 +521,7 @@ function summarizeTitleSearches(
   });
 }
 
-function parsePersistedMatches(value: unknown, expectedRecords: Array<{ externalId: string; source: string; expiresAt?: string | null }>): Map<string, { id: string; status: "discovered" | "saved" | "dismissed" }> | null {
+function parsePersistedMatches(value: unknown, expectedRecords: Array<{ externalId: string; source: string; expiresAt?: string | null }>): Map<string, { id: string; status: "discovered" | "saved" | "dismissed"; resumeId?: string | null; recommendedResumeId?: string | null; resumeOverrideId?: string | null }> | null {
   if (!Array.isArray(value)) return null;
   const externalIdCounts = new Map<string, number>();
   for (const record of expectedRecords) externalIdCounts.set(record.externalId, (externalIdCounts.get(record.externalId) ?? 0) + 1);
@@ -496,7 +530,12 @@ function parsePersistedMatches(value: unknown, expectedRecords: Array<{ external
       (row.status !== "discovered" && row.status !== "saved" && row.status !== "dismissed")) return [];
     const source = typeof row.source === "string" ? row.source : externalIdCounts.get(row.externalId) === 1
       ? expectedRecords.find((record) => record.externalId === row.externalId)?.source : undefined;
-    return source ? [[`${source}:${row.externalId}`, { id: row.id, status: row.status }] as const] : [];
+    return source ? [[`${source}:${row.externalId}`, {
+      id: row.id, status: row.status,
+      ...(row.resumeId === null || typeof row.resumeId === "string" ? { resumeId: row.resumeId as string | null } : {}),
+      ...(row.recommendedResumeId === null || typeof row.recommendedResumeId === "string" ? { recommendedResumeId: row.recommendedResumeId as string | null } : {}),
+      ...(row.resumeOverrideId === null || typeof row.resumeOverrideId === "string" ? { resumeOverrideId: row.resumeOverrideId as string | null } : {}),
+    }] as const] : [];
   }));
   const allowedMissing = expectedRecords.every((record) => persisted.has(persistenceKey(record)) || isClosedUsaJobsRecord(record));
   return allowedMissing ? persisted : null;

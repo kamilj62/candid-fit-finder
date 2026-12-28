@@ -36,6 +36,8 @@ let handler: Handler;
 let authStatus: number;
 let authUser: unknown;
 let storedResume: string | null;
+let storedActiveResumes: Array<{ id: string; label: string; category: string; version: number; is_default: boolean; resume_text: string }>;
+let storedExtraResumeVersions: Array<{ id: string; resume_text: string }>;
 let storedProfile: unknown | null;
 let searchJobsPayload: unknown | null;
 let quotaResponse: unknown;
@@ -71,6 +73,11 @@ beforeEach(() => {
   authStatus = 200;
   authUser = { id: userId, role: "authenticated" };
   storedResume = originalResume;
+  storedActiveResumes = [
+    { id: resumeId, label: "Software", category: "Software Engineer", version: 1, is_default: true, resume_text: originalResume },
+    { id: "81639c92-e478-48b8-9db5-8c6492793032", label: "AI ML", category: "AI/ML Engineer", version: 1, is_default: false, resume_text: "Python and model evaluation" },
+  ];
+  storedExtraResumeVersions = [];
   storedProfile = null;
   searchJobsPayload = null;
   quotaResponse = { run_id: runId };
@@ -114,14 +121,17 @@ beforeEach(() => {
         expect(url.searchParams.get("user_id"))
           .toBe(`eq.${userId}`);
 
-        expect(url.searchParams.get("id"))
-          .toBe(`eq.${resumeId}`);
-
-        return Response.json(
-          storedResume === null
-            ? []
-            : [{ resume_text: storedResume }],
-        );
+        const requestedId = url.searchParams.get("id");
+        if (url.searchParams.get("select")?.includes("label")) {
+          const ids = requestedId?.startsWith("in.(") ? requestedId.slice(4, -1).split(",") : null;
+          return Response.json(ids ? storedActiveResumes.filter((item) => ids.includes(item.id)) : storedActiveResumes.slice(0, Number(url.searchParams.get("limit") ?? 5)));
+        }
+        if (requestedId?.startsWith("in.(")) {
+          const ids = requestedId.slice(4, -1).split(",");
+          return Response.json(storedExtraResumeVersions.filter((item) => ids.includes(item.id)));
+        }
+        expect(requestedId).toBe(`eq.${resumeId}`);
+        return Response.json(storedResume === null ? [] : [{ resume_text: storedResume }]);
       }
 
       if (url.pathname === "/rest/v1/candidate_profiles") {
@@ -588,6 +598,9 @@ function mockAgentExecution(options: {
   searchFailure?: boolean;
   assessmentFailure?: boolean;
   draftFailure?: boolean;
+  jobs?: import("../supabase/functions/run-agent/tools.ts").AgentJob[];
+  expectedResume?: string;
+  selectedResumeId?: string;
 } = {}) {
   const originalFetch = fetchMock.getMockImplementation();
 
@@ -614,6 +627,7 @@ function mockAgentExecution(options: {
 
     if (url.pathname.endsWith("/search-jobs")) {
       expect(body.resumeId).toBe(resumeId);
+      if (body.resumeSelectionMode === "automatic") expect(body.resumeCandidateIds).toEqual(storedActiveResumes.slice(0, 5).map((item) => item.id));
 
       if (options.searchFailure) {
         return Response.json({ error: "Unavailable" }, {
@@ -622,7 +636,7 @@ function mockAgentExecution(options: {
       }
 
       return Response.json({
-        jobs: Array.from(
+        jobs: options.jobs ?? Array.from(
           { length: options.count ?? 1 },
           (_, index) => makeAgentJob(index),
         ),
@@ -633,7 +647,7 @@ function mockAgentExecution(options: {
     }
 
     if (url.pathname.endsWith("/assess-fit")) {
-      expect(body.resume).toBe(originalResume);
+      expect(body.resume).toBe(options.expectedResume ?? originalResume);
 
       if (options.assessmentFailure) {
         return Response.json({ error: "Unavailable" }, {
@@ -648,7 +662,7 @@ function mockAgentExecution(options: {
     }
 
     if (url.pathname.endsWith("/tailor-application")) {
-      expect(body.resumeId).toBe(resumeId);
+      expect(body.resumeId).toBe(options.selectedResumeId ?? resumeId);
 
       if (options.draftFailure) {
         return Response.json({ error: "Unavailable" }, {
@@ -726,6 +740,28 @@ describe("Complete agent execution", () => {
 
     expect(JSON.parse(String(options?.body)).resume)
       .toBe(originalResume);
+  });
+
+  it("pins the comparison set and uses the exact saved résumé override in agent assessment and drafting", async () => {
+    const overrideId = "81639c92-e478-48b8-9db5-8c6492793033";
+    const overrideText = "Synthetic archived-by-recency but still active résumé with the exact selected evidence.";
+    storedExtraResumeVersions = [{ id: overrideId, resume_text: overrideText }];
+    mockAgentExecution({
+      jobs: [{ ...makeAgentJob(0), resumeId: overrideId, recommendedResumeId: storedActiveResumes[1].id,
+        resumeSelectionMode: "automatic" }],
+      expectedResume: overrideText,
+      selectedResumeId: overrideId,
+    });
+
+    const response = await post({ ...request, resumeSelectionMode: "automatic" });
+    expect(response.status).toBe(200);
+    const searchCall = callsTo("/functions/v1/search-jobs")[0];
+    const searchBody = JSON.parse(String(searchCall?.[1]?.body));
+    expect(searchBody.resumeCandidateIds).toEqual(storedActiveResumes.map((item) => item.id));
+    expect(JSON.parse(String(callsTo("/functions/v1/assess-fit")[0]?.[1]?.body)).resume).toBe(overrideText);
+    expect(JSON.parse(String(callsTo("/functions/v1/tailor-application")[0]?.[1]?.body)).resumeId).toBe(overrideId);
+    const persisted = JSON.parse(String(callsTo("/rest/v1/rpc/persist_agent_result")[0]?.[1]?.body));
+    expect(persisted.p_jobs[0].job.resumeId).toBe(overrideId);
   });
 
   it.each(["review", "reject", "invalid"])(

@@ -2,6 +2,11 @@ import type { AgentRequest } from "./types.ts";
 
 export interface AgentJob {
   id: string;
+  resumeId?: string;
+  recommendedResumeId?: string;
+  resumeSelectionMode?: "manual" | "automatic";
+  resumeSelectionReason?: string;
+  resumeScores?: Array<{ resumeId: string; resumeLabel: string; fitScore: number; originalFitScore: number; eligibilityPenalty: number; recommendation: "apply" | "maybe" | "skip" }>;
   externalId: string;
   title: string;
   company: string;

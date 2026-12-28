@@ -12,6 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { EstimatedFitIndicator } from "@/components/EstimatedFitIndicator";
 import TailoredApplication from "@/components/TailoredApplication";
+import type { Tables } from "@/integrations/supabase/types";
 
 export interface Job {
   id?: string;
@@ -22,6 +23,18 @@ export interface Job {
   nearestDutyStationMiles?: number;
   dutyStations?: Array<{ name?: string; coordinates?: { latitude: number; longitude: number } }>;
   status?: "discovered" | "saved" | "dismissed";
+  resumeId?: string;
+  recommendedResumeId?: string;
+  resumeOverrideId?: string;
+  resumeSelectionMode?: "manual" | "automatic";
+  resumeSelectionReason?: string;
+  resumeScores?: Array<{
+    resumeId: string; resumeLabel: string; resumeCategory: string; isDefault?: boolean;
+    fitScore: number; originalFitScore: number; eligibilityPenalty: number;
+    eligibilityPenalties: Array<{ requirement: string; points: number }>;
+    eligibilityAssessment?: Job["eligibilityAssessment"];
+    recommendation: "apply" | "maybe" | "skip"; reasons: string[]; gaps: string[]; uncertainties: string[];
+  }>;
   uncertainties?: string[];
   descriptionIncomplete?: boolean;
   descriptionTruncated?: boolean;
@@ -149,20 +162,34 @@ const JobCard = ({
   resume,
   resumeId,
   actions,
+  resumeOptions,
+  onResumeSelection,
 }: {
   job: Job;
   rank: number;
   resume?: string;
   resumeId?: string;
   actions?: ReactNode;
+  resumeOptions?: Tables<"resumes">[];
+  onResumeSelection?: (job: Job, resumeId: string | null) => Promise<void>;
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
   const jobLink = getJobLink(job);
   const linkLabel = getJobLinkLabel(jobLink, job.source ?? job.sourceAttribution);
   const salaryText = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency ?? "USD", job.salaryPeriod);
   const salaryRangeTexts = job.salaryRanges?.map((range) => formatSalary(range.minimum, range.maximum, range.currency ?? "USD", range.period))
     .filter((value) => value !== "N/A") ?? [];
   const federal = job.providerMetadata?.provider === "usajobs" ? job.providerMetadata : null;
+  const effectiveResumeId = job.resumeId ?? resumeId;
+  const effectiveResume = job.resumeId
+    ? resumeOptions?.find((item) => item.id === job.resumeId)?.resume_text
+    : resume;
+  const effectiveResumeLabel = job.resumeScores?.find((score) => score.resumeId === effectiveResumeId)?.resumeLabel ??
+    resumeOptions?.find((item) => item.id === effectiveResumeId)?.label ?? "the selected résumé";
+  const activeResumeOptions = resumeOptions?.filter((item) => !item.archived_at && !item.deletion_pending_at && item.resume_text.trim()) ?? [];
+  const selectedResumeScore = job.resumeScores?.find((score) => score.resumeId === job.recommendedResumeId) ?? job.resumeScores?.[0];
   const safeSourceUrl = (() => {
     try {
       if (!job.sourceUrl) return null;
@@ -324,6 +351,38 @@ const JobCard = ({
           )}
           {!!job.experienceAssessment?.requirements?.length && <p className="text-xs text-muted-foreground">Experience stated in listing · {job.experienceAssessment.requirements.map((item) => `${item.years}${item.maximumYears !== null ? `–${item.maximumYears}` : ""}${item.plus ? "+" : ""} years ${item.scope} (${item.section})`).join("; ")}</p>}
 
+          {job.resumeSelectionMode === "automatic" && job.recommendedResumeId && <section className="rounded-xl border border-blue-200 bg-blue-50/60 p-3" aria-label="Résumé selection for this job">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-primary">Recommended résumé</h4>
+                <p className="mt-1 break-words text-sm text-slate-700">{job.resumeScores?.find((score) => score.resumeId === job.recommendedResumeId)?.resumeLabel ?? "Recommended active résumé"}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{job.resumeSelectionReason ?? "Selected using eligibility-adjusted fit."} This choice does not change existing application materials.</p>
+                {!!selectedResumeScore?.reasons.length && <p className="mt-1 text-xs text-slate-700">Why this version: {selectedResumeScore.reasons.slice(0, 2).join("; ")}</p>}
+                {job.resumeOverrideId && <p className="mt-1 text-xs font-medium text-primary">You selected {effectiveResumeLabel} for preparation.</p>}
+              </div>
+              <details className="w-full border-t border-blue-100 pt-2 sm:w-auto sm:border-0 sm:pt-0">
+                <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-primary">Compare résumé scores</summary>
+                <div className="mt-2 space-y-2 sm:min-w-80">
+                  {(job.resumeScores ?? []).map((score) => <div key={score.resumeId} className="rounded-lg border border-blue-100 bg-white p-2.5 text-sm">
+                    <div className="flex items-center justify-between gap-2"><span className="min-w-0 break-words font-medium">{score.resumeLabel}</span><span className="shrink-0 font-semibold">{score.fitScore}/100</span></div>
+                    <p className="text-xs text-muted-foreground">{score.recommendation === "apply" ? "Apply" : score.recommendation === "skip" ? "Skip" : "Review"} · {score.eligibilityPenalty ? `${score.eligibilityPenalty} eligibility penalty` : "No unknown-eligibility penalty"}</p>
+                    {score.eligibilityPenalties.map((penalty, index) => <p key={`${score.resumeId}-${index}`} className="text-xs text-amber-800">−{penalty.points}: {penalty.requirement}</p>)}
+                    {!!score.gaps.length && <p className="mt-1 text-xs text-muted-foreground">Gaps: {score.gaps.slice(0, 3).join("; ")}</p>}
+                    {job.recommendation !== "skip" && job.recommendedResumeId !== score.resumeId && resumeOptions?.some((option) => option.id === score.resumeId && !option.archived_at && !option.deletion_pending_at) && onResumeSelection && <button type="button" disabled={selectionBusy} onClick={async () => { setSelectionError(null); setSelectionBusy(true); try { await onResumeSelection(job, score.resumeId); } catch { setSelectionError("The résumé choice could not be saved. Refresh the page and try again."); } finally { setSelectionBusy(false); } }} className="mt-2 min-h-11 rounded-lg border border-primary/20 px-3 text-xs font-semibold text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Use this résumé for application preparation</button>}
+                    {job.recommendation !== "skip" && job.resumeOverrideId === score.resumeId && onResumeSelection && <button type="button" disabled={selectionBusy} onClick={async () => { setSelectionError(null); setSelectionBusy(true); try { await onResumeSelection(job, null); } catch { setSelectionError("The résumé choice could not be saved. Refresh the page and try again."); } finally { setSelectionBusy(false); } }} className="mt-2 ml-2 min-h-11 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Restore recommended résumé</button>}
+                  </div>)}
+                  {job.recommendation !== "skip" && activeResumeOptions.length > (job.resumeScores?.length ?? 0) && onResumeSelection && <label className="block text-xs font-medium text-slate-700">Choose any active résumé for preparation
+                    <select aria-label="Choose any active résumé for preparation" className="mt-1 min-h-11 w-full rounded-lg border border-blue-200 bg-white px-3 text-sm" value={effectiveResumeId ?? job.recommendedResumeId} disabled={selectionBusy} onChange={async (event) => { const selectedId = event.target.value; setSelectionError(null); setSelectionBusy(true); try { await onResumeSelection(job, selectedId); } catch { setSelectionError("The résumé choice could not be saved. Refresh the page and try again."); } finally { setSelectionBusy(false); } }}>
+                      {activeResumeOptions.map((item) => <option key={item.id} value={item.id}>{item.label} · v{item.version} · {item.category}</option>)}
+                    </select>
+                  </label>}
+                  {selectedResumeScore && <p className="text-xs text-muted-foreground">Recommended résumé original matching score: {selectedResumeScore.originalFitScore}/100 before mandatory eligibility penalties. Scores are heuristics, not hiring probabilities.</p>}
+                  {selectionError && <p role="alert" className="text-xs text-destructive">{selectionError}</p>}
+                </div>
+              </details>
+            </div>
+          </section>}
+
           <p className="text-xs text-muted-foreground">Estimated fit is a heuristic score based on available résumé evidence and listing details, not a probability of getting hired.</p>
 
           {jobLink ? (
@@ -344,9 +403,10 @@ const JobCard = ({
           )}
 
           {actions}
-          {resume && (
+          {job.recommendation === "skip" ? <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">Draft preparation is unavailable for a Skip recommendation. Choosing another résumé version does not bypass mandatory eligibility or fit safeguards.</p> : effectiveResume && (
             <div className="pt-2 border-t border-border">
-              <TailoredApplication job={job} resume={resume} resumeId={resumeId} />
+              <p className="mb-2 text-xs text-muted-foreground">Application preparation will use {effectiveResumeLabel}. Existing approved materials are unchanged.</p>
+              <TailoredApplication job={job} resume={effectiveResume} resumeId={effectiveResumeId} />
             </div>
           )}
         </div>

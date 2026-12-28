@@ -30,6 +30,12 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
   const persistedJob = jobId ? await context.readJob(jobId) : null;
   if (jobId && !persistedJob) return jsonResponse({ error: "The saved job could not be verified" }, 404);
   if (persistedJob) {
+    const persistedMatch = await context.readJobMatch(jobId!);
+    // An explicit résumé override changes which version is used, never the
+    // listing-level mandatory eligibility decision made across versions.
+    if (persistedMatch?.recommendation === "skip") {
+      return jsonResponse({ error: "This saved job is marked Skip after mandatory eligibility and fit review. Changing résumé versions cannot authorize new draft preparation." }, 409);
+    }
     if (isClosedUSAJobsListing(persistedJob)) {
       return jsonResponse({ error: "This USAJOBS announcement is closed or its application deadline could not be verified. Existing application history is preserved, but new preparation is unavailable." }, 409);
     }

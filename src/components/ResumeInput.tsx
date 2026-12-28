@@ -11,6 +11,7 @@ type Profile = Tables<"candidate_profiles">;
 export interface SearchOptions {
   resumeText: string;
   resumeId?: string;
+  resumeSelectionMode: "manual" | "automatic";
   location: string;
   radiusMiles: 10 | 25 | 50;
   searchMode: Profile["search_mode"];
@@ -25,6 +26,7 @@ export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
   resumes: Tables<"resumes">[];
 }) {
   const [resumeId, setResumeId] = useState(() => resumes.find((item) => item.is_default && item.resume_text.trim())?.id ?? "");
+  const [resumeSelectionMode, setResumeSelectionMode] = useState<"manual" | "automatic">("manual");
   const [paste, setPaste] = useState("");
   const [location, setLocation] = useState(profile?.preferred_location ?? "");
   const [titles, setTitles] = useState(profile?.preferred_titles.join(", ") ?? "");
@@ -42,9 +44,9 @@ export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!resumeText || missingLocation) return;
+    if (!resumeText || missingLocation || (resumeSelectionMode === "automatic" && originals.length === 0)) return;
     onSubmit({
-      resumeText, resumeId: selectedResume?.id, location: location.trim(), radiusMiles, searchMode, seniority,
+      resumeText, resumeId: selectedResume?.id, resumeSelectionMode, location: location.trim(), radiusMiles, searchMode, seniority,
       targetTitles: titles.split(",").map((title) => title.trim()).filter(Boolean).slice(0, 3),
     });
   }
@@ -78,20 +80,27 @@ export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
         </Field>
       </div>
       {searchMode !== "remote" && <p className="-mt-2 text-xs leading-5 text-muted-foreground">Nearby search checks straight-line distance from the selected community reference point when listing coordinates are available. Results without precise coordinates are marked with unknown distance for you to verify. This is not a driving or transit estimate; your saved commute preference is unchanged.</p>}
-      <Field label="Résumé source">
+      <Field label="Résumé selection">
+        <select className={selectClass} value={resumeSelectionMode} onChange={(event) => setResumeSelectionMode(event.target.value as "manual" | "automatic")}>
+          <option value="manual">Use one selected résumé</option>
+          <option value="automatic" disabled={originals.length === 0}>Automatically select the best résumé</option>
+        </select>
+        {resumeSelectionMode === "automatic" && <span className="block text-xs leading-5 text-muted-foreground">Each listing is compared against the default résumé and up to four other active versions, with one original selected per job. Résumé content is never combined.{originals.length > 5 ? ` You have ${originals.length} active versions; older versions beyond the five-version comparison limit are not included. Use manual selection to target one directly.` : ""}</span>}
+      </Field>
+      {resumeSelectionMode === "manual" && <Field label="Résumé source">
         <select className={selectClass} value={resumeId} onChange={(event) => setResumeId(event.target.value)}>
           <option value="">Paste résumé text</option>
           {originals.map((item) => <option key={item.id} value={item.id}>{resumeLabel(item)}</option>)}
         </select>
-      </Field>
-      {!selectedResume && (
+      </Field>}
+      {resumeSelectionMode === "manual" && !selectedResume && (
         <Field label="Résumé or background">
           <Textarea value={paste} maxLength={20000} required className="min-h-40"
             placeholder="Paste your résumé, professional summary, or verified skills and experience."
             onChange={(event) => setPaste(event.target.value)} />
         </Field>
       )}
-      <Button type="submit" size="lg" disabled={isLoading || !resumeText || missingLocation} className="w-full">
+      <Button type="submit" size="lg" disabled={isLoading || !resumeText || missingLocation || (resumeSelectionMode === "automatic" && !originals.length)} className="w-full">
         {isLoading ? <><Loader2 className="animate-spin" />Searching for jobs…</> : <><Search />Find matching jobs</>}
       </Button>
     </form>

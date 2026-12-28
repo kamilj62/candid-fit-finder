@@ -6,6 +6,8 @@ import JobResultsList from "@/components/JobResultsList";
 import { useAccount, useAgentResults, useApplications, useMatches, useProfile, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, LoadState, PageHeading, Panel } from "./presentation";
 import { JobActions } from "./job-actions";
+import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/hooks/use-toast";
 import { statusLabel } from "./labels";
 import { AgentHistory, AgentRunForm } from "./agent-dashboard";
 
@@ -15,6 +17,15 @@ export function Dashboard() {
   const matches = useMatches();
   const applications = useApplications();
   const agentResults = useAgentResults();
+  const refresh = useRefreshWorkspace();
+  const { toast } = useToast();
+  async function selectResume(job: import("@/components/JobCard").Job, resumeId: string | null) {
+    if (!job.id) return;
+    const { error } = await supabase.rpc("set_job_match_resume_selection", { p_job_id: job.id, p_resume_id: resumeId });
+    if (error) { toast({ variant: "destructive", title: "Résumé selection was not saved", description: error.message }); return; }
+    void refresh();
+    toast({ title: resumeId ? "Résumé selected for preparation" : "Recommended résumé restored", description: "Existing application materials and approvals were not changed." });
+  }
   const trackedJobIds = new Set(applications.data?.map((application) => application.job_id) ?? []);
   const draftJobIds = new Set(agentResults.data?.flatMap((result) => result.jobs)
     .filter((job) => job.draft_resume && job.draft_cover_letter && !trackedJobIds.has(job.job_id))
@@ -31,7 +42,7 @@ export function Dashboard() {
       {!profile.isPending && !resumes.isPending && !profile.error && !resumes.error && (profile.data === null || resumes.data?.length === 0) && <Panel title="Build your profile from a résumé"><p className="text-sm text-muted-foreground">Upload an original résumé to prepare a profile draft. You can edit every suggestion and confirm it before anything is saved.</p><div className="flex flex-wrap gap-2"><Button asChild size="sm"><Link to="/onboarding"><FileText className="size-4" />Start with a résumé</Link></Button><Button asChild variant="outline" size="sm"><Link to="/profile">Enter profile manually</Link></Button></div></Panel>}
       <Panel title="Recommended opportunities">
         <LoadState loading={matches.isPending} error={matches.error} />
-        {matches.data?.length ? <JobResultsList jobs={matches.data.slice(0, 4)} actions={(job) => <JobActions job={job} />} />
+        {matches.data?.length ? <JobResultsList jobs={matches.data.slice(0, 4)} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} actions={(job) => <JobActions job={job} />} />
           : matches.data && <EmptyState link="/agent" action="Find opportunities with AI">Your recommendations will appear here after your first job search.</EmptyState>}
         {matches.data && matches.data.length > 4 && <Button asChild variant="outline" size="sm"><Link to="/saved">View saved jobs</Link></Button>}
       </Panel>
@@ -77,6 +88,13 @@ export function AgentWorkspace() {
   const applications = useApplications();
   const agentResults = useAgentResults();
   const refresh = useRefreshWorkspace();
+  const { toast } = useToast();
+  async function selectResume(jobId: string, resumeId: string | null) {
+    const { error } = await supabase.rpc("set_job_match_resume_selection", { p_job_id: jobId, p_resume_id: resumeId });
+    if (error) { toast({ variant: "destructive", title: "Résumé selection was not saved", description: error.message }); return; }
+    void refresh();
+    toast({ title: resumeId ? "Résumé selected for future preparation" : "Recommended résumé restored", description: "Any existing agent draft remains bound to the résumé used to generate it." });
+  }
   return (
     <>
       <PageHeading title="AI Agent" description="Find relevant roles, compare fit, and prepare application drafts for your review." />
@@ -93,7 +111,7 @@ export function AgentWorkspace() {
           <span className="text-xs text-muted-foreground">Your applications are never submitted automatically.</span>
         </div>
         <LoadState loading={agentResults.isPending || applications.isPending} error={agentResults.error || applications.error} />
-        {agentResults.data && applications.data && <AgentHistory results={agentResults.data} applications={applications.data} onTransferred={refresh} onRefresh={() => agentResults.refetch()} />}
+        {agentResults.data && applications.data && <AgentHistory results={agentResults.data} applications={applications.data} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} onTransferred={refresh} onRefresh={() => agentResults.refetch()} />}
       </section>
     </>
   );
@@ -109,6 +127,16 @@ function MetricCard({ label, value, hint, icon: Icon }: { label: string; value: 
 export function SavedJobs() {
   const [scope, setScope] = useState<"saved" | "dismissed">("saved");
   const matches = useMatches(scope);
+  const resumes = useResumes();
+  const refresh = useRefreshWorkspace();
+  const { toast } = useToast();
+  async function selectResume(job: import("@/components/JobCard").Job, resumeId: string | null) {
+    if (!job.id) return;
+    const { error } = await supabase.rpc("set_job_match_resume_selection", { p_job_id: job.id, p_resume_id: resumeId });
+    if (error) { toast({ variant: "destructive", title: "Résumé selection was not saved", description: error.message }); return; }
+    void refresh();
+    toast({ title: resumeId ? "Résumé selected for preparation" : "Recommended résumé restored", description: "Existing application materials and approvals were not changed." });
+  }
   return (
     <>
       <PageHeading title="Saved Jobs" description="Revisit roles you saved or restore dismissed listings." />
@@ -117,7 +145,7 @@ export function SavedJobs() {
         <Button variant={scope === "dismissed" ? "default" : "outline"} onClick={() => setScope("dismissed")}>Dismissed</Button>
       </div>
       <LoadState loading={matches.isPending} error={matches.error} />
-      {matches.data?.length ? <JobResultsList jobs={matches.data} actions={(job) => <JobActions job={job} />} />
+      {matches.data?.length ? <JobResultsList jobs={matches.data} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} actions={(job) => <JobActions job={job} />} />
         : matches.data && <EmptyState link="/find" action="Find Jobs">No {scope} jobs yet.</EmptyState>}
     </>
   );

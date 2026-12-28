@@ -39,6 +39,9 @@ export interface AgentUsage {
 
 export interface AgentRequest {
   resumeId: string;
+  resumeSelectionMode?: "manual" | "automatic";
+  /** Server-populated, owner-validated comparison set shared with search-jobs. */
+  resumeCandidateIds?: string[];
   targetTitles: string[];
   location: string;
   radiusMiles?: 10 | 25 | 50;

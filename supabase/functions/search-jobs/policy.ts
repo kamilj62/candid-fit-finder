@@ -36,6 +36,8 @@ export interface SearchPolicyListing {
 
 export interface SearchPolicyInput {
   resume: string;
+  /** Stable candidate-level source used for mandatory eligibility during per-résumé comparisons. */
+  eligibilityResume?: string;
   resumeSkills: string[];
   profile?: CandidateProfileSnapshot;
   targets: string[];
@@ -119,10 +121,11 @@ export function applySearchRankingPolicy<T extends SearchPolicyListing>(
   options: SearchPolicyOptions = {},
 ): SearchPolicyResult<T> {
   const limit = Math.max(1, Math.min(120, options.limit ?? 20));
+  const eligibilityResume = input.eligibilityResume ?? input.resume;
   const candidateYears = options.parseMinimumExperience === false ? null
     : input.profile?.professionalExperience.status === "confirmed" && input.profile.professionalExperience.years !== null
     ? input.profile.professionalExperience.years
-    : extractExplicitProfessionalYears(input.resume);
+    : extractExplicitProfessionalYears(eligibilityResume);
   const profileEvidence = input.profile ? extractProfileEvidence(input.profile) : { skills: [], capabilities: [] };
   const excludedSeniorityListings = options.excludeExplicitSeniority !== false && (input.seniority === "entry" || input.seniority === "mid")
     ? listings.filter((listing) => isSeniorityIncompatible(listing.title, input.seniority))
@@ -130,13 +133,13 @@ export function applySearchRankingPolicy<T extends SearchPolicyListing>(
   const excludedIds = new Set(excludedSeniorityListings.map((listing) => listing.externalId));
   const scorableListings = listings.filter((listing) => !excludedIds.has(listing.externalId));
   const firstUnknownPenalty = options.initialUnknownEligibilityPenalty ?? 25;
-  const scored = scorableListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence, firstUnknownPenalty, options.disableEligibilityPenalty === true));
+  const scored = scorableListings.map((listing) => scoreListing(listing, input, eligibilityResume, candidateYears, options.parseMinimumExperience !== false, profileEvidence, firstUnknownPenalty, options.disableEligibilityPenalty === true));
   const ordered = options.titleFairness ? fairWithinScoreBands(scored) : sortByRecommendationAndScore(scored);
   const notRecommended = ordered.filter((item) => item.recommendation === "skip");
   const primary = options.separateNotRecommended === false
     ? ordered.slice(0, limit)
     : ordered.filter((item) => item.recommendation !== "skip").slice(0, limit);
-  const excludedScored = excludedSeniorityListings.map((listing) => scoreListing(listing, input, candidateYears, options.parseMinimumExperience !== false, profileEvidence, firstUnknownPenalty, options.disableEligibilityPenalty === true));
+  const excludedScored = excludedSeniorityListings.map((listing) => scoreListing(listing, input, eligibilityResume, candidateYears, options.parseMinimumExperience !== false, profileEvidence, firstUnknownPenalty, options.disableEligibilityPenalty === true));
   return {
     primary,
     recommended: primary.filter((item) => item.recommendation === "apply"),
@@ -151,6 +154,7 @@ export function applySearchRankingPolicy<T extends SearchPolicyListing>(
 function scoreListing<T extends SearchPolicyListing>(
   listing: T,
   input: SearchPolicyInput,
+  eligibilityResume: string,
   candidateYears: number | null,
   parseMinimumExperience: boolean,
   profileEvidence: ProfileEvidence,
@@ -193,7 +197,7 @@ function scoreListing<T extends SearchPolicyListing>(
   const productionRequiredYears = productionRecords.reduce<number | null>((maximum, record) => Math.max(maximum ?? 0, record.years), null);
   const generalRequiredYears = generalRecords.reduce<number | null>((maximum, record) => Math.max(maximum ?? 0, record.years), null);
   const requiredYears = [professionalRequiredYears, productionRequiredYears, generalRequiredYears].filter((value): value is number => value !== null).reduce<number | null>((maximum, value) => Math.max(maximum ?? 0, value), null);
-  const candidateProductionYears = extractExplicitExperienceYears(input.resume, "production");
+  const candidateProductionYears = extractExplicitExperienceYears(eligibilityResume, "production");
   const hasRequired = professionalRequiredYears !== null || productionRequiredYears !== null || generalRequiredYears !== null;
   const hasAmbiguous = experience.ambiguousYears !== null;
   const descriptionSeniority = parseMinimumExperience ? explicitDescriptionSeniority(listing.description) : null;
@@ -209,7 +213,7 @@ function scoreListing<T extends SearchPolicyListing>(
   const entryPreferenceConflict = Boolean(input.seniority === "entry" && requiredYears !== null && requiredYears >= 3);
   const remoteWorkplaceConflict = Boolean(input.searchMode === "remote" && workplaceAssessment.conflict);
   const eligibilityAssessment = assessMandatoryEligibility(
-    listing.description, input.resume, input.profile ?? emptyCandidateProfile(), new Date(), listing.providerMetadata,
+    listing.description, eligibilityResume, input.profile ?? emptyCandidateProfile(), new Date(), listing.providerMetadata,
   );
   const eligibilityScore = disableEligibilityPenalty
     ? { fitScore: scored.fitScore, originalFitScore: scored.fitScore, eligibilityPenalty: 0, eligibilityPenalties: [] }
@@ -373,7 +377,7 @@ function sortByRecommendationAndScore<T extends { recommendation: Recommendation
   return [...items].sort((a, b) => recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore || compareVerifiedDistance(a, b));
 }
 
-function fairWithinScoreBands<T extends { recommendation: Recommendation; fitScore: number; queryTitle?: string; locationDistanceStatus?: "verified" | "unknown"; nearestDutyStationMiles?: number }>(items: T[]): T[] {
+export function fairWithinScoreBands<T extends { recommendation: Recommendation; fitScore: number; queryTitle?: string; locationDistanceStatus?: "verified" | "unknown"; nearestDutyStationMiles?: number }>(items: T[]): T[] {
   const sorted = sortByRecommendationAndScore(items);
   const result: T[] = [];
   const titleCounts = new Map<string, number>();

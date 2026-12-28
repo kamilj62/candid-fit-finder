@@ -13,7 +13,7 @@ import { EmptyState, Field, Panel, selectClass } from "./presentation";
 
 type Profile = Tables<"candidate_profiles">;
 type Resume = Tables<"resumes">;
-type ResultJob = Tables<"agent_run_jobs"> & { listing: Tables<"jobs"> | null };
+type ResultJob = Tables<"agent_run_jobs"> & { listing: Tables<"jobs"> | null; currentResumeId?: string | null; currentResumeOverrideId?: string | null };
 const recommendationLabel: Record<FitRecommendation, string> = {
   apply: "Apply first",
   maybe: "Review fit",
@@ -79,6 +79,7 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
   const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(profile?.search_mode ?? "both");
   const [seniority, setSeniority] = useState(profile?.experience_level ?? "");
   const [resumeId, setResumeId] = useState(resumes.find((resume) => resume.is_default)?.id ?? resumes[0]?.id ?? "");
+  const [resumeSelectionMode, setResumeSelectionMode] = useState<"manual" | "automatic">("manual");
   const [busy, setBusy] = useState(false);
   const [quota, setQuota] = useState<QuotaSnapshot | null>(null);
   const titleTags = titles.split(",").map((title) => title.trim()).filter(Boolean);
@@ -111,6 +112,7 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
       const { data, error } = await supabase.functions.invoke("run-agent", {
         body: {
           resumeId,
+          resumeSelectionMode,
           targetTitles,
           location: location.trim(),
           radiusMiles,
@@ -149,7 +151,7 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
 
   return (
     <Panel title="Your search mission">
-      <p className="text-sm text-muted-foreground">Search and assessment settings start from your profile. Choose an original résumé version for this run.</p>
+      <p className="text-sm text-muted-foreground">Search and assessment settings start from your profile. Use one résumé or compare your active original versions per job.</p>
       {!resumes.length ? <EmptyState link="/resumes" action="Add a résumé">Add an original résumé version before starting an agent run.</EmptyState> : (
         <form onSubmit={run} className="space-y-3">
           <details open={quota !== null} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
@@ -180,11 +182,19 @@ export function AgentRunForm({ profile, resumes, onComplete }: {
               </select>
               <span className="block text-xs leading-5 text-muted-foreground">Straight-line radius from the selected community reference point where coordinates are available. Listings without coordinates are marked with unknown distance for review. Not a driving or transit estimate; your saved commute preference is unchanged.</span>
             </Field>
-            <Field label="Original résumé version">
+            <Field label={resumeSelectionMode === "automatic" ? "Starting résumé for comparison" : "Original résumé version"}>
               <select className={selectClass} required value={resumeId} onChange={(event) => setResumeId(event.target.value)}>
                 {resumes.map((resume) => <option key={resume.id} value={resume.id}>{resumeLabel(resume)}</option>)}
               </select>
               <span className="block break-words text-xs leading-5 text-muted-foreground">Selected original: {resumes.find((resume) => resume.id === resumeId) ? resumeLabel(resumes.find((resume) => resume.id === resumeId)!) : "Choose a résumé version"}</span>
+              {resumeSelectionMode === "automatic" && <span className="block text-xs leading-5 text-muted-foreground">When titles are omitted, this résumé helps infer search titles. Each job is compared against active versions, and the default résumé resolves ties.</span>}
+            </Field>
+            <Field label="Résumé selection">
+              <select className={selectClass} value={resumeSelectionMode} onChange={(event) => setResumeSelectionMode(event.target.value as "manual" | "automatic")}>
+                <option value="manual">Use this résumé for every job</option>
+                <option value="automatic" disabled={!resumes.length}>Automatically select the best résumé per job</option>
+              </select>
+              {resumeSelectionMode === "automatic" && <span className="block text-xs leading-5 text-muted-foreground">The server compares the default résumé and up to four other active versions with the same eligibility rules and no extra provider searches.{resumes.length > 5 ? ` You have ${resumes.length} active versions; older versions beyond this limit are not included. Choose a specific résumé in manual mode to target one directly.` : ""}</span>}
             </Field>
             <Field label="Search area">
               <select className={selectClass} value={searchMode} onChange={(event) => setSearchMode(event.target.value as Profile["search_mode"])}>
@@ -221,14 +231,14 @@ function TransferDraft({ result, job, alreadyTracked, onTransferred }: {
     try {
       const created = await supabase.rpc("create_application", {
         p_job_id: job.job_id,
-        p_resume_id: result.resume_id,
+        p_resume_id: job.resume_id ?? result.resume_id,
       }).single<Tables<"applications">>();
       if (created.error) throw created.error;
 
       const saved = await supabase.rpc("save_application_draft", {
         p_id: created.data.id,
         p_revision: created.data.revision,
-        p_resume_id: result.resume_id,
+        p_resume_id: job.resume_id ?? result.resume_id,
         p_draft_resume: job.draft_resume,
         p_draft_cover_letter: job.draft_cover_letter,
       }).single<Tables<"applications">>();
@@ -264,18 +274,25 @@ function TransferDraft({ result, job, alreadyTracked, onTransferred }: {
   );
 }
 
-function ResultJobCard({ result, job, application, onTransferred }: {
+function ResultJobCard({ result, job, application, resumeOptions, onResumeSelection, onTransferred }: {
   result: NonNullable<AgentResult>;
   job: ResultJob;
   application: Tables<"applications"> | undefined;
+  resumeOptions: Resume[];
+  onResumeSelection: (jobId: string, resumeId: string | null) => Promise<void>;
   onTransferred: () => Promise<unknown>;
 }) {
   const listing = job.listing;
+  const [selectionBusy, setSelectionBusy] = useState(false);
   if (!listing) return null;
   const eligibilityPenalties = Array.isArray(job.eligibility_penalties)
     ? job.eligibility_penalties.filter((item): item is { requirement: string; points: number } => isRecord(item) && typeof item.requirement === "string" && typeof item.points === "number")
     : [];
   const eligibilityAssessment = isRecord(job.eligibility_assessment) ? job.eligibility_assessment : null;
+  const resumeScores: Array<Record<string, unknown>> = Array.isArray(job.resume_scores)
+    ? job.resume_scores.flatMap((item) => isRecord(item) && typeof item.resumeId === "string" &&
+      typeof item.resumeLabel === "string" && typeof item.fitScore === "number" && Number.isFinite(item.fitScore) ? [item] : [])
+    : [];
   return (
     <li className="border-b border-border py-3 first:pt-0 last:border-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -286,6 +303,15 @@ function ResultJobCard({ result, job, application, onTransferred }: {
         <div className="flex items-center gap-2"><EstimatedFitIndicator score={job.fit_score} recommendation={toFitRecommendation(job.recommendation)} className="size-10" /><span className="text-right text-xs text-muted-foreground"><span className="block font-medium text-foreground">{eligibilityAssessment && typeof eligibilityAssessment.status === "string" ? "Eligibility-adjusted fit" : "Stored fit · eligibility not assessed"} · {job.fit_score}/100</span>{recommendationLabel[toFitRecommendation(job.recommendation)]}</span></div>
       </div>
       <details className="mt-2 text-xs text-muted-foreground"><summary className="min-h-9 cursor-pointer py-2 font-medium text-primary">Score and eligibility details</summary>{eligibilityAssessment && typeof eligibilityAssessment.status === "string" && <p>Original matching score · {job.original_fit_score}/100</p>}<p>Recommendation · {job.recommendation === "apply" ? "Apply" : job.recommendation === "skip" ? "Skip" : "Review"}</p><p>Mandatory eligibility · {eligibilityAssessment && typeof eligibilityAssessment.status === "string" ? eligibilityAssessment.status : "not assessed"}</p>{eligibilityPenalties.map((item, index) => <p key={`${item.requirement}-${index}`}>−{item.points} points · {item.requirement} is unconfirmed</p>)}</details>
+      {!!resumeScores.length && <details className="mt-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-sm">
+        <summary className="min-h-9 cursor-pointer font-semibold text-primary">Résumé comparison · recommended version used for this draft</summary>
+        <div className="mt-2 space-y-2">{resumeScores.map((score) => <div key={String(score.resumeId)} className="rounded-md border border-blue-100 bg-white p-2">
+          <p className="font-medium">{String(score.resumeLabel)} · {String(score.fitScore)}/100{score.resumeId === job.resume_id ? " · used for this run" : ""}</p>
+          <p className="text-xs text-muted-foreground">{score.recommendation === "apply" ? "Apply" : score.recommendation === "skip" ? "Skip" : "Review"} recommendation. Switching a résumé for future preparation does not rewrite this saved draft.</p>
+          {score.resumeId !== job.currentResumeId && resumeOptions.some((resume) => resume.id === score.resumeId && !resume.archived_at && !resume.deletion_pending_at) && <Button type="button" size="sm" variant="outline" className="mt-2" disabled={selectionBusy} onClick={async () => { setSelectionBusy(true); try { await onResumeSelection(job.job_id, String(score.resumeId)); } finally { setSelectionBusy(false); } }}>Use for future preparation</Button>}
+          {job.currentResumeOverrideId === score.resumeId && <Button type="button" size="sm" variant="ghost" className="ml-2 mt-2" disabled={selectionBusy} onClick={async () => { setSelectionBusy(true); try { await onResumeSelection(job.job_id, null); } finally { setSelectionBusy(false); } }}>Restore recommended</Button>}
+        </div>)}</div>
+      </details>}
       {isValidListingUrl(listing.url) && <a className="mt-2 inline-flex min-h-9 items-center text-sm font-medium text-primary hover:underline" href={listing.url} target="_blank" rel="noopener noreferrer">View job listing</a>}
       <div className="mt-3 space-y-2 text-sm">
         <section><h5 className="flex items-center gap-1.5 font-medium"><CheckCircle2 className="size-4 text-emerald-700" />Matching qualifications</h5><ul className="mt-1 space-y-1 pl-5 text-muted-foreground">{job.reasons.map((reason, index) => <li key={`${index}-${reason}`}>{reason}</li>)}</ul></section>
@@ -293,7 +319,8 @@ function ResultJobCard({ result, job, application, onTransferred }: {
         <section><h5 className="flex items-center gap-1.5 font-medium"><CircleHelp className="size-4 text-slate-500" />Unconfirmed requirements</h5><ul className="mt-1 space-y-1 pl-5 text-muted-foreground">{job.uncertainties.length ? job.uncertainties.map((item, index) => <li key={`${index}-${item}`}>{item}</li>) : <li>None recorded.</li>}</ul></section>
       </div>
       <p className="mt-2 text-xs text-muted-foreground">Estimated fit is a heuristic score based on résumé evidence and listing details, not a probability of getting hired.</p>
-      {job.assessment && <details className="mt-3 text-sm"><summary className="cursor-pointer font-medium text-primary">AI assessment · {job.verdict ?? "Review"}</summary><p className="mt-2 leading-6 text-muted-foreground">{job.assessment}</p></details>}
+          {job.resume_id && <p className="mt-2 text-xs text-muted-foreground">Draft prepared with the résumé version selected for this job. Transferring this draft will keep that résumé version bound to the new application.</p>}
+          {job.assessment && <details className="mt-3 text-sm"><summary className="cursor-pointer font-medium text-primary">AI assessment · {job.verdict ?? "Review"}</summary><p className="mt-2 leading-6 text-muted-foreground">{job.assessment}</p></details>}
       <TransferDraft result={result} job={job} alreadyTracked={application} onTransferred={onTransferred} />
     </li>
   );
@@ -308,9 +335,11 @@ function isValidListingUrl(value: string): boolean {
   }
 }
 
-export function AgentHistory({ results, applications, onTransferred, onRefresh }: {
+export function AgentHistory({ results, applications, resumeOptions = [], onResumeSelection = async () => {}, onTransferred, onRefresh }: {
   results: NonNullable<AgentResult>[];
   applications: Tables<"applications">[];
+  resumeOptions?: Resume[];
+  onResumeSelection?: (jobId: string, resumeId: string | null) => Promise<void>;
   onTransferred: () => Promise<unknown>;
   onRefresh: () => Promise<unknown>;
 }) {
@@ -324,7 +353,7 @@ export function AgentHistory({ results, applications, onTransferred, onRefresh }
           {isRecord(result.usage) && <p className="mt-2 text-xs text-muted-foreground">Tool calls: {typeof result.usage.toolCalls === "number" ? result.usage.toolCalls : 0} · Searches: {typeof result.usage.searches === "number" ? result.usage.searches : 0} · Assessments: {typeof result.usage.assessments === "number" ? result.usage.assessments : 0} · Drafts: {typeof result.usage.drafts === "number" ? result.usage.drafts : 0}</p>}
           {Array.isArray(result.events) && result.events.length > 0 && <ol className="mt-2 space-y-1 text-muted-foreground">{result.events.map((event, index) => isRecord(event) && typeof event.message === "string" ? <li key={`${index}-${event.timestamp ?? "event"}`}>{typeof event.tool === "string" ? `${event.tool}: ` : ""}{event.message}</li> : null)}</ol>}
         </details>
-        {result.jobs.length ? <ol className="divide-y divide-border">{result.jobs.map((job) => <ResultJobCard key={`${result.run_id}-${job.job_id}`} result={result} job={job} application={applications.find((item) => item.job_id === job.job_id)} onTransferred={onTransferred} />)}</ol> : <p className="text-sm text-muted-foreground">This run did not return jobs. Its status and tool history are saved.</p>}
+        {result.jobs.length ? <ol className="divide-y divide-border">{result.jobs.map((job) => <ResultJobCard key={`${result.run_id}-${job.job_id}`} result={result} job={job} application={applications.find((item) => item.job_id === job.job_id)} resumeOptions={resumeOptions} onResumeSelection={onResumeSelection} onTransferred={onTransferred} />)}</ol> : <p className="text-sm text-muted-foreground">This run did not return jobs. Its status and tool history are saved.</p>}
       </Panel>
     </li>
   );

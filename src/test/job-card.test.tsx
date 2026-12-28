@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import JobCard, { type Job } from "@/components/JobCard";
+import type { Tables } from "@/integrations/supabase/types";
 
 const job: Job = {
   title: "Example Software Engineer",
@@ -27,6 +28,69 @@ describe("JobCard recommendation labels", () => {
 
     rerender(<JobCard job={{ ...job, fitScore: 18, recommendation: "skip" }} rank={1} />);
     expect(screen.getByText("Not recommended")).toBeInTheDocument();
+  });
+
+  it("does not offer draft preparation or résumé overrides for a Skip result", () => {
+    render(<JobCard job={{ ...job, id: "skip-job", recommendation: "skip", resumeSelectionMode: "automatic",
+      resumeId: "resume-ml", recommendedResumeId: "resume-ml", resumeScores: [
+        { resumeId: "resume-ml", resumeLabel: "AI ML · v1", resumeCategory: "AI/ML", fitScore: 90, originalFitScore: 90,
+          eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "skip", reasons: [], gaps: [], uncertainties: [] },
+        { resumeId: "resume-swe", resumeLabel: "Software · v1", resumeCategory: "Software", fitScore: 88, originalFitScore: 88,
+          eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "skip", reasons: [], gaps: [], uncertainties: [] },
+      ] }} rank={1} resume="Python React" resumeOptions={[
+        { id: "resume-ml", label: "AI ML", category: "AI/ML", version: 1, resume_text: "Python", is_default: true, archived_at: null, deletion_pending_at: null },
+        { id: "resume-swe", label: "Software", category: "Software", version: 1, resume_text: "React", is_default: false, archived_at: null, deletion_pending_at: null },
+      ] as Tables<"resumes">[]} onResumeSelection={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText(/Draft preparation is unavailable for a Skip recommendation/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Use this résumé for application preparation/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Restore recommended résumé/ })).not.toBeInTheDocument();
+  });
+
+  it("shows per-résumé comparisons and persists an explicit preparation override", async () => {
+    const onResumeSelection = vi.fn().mockResolvedValue(undefined);
+    render(<JobCard job={{ ...job, id: "job-match", resumeSelectionMode: "automatic", resumeId: "resume-ml",
+      recommendedResumeId: "resume-ml", resumeScores: [
+        { resumeId: "resume-ml", resumeLabel: "AI ML · v1", resumeCategory: "AI/ML", isDefault: false, fitScore: 88, originalFitScore: 88, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "apply", reasons: ["PyTorch matches"], gaps: [], uncertainties: [] },
+        { resumeId: "resume-swe", resumeLabel: "Software · v2", resumeCategory: "Software", isDefault: true, fitScore: 70, originalFitScore: 70, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "maybe", reasons: ["Python matches"], gaps: ["PyTorch not found"], uncertainties: [] },
+      ] }} rank={1} resumeOptions={[{ id: "resume-ml", label: "AI ML", category: "AI/ML", version: 1, resume_text: "Python PyTorch", is_default: false, archived_at: null, deletion_pending_at: null }, { id: "resume-swe", label: "Software", category: "Software", version: 2, resume_text: "Python React", is_default: true, archived_at: null, deletion_pending_at: null }] as Tables<"resumes">[]} onResumeSelection={onResumeSelection} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    fireEvent.click(screen.getByText("Compare résumé scores"));
+    fireEvent.click(screen.getByRole("button", { name: "Use this résumé for application preparation" }));
+    await vi.waitFor(() => expect(onResumeSelection).toHaveBeenCalledWith(expect.objectContaining({ id: "job-match" }), "resume-swe"));
+    expect(screen.getByText(/Existing approved materials are unchanged/)).toBeInTheDocument();
+  });
+
+  it("keeps the comparison open and explains when a résumé override could not be saved", async () => {
+    const onResumeSelection = vi.fn().mockRejectedValue(new Error("temporary save failure"));
+    render(<JobCard job={{ ...job, id: "job-match", resumeSelectionMode: "automatic", resumeId: "resume-ml",
+      recommendedResumeId: "resume-ml", resumeScores: [
+        { resumeId: "resume-ml", resumeLabel: "AI ML · v1", resumeCategory: "AI/ML", fitScore: 88, originalFitScore: 88, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "apply", reasons: ["PyTorch matches"], gaps: [], uncertainties: [] },
+        { resumeId: "resume-swe", resumeLabel: "Software · v2", resumeCategory: "Software", fitScore: 70, originalFitScore: 70, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "maybe", reasons: ["Python matches"], gaps: ["PyTorch not found"], uncertainties: [] },
+      ] }} rank={1} resumeOptions={[{ id: "resume-ml", label: "AI ML", category: "AI/ML", version: 1, resume_text: "Python PyTorch", is_default: false, archived_at: null, deletion_pending_at: null }, { id: "resume-swe", label: "Software", category: "Software", version: 2, resume_text: "Python React", is_default: true, archived_at: null, deletion_pending_at: null }] as Tables<"resumes">[]} onResumeSelection={onResumeSelection} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    fireEvent.click(screen.getByText("Compare résumé scores"));
+    fireEvent.click(screen.getByRole("button", { name: "Use this résumé for application preparation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The résumé choice could not be saved");
+  });
+
+  it("allows an explicit override to an active résumé outside the five-version comparison set", async () => {
+    const onResumeSelection = vi.fn().mockResolvedValue(undefined);
+    render(<JobCard job={{ ...job, id: "job-match", resumeSelectionMode: "automatic", resumeId: "resume-ml",
+      recommendedResumeId: "resume-ml", resumeScores: [
+        { resumeId: "resume-ml", resumeLabel: "AI ML · v1", resumeCategory: "AI/ML", fitScore: 88, originalFitScore: 88,
+          eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "apply", reasons: [], gaps: [], uncertainties: [] },
+        { resumeId: "resume-swe", resumeLabel: "Software · v2", resumeCategory: "Software", fitScore: 70, originalFitScore: 70,
+          eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "maybe", reasons: [], gaps: [], uncertainties: [] },
+      ] }} rank={1} resumeOptions={[
+        { id: "resume-ml", label: "AI ML", category: "AI/ML", version: 1, resume_text: "Python", is_default: false, archived_at: null, deletion_pending_at: null },
+        { id: "resume-swe", label: "Software", category: "Software", version: 2, resume_text: "React", is_default: true, archived_at: null, deletion_pending_at: null },
+        { id: "resume-third", label: "Research", category: "AI/ML", version: 1, resume_text: "Model evaluation", is_default: false, archived_at: null, deletion_pending_at: null },
+      ] as Tables<"resumes">[]} onResumeSelection={onResumeSelection} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    fireEvent.click(screen.getByText("Compare résumé scores"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Choose any active résumé for preparation" }), { target: { value: "resume-third" } });
+    await vi.waitFor(() => expect(onResumeSelection).toHaveBeenCalledWith(expect.objectContaining({ id: "job-match" }), "resume-third"));
   });
 
   it("shows the adjusted score for unresolved eligibility and reserves the original score and penalty details for expansion", () => {

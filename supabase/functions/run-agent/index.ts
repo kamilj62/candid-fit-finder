@@ -22,10 +22,12 @@ function parseRequest(body: unknown): AgentRequest | null {
     radiusMiles,
     searchMode,
     seniority,
+    resumeSelectionMode = "manual",
   } = body;
 
   if (
     !isUuid(resumeId) ||
+    (resumeSelectionMode !== "manual" && resumeSelectionMode !== "automatic") ||
     !Array.isArray(targetTitles) ||
     targetTitles.length < 1 ||
     targetTitles.length > 3 ||
@@ -59,6 +61,7 @@ function parseRequest(body: unknown): AgentRequest | null {
 
   return {
     resumeId,
+    ...(body.resumeSelectionMode === undefined ? {} : { resumeSelectionMode }),
     targetTitles: [
       ...new Set(
         targetTitles.map((title: string) => title.trim()),
@@ -81,7 +84,17 @@ Deno.serve(
       }, 400);
     }
 
-    const resume = await context.readResume(request.resumeId);
+    const activeResumes = request.resumeSelectionMode === "automatic" ? await context.readActiveResumes(5) : [];
+    if (request.resumeSelectionMode === "automatic" && activeResumes.length === 0) {
+      return jsonResponse({ error: "Add an active résumé before running automatic résumé selection." }, 400);
+    }
+    const selectedActive = activeResumes.find((item) => item.id === request.resumeId) ?? activeResumes[0];
+    const effectiveRequest = request.resumeSelectionMode === "automatic" && selectedActive
+      ? { ...request, resumeId: selectedActive.id, resumeCandidateIds: activeResumes.map((item) => item.id) }
+      : request;
+    const resume = request.resumeSelectionMode === "automatic"
+      ? selectedActive?.resumeText ?? null
+      : await context.readResume(request.resumeId);
 
     if (resume === null) {
       return jsonResponse({
@@ -101,22 +114,26 @@ Deno.serve(
       context.createToolSession(),
     );
 
+    const resumeById = new Map(activeResumes.map((item) => [item.id, item.resumeText]));
+    if (request.resumeSelectionMode !== "automatic") resumeById.set(request.resumeId, resume);
     const result = await runAgent(
       context.runId,
-      request,
+      effectiveRequest,
       resume,
       tools,
       PRODUCTION_AGENT_BUDGET,
-      (job) => assessMandatoryEligibility(job.description, resume, candidateProfile, new Date(), job.providerMetadata),
+      (job, jobResume) => assessMandatoryEligibility(job.description, jobResume, candidateProfile, new Date(), job.providerMetadata),
+      (id) => resumeById.get(id),
+      (ids) => context.readResumeVersions(ids),
     );
 
     const saved = await context.rpc(
       "persist_agent_result",
       {
         p_run_id: context.runId,
-        p_resume_id: request.resumeId,
+        p_resume_id: effectiveRequest.resumeId,
         p_status: result.state.status,
-        p_request: request,
+        p_request: effectiveRequest,
         p_usage: result.state.usage,
         p_events: result.state.events,
         p_jobs: result.jobs,

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import JobCard, { type Job } from "@/components/JobCard";
+import type { Tables } from "@/integrations/supabase/types";
 
 interface JobResultsListProps {
   jobs: Job[];
@@ -7,6 +8,8 @@ interface JobResultsListProps {
   resume?: string;
   resumeId?: string;
   actions?: (job: Job) => ReactNode;
+  resumeOptions?: Tables<"resumes">[];
+  onResumeSelection?: (job: Job, resumeId: string | null) => Promise<void>;
 }
 
 const Section = ({
@@ -16,6 +19,8 @@ const Section = ({
   resume,
   resumeId,
   actions,
+  resumeOptions,
+  onResumeSelection,
   startRank,
 }: {
   title: string;
@@ -24,6 +29,8 @@ const Section = ({
   resume?: string;
   resumeId?: string;
   actions?: (job: Job) => ReactNode;
+  resumeOptions?: Tables<"resumes">[];
+  onResumeSelection?: (job: Job, resumeId: string | null) => Promise<void>;
   startRank: number;
 }) => {
   if (jobs.length === 0) return null;
@@ -44,6 +51,8 @@ const Section = ({
             resume={resume}
             resumeId={resumeId}
             actions={actions?.(job)}
+            resumeOptions={resumeOptions}
+            onResumeSelection={onResumeSelection}
           />
         ))}
       </div>
@@ -51,7 +60,7 @@ const Section = ({
   );
 };
 
-const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actions }: JobResultsListProps) => {
+const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actions, resumeOptions, onResumeSelection }: JobResultsListProps) => {
   const primaryJobs = jobs.filter((job) => job.recommendation !== "skip");
   const separatedNotRecommended = [...notRecommendedJobs, ...jobs.filter((job) => job.recommendation === "skip")];
   const avgScore =
@@ -87,6 +96,8 @@ const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actio
         resume={resume}
         resumeId={resumeId}
         actions={actions}
+        resumeOptions={resumeOptions}
+        onResumeSelection={onResumeSelection}
         startRank={1}
       />
 
@@ -97,6 +108,8 @@ const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actio
         resume={resume}
         resumeId={resumeId}
         actions={actions}
+        resumeOptions={resumeOptions}
+        onResumeSelection={onResumeSelection}
         startRank={applyJobs.length + 1}
       />
 
@@ -112,6 +125,8 @@ const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actio
             rank={index + 1}
             resume={resume}
             resumeId={resumeId}
+            resumeOptions={resumeOptions}
+            onResumeSelection={onResumeSelection}
           />)}
         </div>
       </details>}

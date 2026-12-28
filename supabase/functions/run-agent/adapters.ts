@@ -27,6 +27,9 @@ function isStringArray(value: unknown): value is string[] {
 function isAgentJob(value: unknown): value is AgentJob {
   return isRecord(value) &&
     typeof value.id === "string" &&
+    (value.resumeId === undefined || typeof value.resumeId === "string") &&
+    (value.recommendedResumeId === undefined || typeof value.recommendedResumeId === "string") &&
+    (value.resumeSelectionMode === undefined || value.resumeSelectionMode === "manual" || value.resumeSelectionMode === "automatic") &&
     typeof value.externalId === "string" &&
     typeof value.title === "string" &&
     typeof value.company === "string" &&

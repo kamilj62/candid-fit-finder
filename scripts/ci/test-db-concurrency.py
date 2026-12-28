@@ -23,6 +23,19 @@ LIBRARY_SERIES_ID = str(uuid.uuid4())
 REFERENCE_RESUME_ID = str(uuid.uuid4())
 REFERENCE_SERIES_ID = str(uuid.uuid4())
 REFERENCE_JOB_ID = str(uuid.uuid4())
+SEARCH_RESUME_ID = str(uuid.uuid4())
+SEARCH_SERIES_ID = str(uuid.uuid4())
+SEARCH_BARRIER_ID = str(uuid.uuid4())
+SEARCH_EXTERNAL_ID = f"ci-resume-search-{uuid.uuid4()}"
+COMPARE_RESUME_ID = str(uuid.uuid4())
+COMPARE_RESUME_V2_ID = str(uuid.uuid4())
+COMPARE_SERIES_ID = str(uuid.uuid4())
+RESUME_COMPARE_BARRIER_ID = str(uuid.uuid4())
+RESUME_COMPARE_EXTERNAL_ID = f"ci-resume-compare-{uuid.uuid4()}"
+RESUME_REPLACE_BARRIER_ID = str(uuid.uuid4())
+RESUME_REPLACE_EXTERNAL_ID = f"ci-resume-replace-{uuid.uuid4()}"
+RESUME_DEFAULT_SEARCH_BARRIER_ID = str(uuid.uuid4())
+RESUME_DEFAULT_SEARCH_EXTERNAL_ID = f"ci-resume-default-search-{uuid.uuid4()}"
 JOB_ID = str(uuid.uuid4())
 EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
@@ -41,7 +54,8 @@ HIMALAYAS_EXTERNAL_ID = f"ci-himalayas-{uuid.uuid4()}"
 HIMALAYAS_JOB_ID = str(uuid.uuid4())
 UUID_PSQL_VARIABLES = frozenset({
     "owner_id", "resume_id", "series_id", "library_resume_id", "library_series_id",
-    "reference_resume_id", "reference_series_id", "reference_job_id", "job_id",
+    "reference_resume_id", "reference_series_id", "reference_job_id", "search_resume_id",
+    "search_series_id", "compare_resume_id", "compare_resume_v2_id", "compare_series_id", "job_id",
     "himalayas_job_id", "other_resume_id", "barrier_id",
 })
 
@@ -126,6 +140,14 @@ def main() -> int:
     insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
     values (:'reference_resume_id', :'owner_id', :'reference_series_id', 1, 'CI reference race original', 'Custom', 'Synthetic reference race résumé');
 
+    insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
+    values (:'search_resume_id', :'owner_id', :'search_series_id', 1, 'CI search race original', 'Custom', 'Synthetic search race résumé');
+
+    insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
+    values
+      (:'compare_resume_id', :'owner_id', :'compare_series_id', 1, 'CI comparison v1', 'Custom', 'Synthetic comparison résumé v1'),
+      (:'compare_resume_v2_id', :'owner_id', :'compare_series_id', 2, 'CI comparison v2', 'Custom', 'Synthetic comparison résumé v2');
+
     insert into public.jobs (
       id, source, external_id, title, company, location, description, url, workplace
     ) values (
@@ -176,6 +198,13 @@ def main() -> int:
         "reference_resume_id": REFERENCE_RESUME_ID,
         "reference_series_id": REFERENCE_SERIES_ID,
         "reference_job_id": REFERENCE_JOB_ID,
+        "search_resume_id": SEARCH_RESUME_ID,
+        "search_series_id": SEARCH_SERIES_ID,
+        "compare_resume_id": COMPARE_RESUME_ID,
+        "compare_resume_v2_id": COMPARE_RESUME_V2_ID,
+        "compare_series_id": COMPARE_SERIES_ID,
+        "search_external_id": SEARCH_EXTERNAL_ID,
+        "resume_compare_external_id": RESUME_COMPARE_EXTERNAL_ID,
         "reference_external_id": f"ci-reference-{uuid.uuid4()}",
         "job_id": JOB_ID,
         "external_id": EXTERNAL_ID,
@@ -189,6 +218,207 @@ def main() -> int:
         return code
 
     try:
+        resume_compare_sql = """
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.resume_id', case when :'worker' = '1' then :'compare_resume_id' else :'compare_resume_v2_id' end, false);
+        select set_config('candid_ci.other_resume_id', case when :'worker' = '1' then :'compare_resume_v2_id' else :'compare_resume_id' end, false);
+        select set_config('candid_ci.external_id', :'resume_compare_external_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent résumé comparison barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform pg_sleep(0.05);
+          perform public.record_job_search_with_resume_selection(
+            current_setting('candid_ci.owner_id')::uuid, current_setting('candid_ci.resume_id')::uuid,
+            jsonb_build_array(jsonb_build_object(
+              'source','CI','externalId',current_setting('candid_ci.external_id'),
+              'title','Synthetic Résumé Comparison Race','company','CI','location','Remote',
+              'description','Synthetic concurrent automatic-comparison persistence','url','https://example.test/compare-race',
+              'workplace','remote','fitScore',75,'originalFitScore',75,'eligibilityPenalty',0,
+              'eligibilityPenalties','[]'::jsonb,'eligibilityAssessment','{}'::jsonb,'recommendation','maybe',
+              'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'requiredSkills','[]'::jsonb,
+              'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb,
+              'resumeId',current_setting('candid_ci.resume_id'),
+              'recommendedResumeId',current_setting('candid_ci.resume_id'),
+              'resumeScores',jsonb_build_array(
+            jsonb_build_object('resumeId',current_setting('candid_ci.resume_id'),'originalFitScore',75,'fitScore',75,
+                  'eligibilityPenalty',0,'recommendation','maybe','eligibilityAssessment','{}'::jsonb,
+                  'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'uncertainties','[]'::jsonb),
+                jsonb_build_object('resumeId',current_setting('candid_ci.other_resume_id'),
+                  'originalFitScore',70,'fitScore',70,'eligibilityPenalty',0,'recommendation','maybe',
+                  'eligibilityAssessment','{}'::jsonb,'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'uncertainties','[]'::jsonb))
+            )), 'automatic'
+          );
+          raise notice 'CI_RESUME_COMPARE=done';
+        end;
+        $$;
+        """
+        compare_outputs = run_pair(
+            resume_compare_sql,
+            {"owner_id": OWNER_ID, "compare_resume_id": COMPARE_RESUME_ID, "compare_resume_v2_id": COMPARE_RESUME_V2_ID,
+             "resume_compare_external_id": RESUME_COMPARE_EXTERNAL_ID},
+            RESUME_COMPARE_BARRIER_ID,
+        )
+        if marker_count(compare_outputs, "CI_RESUME_COMPARE=done") != 2:
+            print("Concurrent automatic searches seeded by different résumé versions did not both finish.")
+            for output in compare_outputs:
+                print(output[-2500:])
+            return 1
+
+        # Replacement and automatic search both lock résumé-family rows in
+        # version order. They must finish without deadlock and preserve the
+        # exact compared versions even when a newer version is added at once.
+        resume_replace_sql = """
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'compare_resume_v2_id', false);
+        select set_config('candid_ci.other_resume_id', :'compare_resume_id', false);
+        select set_config('candid_ci.external_id', :'resume_replace_external_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent replacement/search barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          if current_setting('candid_ci.worker')::integer = 1 then
+            perform public.record_job_search_with_resume_selection(
+              current_setting('candid_ci.owner_id')::uuid,
+              current_setting('candid_ci.resume_id')::uuid,
+              jsonb_build_array(jsonb_build_object(
+                'source','CI','externalId',current_setting('candid_ci.external_id'),
+                'title','Synthetic Replacement Race','company','CI','location','Remote',
+                'description','Synthetic concurrent replacement and search','url','https://example.test/replace-race',
+                'workplace','remote','fitScore',76,'originalFitScore',76,'eligibilityPenalty',0,
+                'eligibilityPenalties','[]'::jsonb,'eligibilityAssessment','{}'::jsonb,'recommendation','maybe',
+                'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'requiredSkills','[]'::jsonb,
+                'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb,
+                'resumeId',current_setting('candid_ci.resume_id'),
+                'recommendedResumeId',current_setting('candid_ci.resume_id'),
+                'resumeScores',jsonb_build_array(
+                  jsonb_build_object('resumeId',current_setting('candid_ci.resume_id'),'originalFitScore',76,'fitScore',76,
+                    'eligibilityPenalty',0,'recommendation','maybe','eligibilityAssessment','{}'::jsonb,
+                    'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'uncertainties','[]'::jsonb),
+                  jsonb_build_object('resumeId',current_setting('candid_ci.other_resume_id'),'originalFitScore',70,'fitScore',70,
+                    'eligibilityPenalty',0,'recommendation','maybe','eligibilityAssessment','{}'::jsonb,
+                    'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'uncertainties','[]'::jsonb))
+              )), 'automatic'
+            );
+            raise notice 'CI_RESUME_REPLACE=search';
+          else
+            perform set_config('request.jwt.claim.sub', current_setting('candid_ci.owner_id'), false);
+            perform public.create_resume_version('CI comparison replacement', 'Custom', 'Synthetic replacement résumé',
+              current_setting('candid_ci.resume_id')::uuid);
+            raise notice 'CI_RESUME_REPLACE=created';
+          end if;
+        end;
+        $$;
+        """
+        replacement_outputs = run_pair(
+            resume_replace_sql,
+            {"owner_id": OWNER_ID, "compare_resume_id": COMPARE_RESUME_ID,
+             "compare_resume_v2_id": COMPARE_RESUME_V2_ID, "resume_replace_external_id": RESUME_REPLACE_EXTERNAL_ID},
+            RESUME_REPLACE_BARRIER_ID,
+        )
+        if marker_count(replacement_outputs, "CI_RESUME_REPLACE=search") != 1 or marker_count(
+            replacement_outputs, "CI_RESUME_REPLACE=created"
+        ) != 1:
+            print("Concurrent automatic search and immutable résumé replacement did not both finish.")
+            for output in replacement_outputs:
+                print(output[-2500:])
+            return 1
+        code, output = psql(
+            "select count(*), max(version), count(*) filter (where id in (:'compare_resume_id', :'compare_resume_v2_id')) "
+            "from public.resumes where user_id = :'owner_id' and series_id = :'compare_series_id';",
+            {"owner_id": OWNER_ID, "compare_series_id": COMPARE_SERIES_ID,
+             "compare_resume_id": COMPARE_RESUME_ID, "compare_resume_v2_id": COMPARE_RESUME_V2_ID},
+        )
+        if code or output.strip() != "3|3|2":
+            print("Concurrent comparison and replacement did not preserve both historical résumé versions.")
+            print(output[-2500:])
+            return code or 1
+
+        resume_default_search_sql = """
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'compare_resume_id', false);
+        select set_config('candid_ci.other_resume_id', :'compare_resume_v2_id', false);
+        select set_config('candid_ci.external_id', :'resume_default_search_external_id', false);
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent default/search barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          if current_setting('candid_ci.worker')::integer = 1 then
+            perform public.record_job_search_with_resume_selection(
+              current_setting('candid_ci.owner_id')::uuid,
+              current_setting('candid_ci.resume_id')::uuid,
+              jsonb_build_array(jsonb_build_object(
+                'source','CI','externalId',current_setting('candid_ci.external_id'),
+                'title','Synthetic Default Race','company','CI','location','Remote',
+                'description','Synthetic concurrent default selection and search','url','https://example.test/default-race',
+                'workplace','remote','fitScore',76,'originalFitScore',76,'eligibilityPenalty',0,
+                'eligibilityPenalties','[]'::jsonb,'eligibilityAssessment','{}'::jsonb,'recommendation','maybe',
+                'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'requiredSkills','[]'::jsonb,
+                'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb,
+                'resumeId',current_setting('candid_ci.resume_id'),
+                'recommendedResumeId',current_setting('candid_ci.resume_id'),
+                'resumeScores',jsonb_build_array(
+                  jsonb_build_object('resumeId',current_setting('candid_ci.resume_id'),'originalFitScore',76,'fitScore',76,
+                    'eligibilityPenalty',0,'recommendation','maybe','eligibilityAssessment','{}'::jsonb,
+                    'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'uncertainties','[]'::jsonb),
+                  jsonb_build_object('resumeId',current_setting('candid_ci.other_resume_id'),'originalFitScore',70,'fitScore',70,
+                    'eligibilityPenalty',0,'recommendation','maybe','eligibilityAssessment','{}'::jsonb,
+                    'reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,'uncertainties','[]'::jsonb))
+              )), 'automatic'
+            );
+            raise notice 'CI_RESUME_DEFAULT_SEARCH=search';
+          else
+            perform public.set_default_resume(current_setting('candid_ci.other_resume_id')::uuid);
+            raise notice 'CI_RESUME_DEFAULT_SEARCH=default';
+          end if;
+        end;
+        $$;
+        """
+        default_search_outputs = run_pair(
+            resume_default_search_sql,
+            {"owner_id": OWNER_ID, "compare_resume_id": COMPARE_RESUME_ID,
+             "compare_resume_v2_id": COMPARE_RESUME_V2_ID,
+             "resume_default_search_external_id": RESUME_DEFAULT_SEARCH_EXTERNAL_ID},
+            RESUME_DEFAULT_SEARCH_BARRIER_ID,
+        )
+        if marker_count(default_search_outputs, "CI_RESUME_DEFAULT_SEARCH=search") != 1 or marker_count(
+            default_search_outputs, "CI_RESUME_DEFAULT_SEARCH=default"
+        ) != 1:
+            print("Concurrent search persistence and default résumé selection did not both finish.")
+            for output in default_search_outputs:
+                print(output[-2500:])
+            return 1
+        code, output = psql(
+            "select count(*) from public.resumes where user_id = :'owner_id' and is_default;",
+            {"owner_id": OWNER_ID},
+        )
+        if code or output.strip() != "1":
+            print("Concurrent search persistence and default selection did not preserve one default résumé.")
+            print(output[-2500:])
+            return code or 1
+
         quota_sql = """
         set role service_role;
         select set_config('candid_ci.owner_id', :'owner_id', false);
@@ -429,6 +659,87 @@ def main() -> int:
             if code:
                 print("Could not finalize the résumé after the reference insertion was safely blocked:")
                 print(output[-3000:])
+                return code
+
+        # The persistence RPC holds an active résumé row share-lock through the
+        # job-match write. A concurrent family deletion must either observe the
+        # new reference and archive the family, or win first and make persistence
+        # reject the now-inactive version. It must never leave a new match bound
+        # to a deleting version.
+        resume_search_sql = """
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'search_resume_id', false);
+        select set_config('candid_ci.external_id', :'search_external_id', false);
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent search/delete barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          if current_setting('candid_ci.worker')::integer = 1 then
+            begin
+              perform public.record_job_search_with_resume_selection(
+                current_setting('candid_ci.owner_id')::uuid,
+                current_setting('candid_ci.resume_id')::uuid,
+                jsonb_build_array(jsonb_build_object(
+                  'source','CI','externalId',current_setting('candid_ci.external_id'),
+                  'title','Synthetic Search Race','company','CI','location','Remote',
+                  'description','Synthetic concurrent résumé persistence fixture','url','https://example.test/search-race',
+                  'workplace','remote','fitScore',70,'originalFitScore',70,'eligibilityPenalty',0,
+                  'eligibilityPenalties','[]'::jsonb,'eligibilityAssessment','{}'::jsonb,
+                  'recommendation','maybe','reasons',jsonb_build_array('synthetic'),'gaps','[]'::jsonb,
+                  'requiredSkills','[]'::jsonb,'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb
+                )), 'manual'
+              );
+              raise notice 'CI_RESUME_SEARCH=persisted';
+            exception when sqlstate '42501' then raise notice 'CI_RESUME_SEARCH=blocked'; end;
+          else
+            if public.begin_resume_family_delete(current_setting('candid_ci.resume_id')::uuid)->>'action' = 'archived' then
+              raise notice 'CI_RESUME_SEARCH=delete-archived';
+            else
+              raise notice 'CI_RESUME_SEARCH=delete-pending';
+            end if;
+          end if;
+        end;
+        $$;
+        """
+        resume_search_outputs = run_pair(
+            resume_search_sql,
+            {"owner_id": OWNER_ID, "search_resume_id": SEARCH_RESUME_ID, "search_external_id": SEARCH_EXTERNAL_ID},
+            SEARCH_BARRIER_ID,
+        )
+        search_persisted = marker_count(resume_search_outputs, "CI_RESUME_SEARCH=persisted")
+        search_blocked = marker_count(resume_search_outputs, "CI_RESUME_SEARCH=blocked")
+        search_archived = marker_count(resume_search_outputs, "CI_RESUME_SEARCH=delete-archived")
+        search_pending = marker_count(resume_search_outputs, "CI_RESUME_SEARCH=delete-pending")
+        if not ((search_persisted == 1 and search_archived == 1) or (search_blocked == 1 and search_pending == 1)):
+            print("Concurrent résumé search persistence and family deletion did not serialize safely.")
+            for output in resume_search_outputs:
+                print(output[-2500:])
+            return 1
+        if search_persisted:
+            code, output = psql(
+                "select count(*) from public.job_matches jm join public.resumes r on r.id = jm.resume_id where jm.user_id = :'owner_id' and r.id = :'search_resume_id' and r.archived_at is not null and r.deletion_pending_at is null;",
+                {"owner_id": OWNER_ID, "search_resume_id": SEARCH_RESUME_ID},
+            )
+            if code or output.strip() != "1":
+                print("Résumé search/deletion race did not preserve and archive the persisted match reference.")
+                print(output[-2500:])
+                return code or 1
+        else:
+            code, output = psql(
+                "set role authenticated; select set_config('request.jwt.claim.sub', :'owner_id', false); select public.finalize_resume_family_delete(:'search_resume_id'::uuid);",
+                {"owner_id": OWNER_ID, "search_resume_id": SEARCH_RESUME_ID},
+            )
+            if code:
+                print("Could not finalize the résumé whose concurrent search was rejected:")
+                print(output[-2500:])
                 return code
 
         archive_delete_sql = """

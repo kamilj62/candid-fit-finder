@@ -55,6 +55,10 @@ const result: AgentResult = {
     user_id: "owner-id",
     run_id: "run-id",
     job_id: "job-id",
+    resume_id: resume.id,
+    recommended_resume_id: resume.id,
+    resume_selection_mode: "manual",
+    resume_scores: [],
     rank: 1,
     fit_score: 88,
     original_fit_score: 88,
@@ -130,6 +134,7 @@ it("starts a run with candidate profile preferences and a selected original rés
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("run-agent", {
     body: {
       resumeId: resume.id,
+      resumeSelectionMode: "manual",
       targetTitles: ["AI Engineer", "Applied AI Engineer"],
       location: "Los Angeles",
       radiusMiles: 25,
@@ -139,6 +144,24 @@ it("starts a run with candidate profile preferences and a selected original rés
   }));
   expect(screen.getByRole("status")).toHaveTextContent("0 of 1 minute runs remaining; 3 of 5 daily runs remaining");
   expect(screen.getByText(/Per-run cap: 1 search, 20 jobs, 4 assessments, 3 drafts, 8 tool calls, and 90 seconds/)).toBeInTheDocument();
+});
+
+it("shows historical per-job résumé comparisons and keeps the saved draft bound to its source version", async () => {
+  const onResumeSelection = vi.fn().mockResolvedValue(undefined);
+  const historical: AgentResult = {
+    ...result,
+    jobs: [{ ...result.jobs[0], currentResumeId: resume.id, currentResumeOverrideId: null, resume_scores: [
+      { resumeId: resume.id, resumeLabel: "Engineering · v1", fitScore: 88, originalFitScore: 88, eligibilityPenalty: 0, recommendation: "apply" },
+      { resumeId: "other-resume", resumeLabel: "AI/ML · v1", fitScore: 81, originalFitScore: 81, eligibilityPenalty: 0, recommendation: "maybe" },
+    ] }],
+  };
+  render(<MemoryRouter><AgentHistory results={[historical]} applications={[]} resumeOptions={[resume, {
+    ...resume, id: "other-resume", label: "AI/ML", category: "AI/ML Engineer", resume_text: "Synthetic machine learning résumé",
+  }]} onResumeSelection={onResumeSelection} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  fireEvent.click(screen.getByText(/Résumé comparison/));
+  fireEvent.click(screen.getByRole("button", { name: "Use for future preparation" }));
+  await waitFor(() => expect(onResumeSelection).toHaveBeenCalledWith("job-id", "other-resume"));
+  expect(screen.getByText(/Draft prepared with the résumé version selected for this job/)).toBeInTheDocument();
 });
 
 it("uses the server retry-after value when the quota is reached", async () => {

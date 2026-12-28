@@ -23,6 +23,7 @@ export type ServerJobRecord = {
   providerMetadata?: Record<string, unknown>;
 };
 export type ServerJobMatch = { fitScore: number; originalFitScore: number; recommendation: "apply" | "maybe" | "skip" };
+export type ServerResumeVersion = { id: string; label: string; category: string; version: number; isDefault: boolean; resumeText: string };
 type AgentContext = {
   runId: string;
   quota: AgentQuota;
@@ -31,8 +32,10 @@ type AgentContext = {
     anonKey: string;
     accessToken: string;
   };
-  rpc: (name: "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => Promise<unknown>;
+  rpc: (name: "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
+  readActiveResumes: (limit?: number, ids?: string[]) => Promise<ServerResumeVersion[]>;
+  readResumeVersions: (ids: string[]) => Promise<Array<{ id: string; resumeText: string }>>;
   readJob: (id: string) => Promise<ServerJobRecord | null>;
   readJobMatch: (id: string) => Promise<ServerJobMatch | null>;
   readCandidateProfile: () => Promise<unknown | null>;
@@ -202,7 +205,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       const secretKey = Deno.env.get("SUPABASE_SECRET_KEY") || legacyServiceKey;
       if (!secretKey) throw new Error("Supabase RPC configuration unavailable");
 
-      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => {
+      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "release_job_provider_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot", args: Record<string, unknown>) => {
         const rpcHeaders: Record<string, string> = { apikey: secretKey, "Content-Type": "application/json" };
         if (secretKey === legacyServiceKey) rpcHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
@@ -249,6 +252,48 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         const rows: unknown = await response.json();
         const row: unknown = Array.isArray(rows) ? rows[0] : null;
         return isRecord(row) && typeof row.resume_text === "string" ? row.resume_text : null;
+      };
+      const readActiveResumes = async (limit = 5, ids?: string[]): Promise<ServerResumeVersion[]> => {
+        const boundedLimit = Math.max(1, Math.min(5, Math.floor(limit)));
+        if (ids && (ids.length < 1 || ids.length > 5 || new Set(ids).size !== ids.length || ids.some((id) => !isUuid(id)))) {
+          throw new Error("Invalid active résumé comparison set");
+        }
+        const query = new URLSearchParams({
+          select: "id,label,category,version,is_default,resume_text",
+          user_id: `eq.${userId}`, archived_at: "is.null", deletion_pending_at: "is.null",
+          order: "is_default.desc,created_at.desc,id.asc", limit: String(boundedLimit),
+        });
+        if (ids) query.set("id", `in.(${ids.join(",")})`);
+        const response = await fetch(`${url}/rest/v1/resumes?${query}`, {
+          headers: userHeaders, redirect: "error", signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Active résumé lookup failed");
+        const rows: unknown = await response.json();
+        if (!Array.isArray(rows)) throw new Error("Invalid active résumé response");
+        return rows.flatMap((row: unknown) => isRecord(row) && isUuid(row.id) &&
+          typeof row.label === "string" && typeof row.category === "string" && typeof row.version === "number" && Number.isInteger(row.version) &&
+          typeof row.is_default === "boolean" && typeof row.resume_text === "string" && row.resume_text.trim() &&
+          row.resume_text.length <= 20_000
+          ? [{ id: row.id, label: row.label, category: row.category, version: row.version, isDefault: row.is_default, resumeText: row.resume_text }]
+          : []);
+      };
+      const readResumeVersions = async (ids: string[]): Promise<Array<{ id: string; resumeText: string }>> => {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length > 20 || uniqueIds.some((id) => !isUuid(id))) throw new Error("Invalid selected résumé versions");
+        if (!uniqueIds.length) return [];
+        const query = new URLSearchParams({
+          select: "id,resume_text", user_id: `eq.${userId}`, archived_at: "is.null",
+          deletion_pending_at: "is.null", id: `in.(${uniqueIds.join(",")})`, limit: String(uniqueIds.length),
+        });
+        const response = await fetch(`${url}/rest/v1/resumes?${query}`, {
+          headers: userHeaders, redirect: "error", signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Selected résumé lookup failed");
+        const rows: unknown = await response.json();
+        if (!Array.isArray(rows)) throw new Error("Invalid selected résumé response");
+        return rows.flatMap((row: unknown) => isRecord(row) && isUuid(row.id) &&
+          typeof row.resume_text === "string" && row.resume_text.trim() && row.resume_text.length <= 20_000
+          ? [{ id: row.id, resumeText: row.resume_text }] : []);
       };
       const readCandidateProfile = async (): Promise<unknown | null> => {
         const query = new URLSearchParams({
@@ -312,6 +357,8 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         const response = await endpoint(body, {
           rpc,
           readResume,
+          readActiveResumes,
+          readResumeVersions,
           readJob,
           readJobMatch,
           readCandidateProfile,

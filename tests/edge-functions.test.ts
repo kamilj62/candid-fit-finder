@@ -15,6 +15,7 @@ let matchStatus: "discovered" | "saved" | "dismissed";
 let storedIds: Map<string, string>;
 let authStatus: number;
 let storedResume: string | null;
+let storedActiveResumes: Array<{ id: string; label: string; category: string; version: number; is_default: boolean; resume_text: string }>;
 let storedProfile: unknown | null;
 let storedJobSource: string | null;
 let storedJobDescription: string;
@@ -69,6 +70,10 @@ beforeEach(() => {
   himalayasSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000098", records: [] };
   usaJobsSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000097", records: [] };
   storedResume = null;
+  storedActiveResumes = [
+    { id: "81639c92-e478-48b8-9db5-8c6492793031", label: "Software", category: "Software Engineer", version: 1, is_default: true, resume_text: "Python React JavaScript SQL FastAPI software engineer." },
+    { id: "81639c92-e478-48b8-9db5-8c6492793032", label: "AI ML", category: "AI/ML Engineer", version: 1, is_default: false, resume_text: "Python machine learning PyTorch computer vision LLM independent AI projects." },
+  ];
   storedProfile = null;
   storedJobSource = "Adzuna";
   storedJobDescription = "Maintain distributed services.";
@@ -91,6 +96,11 @@ beforeEach(() => {
     if (url.pathname === "/rest/v1/resumes") {
       expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
       expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+      if (url.searchParams.get("select")?.includes("label")) {
+        const requested = url.searchParams.get("id");
+        const ids = requested?.startsWith("in.(") ? requested.slice(4, -1).split(",") : null;
+        return Response.json(ids ? storedActiveResumes.filter((item) => ids.includes(item.id)) : storedActiveResumes.slice(0, Number(url.searchParams.get("limit") ?? 5)));
+      }
       return Response.json(storedResume === null ? [] : [{ resume_text: storedResume }]);
     }
     if (url.pathname === "/rest/v1/candidate_profiles") {
@@ -128,14 +138,16 @@ beforeEach(() => {
     if (url.pathname.endsWith("/release_job_provider_snapshot")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/claim_jobicy_snapshot")) return Response.json(jobicySnapshot);
     if (url.pathname.endsWith("/complete_jobicy_snapshot") || url.pathname.endsWith("/release_jobicy_snapshot")) return new Response(null, { status: 204 });
-    if (url.pathname.endsWith("/record_job_search")) {
+    if (url.pathname.endsWith("/record_job_search_with_resume_selection") || url.pathname.endsWith("/record_job_search")) {
       return Response.json(body.p_matches.map(({ externalId, source }: { externalId: string; source: string }) => {
         let id = storedIds.get(externalId);
         if (!id) {
           id = `81639c92-e478-48b8-9db5-${String(storedIds.size + 1).padStart(12, "0")}`;
           storedIds.set(externalId, id);
         }
-        return { source, externalId, id, status: matchStatus };
+        const listing = (body.p_matches as Array<Record<string, unknown>>).find((item) => item.externalId === externalId);
+        return { source, externalId, id, status: matchStatus, resumeId: listing?.resumeId ?? body.p_resume_id ?? null,
+          recommendedResumeId: listing?.recommendedResumeId ?? null, resumeOverrideId: null };
       }));
     }
     throw new Error("Unexpected Supabase request in test");
@@ -176,6 +188,70 @@ const sampleListing = {
 };
 
 describe("search-jobs", () => {
+  it("compares up to five active owned résumés after one provider retrieval and persists the selected per-job result", async () => {
+    mockAdzunaCredentials();
+    storedActiveResumes = [
+      { id: "81639c92-e478-48b8-9db5-8c6492793031", label: "General", category: "Software Engineer", version: 1, is_default: true, resume_text: "Python React SQL general software development." },
+      { id: "81639c92-e478-48b8-9db5-8c6492793032", label: "Machine Learning", category: "AI/ML Engineer", version: 2, is_default: false, resume_text: "Python PyTorch machine learning model evaluation computer vision." },
+    ];
+    providerFetch.mockImplementation(async () => Response.json({ results: [{
+      ...sampleListing, title: "Machine Learning Software Engineer",
+      description: "Required: Python and PyTorch. Build machine learning model evaluation tools. Preferred: SQL.",
+    }] }));
+    const response = await post(searchJobs, {
+      resumeSelectionMode: "automatic", resumeId: storedActiveResumes[0].id,
+      resumeCandidateIds: storedActiveResumes.map((item) => item.id),
+      targetTitles: ["Machine Learning Software Engineer"], searchMode: "remote", seniority: "entry",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    const job = data.jobs[0];
+    expect(job.resumeSelectionMode).toBe("automatic");
+    expect(job.resumeScores).toHaveLength(2);
+    expect(job.resumeScores.map((score: { resumeId: string }) => score.resumeId).sort()).toEqual(storedActiveResumes.map((item) => item.id).sort());
+    expect(job.fitScore).toBe(Math.max(...job.resumeScores.map((score: { fitScore: number }) => score.fitScore)));
+    expect(job.resumeId).toBe(job.recommendedResumeId);
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+    const resumeRequest = fetchMock.mock.calls.find(([input]) => new URL(String(input)).pathname === "/rest/v1/resumes");
+    expect(new URL(String(resumeRequest?.[0])).searchParams.get("archived_at")).toBe("is.null");
+    expect(new URL(String(resumeRequest?.[0])).searchParams.get("deletion_pending_at")).toBe("is.null");
+    const persistence = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/record_job_search_with_resume_selection"));
+    const persistedBody = JSON.parse(String(persistence?.[1]?.body));
+    expect(persistedBody.p_selection_mode).toBe("automatic");
+    expect(persistedBody.p_matches[0].resumeScores).toHaveLength(2);
+    expect(persistedBody.p_matches[0]).not.toHaveProperty("candidateSkillEvidence");
+  });
+
+  it("rejects automatic comparison when the owner has no active résumé versions", async () => {
+    storedActiveResumes = [];
+    const response = await post(searchJobs, { resumeSelectionMode: "automatic", targetTitles: ["Software Engineer"], searchMode: "remote" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("active résumé") });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps an agent-provided comparison set fixed and rejects a version that became inactive", async () => {
+    const requested = [storedActiveResumes[0].id, "81639c92-e478-48b8-9db5-8c6492793033"];
+    const response = await post(searchJobs, { resumeSelectionMode: "automatic", resumeCandidateIds: requested,
+      targetTitles: ["Software Engineer"], searchMode: "remote" });
+    expect(response.status).toBe(409);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("uses the default résumé as the stable tie-breaker", async () => {
+    mockAdzunaCredentials();
+    storedActiveResumes = [
+      { id: "81639c92-e478-48b8-9db5-8c6492793031", label: "Default", category: "Software", version: 1, is_default: true, resume_text: "Python React SQL software engineering." },
+      { id: "81639c92-e478-48b8-9db5-8c6492793032", label: "Other", category: "Software", version: 1, is_default: false, resume_text: "Python React SQL software engineering." },
+    ];
+    providerFetch.mockImplementation(async () => Response.json({ results: [{ ...sampleListing }] }));
+    const response = await post(searchJobs, { resumeSelectionMode: "automatic", targetTitles: ["Software Engineer"], searchMode: "remote" });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.jobs[0].resumeId).toBe(storedActiveResumes[0].id);
+    expect(data.jobs[0].resumeScores[0].isDefault).toBe(true);
+  });
+
   it("keeps providers disabled by default and makes no external request", async () => {
     env.delete("ADZUNA_ENABLED");
     const response = await post(searchJobs, { resumeText: "Python, React, SQL and machine learning", remoteOnly: true });
@@ -377,7 +453,7 @@ describe("search-jobs", () => {
     expect(jobicyRequest).toBeDefined();
     expect(new URL(String(jobicyRequest?.[0])).searchParams.get("count")).toBe("100");
     expect(data.meta.providers).toContain("jobicy");
-    const persistence = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/record_job_search"));
+    const persistence = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/record_job_search_with_resume_selection"));
     const persisted = JSON.parse(String(persistence?.[1]?.body)).p_matches as Array<Record<string, unknown>>;
     expect(persisted.find((job) => job.source === "Jobicy")).toMatchObject({
       sourceAttribution: "Jobicy", workplace: "remote", geographicEligibility: "USA", seniority: "Junior", employmentType: "Full-Time",
@@ -1068,7 +1144,7 @@ describe("search-jobs", () => {
     });
     expect(response.status).toBe(400);
     expect(providerFetch).not.toHaveBeenCalled();
-    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/record_job_search"))).toBe(false);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/record_job_search_with_resume_selection"))).toBe(false);
   });
 
   it.each([
@@ -1162,7 +1238,7 @@ describe("search-jobs", () => {
     providerFetch.mockImplementation(async () => Response.json({ results: [sampleListing] }));
     const response = await post(searchJobs, options);
     expect(await response.json()).toMatchObject({ meta: { resumeSkills: ["java", "aws"] } });
-    const persistence = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/record_job_search"));
+    const persistence = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/record_job_search_with_resume_selection"));
     expect(JSON.parse(String(persistence?.[1]?.body))).toMatchObject({ p_resume_id: resumeId, p_user_id: userId });
   });
 
@@ -1251,6 +1327,19 @@ describe("tailor-application", () => {
     const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "USAJOBS" } });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("confirmed mandatory eligibility conflict") });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("does not let a per-job résumé override bypass a saved Skip recommendation", async () => {
+    storedResume = "Synthetic alternate résumé with highly matching skills.";
+    storedJobMatch = { fit_score: 92, original_fit_score: 92, recommendation: "skip" };
+    const response = await post(tailorApplication, {
+      ...tailorRequest,
+      resume: undefined,
+      resumeId: "81639c92-e478-48b8-9db5-8c6492793032",
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("Changing résumé versions cannot authorize") });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 

@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "description": "Synthetic, independently labeled job/resume suitability cases for multi-resume selection.",
+  "candidates": [
+    {
+      "id": "career-switcher",
+      "seniority": "entry",
+      "targets": [
+        "Software Engineer",
+        "Machine Learning Engineer",
+        "Python Developer"
+      ],
+      "defaultResume": "career-swe",
+      "suitableResumeIdsByKind": {
+        "software": [
+          "career-swe"
+        ],
+        "ml": [
+          "career-ml"
+        ],
+        "python": [
+          "career-swe"
+        ]
+      },
+      "resumes": [
+        {
+          "id": "career-swe",
+          "label": "Software Engineering",
+          "category": "Software Engineer",
+          "version": 1,
+          "isDefault": true,
+          "resumeText": "Python, JavaScript, React, SQL, FastAPI, REST APIs, Docker. Built and tested software projects."
+        },
+        {
+          "id": "career-ml",
+          "label": "AI and ML",
+          "category": "AI/ML Engineer",
+          "version": 1,
+          "isDefault": false,
+          "resumeText": "Python, PyTorch, machine learning, computer vision, LLM and agent projects, SQL, model evaluation."
+        }
+      ]
+    },
+    {
+      "id": "recent-graduate",
+      "seniority": "entry",
+      "targets": [
+        "Software Engineer",
+        "Machine Learning Engineer",
+        "Python Developer"
+      ],
+      "defaultResume": "grad-ml",
+      "suitableResumeIdsByKind": {
+        "software": [
+          "grad-swe"
+        ],
+        "ml": [
+          "grad-ml"
+        ],
+        "python": [
+          "grad-swe"
+        ]
+      },
+      "resumes": [
+        {
+          "id": "grad-ml",
+          "label": "AI and ML",
+          "category": "AI/ML Engineer",
+          "version": 2,
+          "isDefault": true,
+          "resumeText": "Python, PyTorch, machine learning, computer vision, LLMs, SQL, model evaluation and deployment projects."
+        },
+        {
+          "id": "grad-swe",
+          "label": "Software Engineering",
+          "category": "Software Engineer",
+          "version": 1,
+          "isDefault": false,
+          "resumeText": "Python, JavaScript, React, SQL, FastAPI, REST APIs, Git and Docker. Software project delivery."
+        }
+      ]
+    },
+    {
+      "id": "independent-builder",
+      "seniority": "entry",
+      "targets": [
+        "Software Engineer",
+        "Machine Learning Engineer",
+        "Python Developer"
+      ],
+      "defaultResume": "builder-python",
+      "suitableResumeIdsByKind": {
+        "software": [
+          "builder-python"
+        ],
+        "ml": [
+          "builder-ml"
+        ],
+        "python": [
+          "builder-python"
+        ]
+      },
+      "resumes": [
+        {
+          "id": "builder-python",
+          "label": "Python Development",
+          "category": "Python Developer",
+          "version": 1,
+          "isDefault": true,
+          "resumeText": "Python, SQL, FastAPI, REST API development, Docker, AWS, testing and deployment."
+        },
+        {
+          "id": "builder-ml",
+          "label": "AI and ML",
+          "category": "AI/ML Engineer",
+          "version": 1,
+          "isDefault": false,
+          "resumeText": "Python, PyTorch, machine learning, LLM integration, agent orchestration, evaluation, SQL and cloud deployment."
+        }
+      ]
+    }
+  ],
+  "listingTemplates": [
+    {
+      "family": "software",
+      "title": "Junior Software Engineer",
+      "description": "Entry-level role. Required: Python, React, JavaScript and SQL. Preferred: Docker. Build and test product features.",
+      "suitableResumeKinds": [
+        "software",
+        "python"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "software",
+      "title": "Software Engineer I",
+      "description": "Required: Python, JavaScript and SQL. New graduates welcome. Develop and test web applications.",
+      "suitableResumeKinds": [
+        "software",
+        "python"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "software",
+      "title": "Associate Software Developer",
+      "description": "Required: React, JavaScript and SQL. Preferred: cloud deployment.",
+      "suitableResumeKinds": [
+        "software"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "software",
+      "title": "Software Engineer",
+      "description": "Required: Python and SQL. Responsibilities include maintaining web applications.",
+      "suitableResumeKinds": [
+        "software",
+        "python"
+      ],
+      "split": "holdout"
+    },
+    {
+      "family": "ml",
+      "title": "Junior Machine Learning Engineer",
+      "description": "Entry-level position. Required: Python, PyTorch and machine learning. Preferred: recommendation systems.",
+      "suitableResumeKinds": [
+        "ml"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "ml",
+      "title": "Applied AI Engineer I",
+      "description": "Required: Python, LLM integration and model evaluation. Build AI product features.",
+      "suitableResumeKinds": [
+        "ml"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "ml",
+      "title": "Machine Learning Engineer",
+      "description": "Required: PyTorch and computer vision. Preferred: SQL.",
+      "suitableResumeKinds": [
+        "ml"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "ml",
+      "title": "AI Software Engineer",
+      "description": "Required: Python and machine learning. Build and evaluate models.",
+      "suitableResumeKinds": [
+        "ml"
+      ],
+      "split": "holdout"
+    },
+    {
+      "family": "python",
+      "title": "Junior Python Developer",
+      "description": "Entry-level role. Required: Python, SQL and FastAPI. Preferred: AWS.",
+      "suitableResumeKinds": [
+        "python"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "python",
+      "title": "Associate Backend Engineer",
+      "description": "Required: Python, REST APIs and testing. Build and deploy backend services.",
+      "suitableResumeKinds": [
+        "python"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "python",
+      "title": "Python Software Engineer",
+      "description": "Required: Python, Docker and SQL. Preferred: React.",
+      "suitableResumeKinds": [
+        "python"
+      ],
+      "split": "development"
+    },
+    {
+      "family": "python",
+      "title": "Python Developer",
+      "description": "Required: Python and FastAPI. Build reliable API services.",
+      "suitableResumeKinds": [
+        "python"
+      ],
+      "split": "holdout"
+    },
+    {
+      "family": "clinical-regulatory",
+      "title": "Clinical Data Quality Analyst",
+      "description": "Required: clinical coding, medical record auditing and regulated healthcare data quality. Preferred: health information management certification.",
+      "suitableResumeKinds": [],
+      "split": "holdout"
+    },
+    {
+      "family": "network-infrastructure",
+      "title": "Principal Network Infrastructure Engineer",
+      "description": "Requires extensive enterprise routing and network architecture experience. Required: BGP, MPLS, data center operations and incident leadership.",
+      "suitableResumeKinds": [],
+      "split": "holdout"
+    }
+  ],
+  "groundTruthRubric": "Fixture authors assigned each listing family to candidate r\u00e9sum\u00e9 version IDs before evaluation. A listing is suitable for a candidate when at least one explicitly mapped version can support the stated required work; preferred qualifications are not treated as mandatory. Two holdout listings are explicitly labeled with no suitable r\u00e9sum\u00e9. Labels and mappings are not derived from fit scores, recommendation outcomes, or the evaluator.",
+  "providerPlan": {
+    "initialRequestsPerSearch": 6,
+    "selectionAddsRequests": 0
+  }
+}

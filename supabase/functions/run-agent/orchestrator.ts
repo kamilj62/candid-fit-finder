@@ -26,7 +26,7 @@ export interface EvaluatedJob {
   eligibilityAssessment?: MandatoryEligibilityAssessment;
 }
 
-export type EligibilityEvaluator = (job: AgentJob) => MandatoryEligibilityAssessment;
+export type EligibilityEvaluator = (job: AgentJob, resume: string) => MandatoryEligibilityAssessment;
 
 export interface AgentResult {
   state: AgentState;
@@ -40,6 +40,8 @@ export async function runAgent(
   tools: AgentTools,
   budget: Readonly<AgentBudget> = DEFAULT_AGENT_BUDGET,
   evaluateEligibility?: EligibilityEvaluator,
+  readResumeText?: (resumeId: string) => string | undefined,
+  loadResumeTexts?: (resumeIds: string[]) => Promise<Array<{ id: string; resumeText: string }>>,
 ): Promise<AgentResult> {
   const state = createAgentState(runId);
   const jobs: EvaluatedJob[] = [];
@@ -146,7 +148,25 @@ export async function runAgent(
 
   const discovered = search.jobs.slice(0, budget.maxJobs);
   state.usage.jobs = discovered.length;
-  const screened = discovered.map((job) => ({ job, eligibility: evaluateEligibility?.(job) }));
+  const exactResumeTexts = new Map<string, string>();
+  for (const job of discovered) {
+    const versionId = job.resumeId ?? (request.resumeSelectionMode === "automatic" ? undefined : request.resumeId);
+    if (!versionId) continue;
+    const text = readResumeText?.(versionId);
+    if (text) exactResumeTexts.set(versionId, text);
+  }
+  const unresolvedResumeIds = [...new Set(discovered.flatMap((job) => job.resumeId && !exactResumeTexts.has(job.resumeId) ? [job.resumeId] : []))];
+  if (unresolvedResumeIds.length) {
+    if (unresolvedResumeIds.length > budget.maxJobs || !loadResumeTexts) {
+      throw new Error("The résumé selected for one or more jobs is unavailable. Restart the agent run before preparing applications.");
+    }
+    for (const item of await loadResumeTexts(unresolvedResumeIds)) exactResumeTexts.set(item.id, item.resumeText);
+  }
+  if (request.resumeSelectionMode === "automatic" && discovered.some((job) => !job.resumeId || !exactResumeTexts.has(job.resumeId))) {
+    throw new Error("The exact recommended or selected résumé version is no longer active. Restart the agent run before preparing applications.");
+  }
+  const resumeFor = (job: AgentJob) => job.resumeId ? exactResumeTexts.get(job.resumeId) ?? resume : resume;
+  const screened = discovered.map((job) => ({ job, eligibility: evaluateEligibility?.(job, resumeFor(job)) }));
   for (const item of screened.filter((candidate) => candidate.eligibility?.status === "incompatible")) {
     const conflicts = item.eligibility?.conflicts ?? [];
     const eligibilityScore = item.eligibility ? applyEligibilityAdjustedScore(item.job.originalFitScore ?? item.job.fitScore, item.eligibility) : {};
@@ -189,7 +209,7 @@ export async function runAgent(
       "assess_fit",
       (signal) => tools.assess_fit(
         candidate.job,
-        resume,
+        resumeFor(candidate.job),
         signal,
       ),
     );
@@ -212,7 +232,7 @@ export async function runAgent(
       "tailor_application",
       (signal) => tools.tailor_application(
         candidate.job,
-        request.resumeId,
+        candidate.job.resumeId ?? request.resumeId,
         signal,
       ),
     );
