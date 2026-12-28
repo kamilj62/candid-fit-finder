@@ -49,6 +49,22 @@ begin
 end;
 $$;
 
+create function pg_temp.expect_constraint_error(p_statement text, p_expected_constraint text) returns void
+language plpgsql as $$
+declare
+  v_constraint text;
+begin
+  begin
+    execute p_statement;
+  exception when check_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint = p_expected_constraint then return; end if;
+    raise exception 'Expected constraint %, received %', p_expected_constraint, v_constraint;
+  end;
+  raise exception 'Expected constraint %: %', p_expected_constraint, p_statement;
+end;
+$$;
+
 create function pg_temp.normalized_himalayas_record(
   p_id text, p_title text, p_description text, p_expires_at timestamptz
 ) returns jsonb language sql stable as $$
@@ -96,21 +112,69 @@ select pg_temp.check_true(not has_schema_privilege('anon', 'cron', 'usage')
   'application and API connection roles cannot reach the cron schema through direct or inherited grants');
 select pg_temp.check_true(has_function_privilege('service_role', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
     and not has_function_privilege('authenticated', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
-    and not has_function_privilege('anon', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute'),
+    and not has_function_privilege('anon', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
+    and not has_function_privilege('authenticator', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute'),
   'snapshot RPC is service-role-only');
 select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_himalayas_job_match_content()', 'execute')
     and not has_function_privilege('authenticated', 'public.guard_himalayas_job_match_content()', 'execute')
-    and not has_function_privilege('service_role', 'public.guard_himalayas_job_match_content()', 'execute')
-    and not has_function_privilege('anon', 'public.guard_himalayas_agent_result_content()', 'execute')
+    and not has_function_privilege('authenticator', 'public.guard_himalayas_job_match_content()', 'execute')
+    and not has_function_privilege('service_role', 'public.guard_himalayas_job_match_content()', 'execute'),
+  'job-match retention trigger has no effective EXECUTE grants to API or backend roles');
+select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_himalayas_agent_result_content()', 'execute')
     and not has_function_privilege('authenticated', 'public.guard_himalayas_agent_result_content()', 'execute')
+    and not has_function_privilege('authenticator', 'public.guard_himalayas_agent_result_content()', 'execute')
     and not has_function_privilege('service_role', 'public.guard_himalayas_agent_result_content()', 'execute'),
-  'retention trigger functions are not directly executable by application or backend roles');
+  'agent-result retention trigger has no effective EXECUTE grants to API or backend roles');
+select pg_temp.check_true(not has_function_privilege('anon', 'public.initialize_original_fit_score()', 'execute')
+    and not has_function_privilege('authenticated', 'public.initialize_original_fit_score()', 'execute')
+    and not has_function_privilege('authenticator', 'public.initialize_original_fit_score()', 'execute')
+    and not has_function_privilege('service_role', 'public.initialize_original_fit_score()', 'execute'),
+  'score initialization trigger has no effective EXECUTE grants to API or backend roles');
+select pg_temp.check_true((
+    select not p.prosecdef
+      and pg_catalog.pg_get_userbyid(p.proowner) not in ('anon', 'authenticated', 'authenticator', 'service_role')
+      and exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) as cfg(setting)
+        where setting like 'search_path=%')
+    from pg_catalog.pg_proc as p
+    where p.oid = 'public.initialize_original_fit_score()'::regprocedure
+  ), 'score initialization trigger has a protected owner and fixed search path');
+select pg_temp.check_true((
+    select bool_and(p.prosecdef
+      and pg_catalog.pg_get_userbyid(p.proowner) not in ('anon', 'authenticated', 'authenticator', 'service_role')
+      and exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) as cfg(setting)
+        where setting like 'search_path=%'))
+    from pg_catalog.pg_proc as p
+    where p.oid in (
+      'public.redact_himalayas_listing_content(text[],timestamptz)'::regprocedure,
+      'public.guard_himalayas_job_match_content()'::regprocedure,
+      'public.guard_himalayas_agent_result_content()'::regprocedure,
+      'public.claim_job_provider_snapshot(uuid,text,text)'::regprocedure,
+      'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])'::regprocedure,
+      'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])'::regprocedure,
+      'public.record_job_search(uuid,uuid,jsonb)'::regprocedure,
+      'public.persist_agent_result(uuid,uuid,uuid,text,jsonb,jsonb,jsonb,jsonb)'::regprocedure
+    )
+  ), 'retention and persistence SECURITY DEFINER functions have protected owners and fixed search paths');
 select pg_temp.check_true(has_function_privilege('service_role', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
     and not has_function_privilege('authenticated', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
+    and not has_function_privilege('anon', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
+    and not has_function_privilege('authenticator', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
     and has_function_privilege('service_role', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
     and not has_function_privilege('authenticated', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
+    and not has_function_privilege('anon', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
+    and not has_function_privilege('authenticator', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
     and has_function_privilege('service_role', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute')
-    and not has_function_privilege('authenticated', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute'),
+    and not has_function_privilege('authenticated', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute')
+    and not has_function_privilege('anon', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute')
+    and not has_function_privilege('authenticator', 'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])', 'execute')
+    and has_function_privilege('service_role', 'public.record_job_search(uuid,uuid,jsonb)', 'execute')
+    and not has_function_privilege('anon', 'public.record_job_search(uuid,uuid,jsonb)', 'execute')
+    and not has_function_privilege('authenticated', 'public.record_job_search(uuid,uuid,jsonb)', 'execute')
+    and not has_function_privilege('authenticator', 'public.record_job_search(uuid,uuid,jsonb)', 'execute')
+    and has_function_privilege('service_role', 'public.persist_agent_result(uuid,uuid,uuid,text,jsonb,jsonb,jsonb,jsonb)', 'execute')
+    and not has_function_privilege('anon', 'public.persist_agent_result(uuid,uuid,uuid,text,jsonb,jsonb,jsonb,jsonb)', 'execute')
+    and not has_function_privilege('authenticated', 'public.persist_agent_result(uuid,uuid,uuid,text,jsonb,jsonb,jsonb,jsonb)', 'execute')
+    and not has_function_privilege('authenticator', 'public.persist_agent_result(uuid,uuid,uuid,text,jsonb,jsonb,jsonb,jsonb)', 'execute'),
   'retention and fenced completion RPCs are service-role-only');
 select pg_temp.check_true(position('pg_advisory_xact_lock(4417094, 12)' in
       pg_get_functiondef('public.redact_himalayas_listing_content(text[],timestamptz)'::regprocedure)) > 0
@@ -291,14 +355,14 @@ begin
     'ordinary Review and Skip runs cannot persist drafts for active listings');
   insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
   values (v_review_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
-  perform pg_temp.expect_error(format(
+  perform pg_temp.expect_constraint_error(format(
     'insert into public.agent_run_jobs (user_id,run_id,job_id,rank,fit_score,original_fit_score,recommendation,assessment,verdict,draft_resume,draft_cover_letter,provider_listing_redacted_at) values (%L::uuid,%L::uuid,%L::uuid,1,60,60,''maybe'',''Synthetic assessment'',''review'',''Synthetic forged draft'',''Synthetic forged letter'',%L::timestamptz)',
-    v_user, v_review_draft_run, v_open_job, v_checked), '23514');
+    v_user, v_review_draft_run, v_open_job, v_checked), 'agent_run_jobs_draft_consistency_check');
   insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
   values (v_skip_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
-  perform pg_temp.expect_error(format(
+  perform pg_temp.expect_constraint_error(format(
     'insert into public.agent_run_jobs (user_id,run_id,job_id,rank,fit_score,original_fit_score,recommendation,assessment,verdict,draft_resume,draft_cover_letter,provider_listing_redacted_at) values (%L::uuid,%L::uuid,%L::uuid,1,60,60,''skip'',''Synthetic assessment'',''review'',''Synthetic forged draft'',''Synthetic forged letter'',%L::timestamptz)',
-    v_user, v_skip_draft_run, v_open_job, v_checked), '23514');
+    v_user, v_skip_draft_run, v_open_job, v_checked), 'agent_run_jobs_draft_consistency_check');
   perform pg_temp.check_true(not exists (select 1 from public.agent_run_jobs where run_id = v_review_draft_run),
     'a client-controlled redaction timestamp cannot grant the Review retained-draft exception');
   perform pg_temp.check_true(not exists (select 1 from public.agent_run_jobs where run_id = v_skip_draft_run),

@@ -109,7 +109,7 @@ begin
   return new;
 end;
 $$;
-revoke all on function public.initialize_original_fit_score() from public, anon, authenticated;
+revoke all on function public.initialize_original_fit_score() from public, anon, authenticated, authenticator, service_role;
 create trigger job_matches_original_fit_score_default
 before insert on public.job_matches for each row execute function public.initialize_original_fit_score();
 create trigger agent_run_jobs_original_fit_score_default
@@ -211,8 +211,18 @@ begin
   return v_removed;
 end;
 $$;
-revoke all on function public.redact_himalayas_listing_content(text[], timestamptz) from public, anon, authenticated;
+revoke all on function public.redact_himalayas_listing_content(text[], timestamptz) from public, anon, authenticated, authenticator, service_role;
 grant execute on function public.redact_himalayas_listing_content(text[], timestamptz) to service_role;
+
+-- Reassert the intended API boundary for the existing snapshot RPCs too. This
+-- removes any direct or default authenticator grant while keeping the
+-- service-role-only Edge Function path intact.
+revoke all on function public.claim_job_provider_snapshot(uuid, text, text) from public, anon, authenticated, authenticator, service_role;
+revoke all on function public.complete_job_provider_snapshot(uuid, text, text, uuid, jsonb, text[]) from public, anon, authenticated, authenticator, service_role;
+revoke all on function public.release_job_provider_snapshot(uuid, text, text, uuid, text[]) from public, anon, authenticated, authenticator, service_role;
+grant execute on function public.claim_job_provider_snapshot(uuid, text, text) to service_role;
+grant execute on function public.complete_job_provider_snapshot(uuid, text, text, uuid, jsonb, text[]) to service_role;
+grant execute on function public.release_job_provider_snapshot(uuid, text, text, uuid, text[]) to service_role;
 
 -- Preserve the score invariant for direct and upserted user match rows as well
 -- as the service RPC path. This trigger does not modify user-owned save state.
@@ -244,7 +254,7 @@ begin
   return new;
 end;
 $$;
-revoke all on function public.guard_himalayas_job_match_content() from public, anon, authenticated;
+revoke all on function public.guard_himalayas_job_match_content() from public, anon, authenticated, authenticator, service_role;
 create trigger guard_himalayas_job_match_content
   before insert or update on public.job_matches
   for each row execute function public.guard_himalayas_job_match_content();
@@ -295,7 +305,7 @@ begin
   return new;
 end;
 $$;
-revoke all on function public.guard_himalayas_agent_result_content() from public, anon, authenticated;
+revoke all on function public.guard_himalayas_agent_result_content() from public, anon, authenticated, authenticator, service_role;
 
 create or replace function public.record_job_search(p_user_id uuid, p_resume_id uuid, p_matches jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -413,7 +423,7 @@ begin
 end;
 $$;
 
-revoke all on function public.record_job_search(uuid, uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.record_job_search(uuid, uuid, jsonb) from public, anon, authenticated, authenticator, service_role;
 grant execute on function public.record_job_search(uuid, uuid, jsonb) to service_role;
 
 create or replace function public.persist_agent_result(
@@ -588,7 +598,7 @@ $$;
 
 revoke all on function public.persist_agent_result(
   uuid, uuid, uuid, text, jsonb, jsonb, jsonb, jsonb
-) from public, anon, authenticated;
+) from public, anon, authenticated, authenticator, service_role;
 
 grant execute on function public.persist_agent_result(
   uuid, uuid, uuid, text, jsonb, jsonb, jsonb, jsonb

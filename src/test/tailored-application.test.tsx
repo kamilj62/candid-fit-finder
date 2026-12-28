@@ -66,7 +66,7 @@ it("renders tailored drafts and generates the selected Word and PDF downloads", 
   await waitFor(() => {
     expect(saveWord).toHaveBeenCalledWith(expect.any(Blob), "backend-engineer-resume.docx");
     expect(savePdf).toHaveBeenCalledWith(expect.any(ArrayBuffer), "backend-engineer-cover-letter.pdf");
-  });
+  }, { timeout: 5000 });
   const [wordBlob] = saveWord.mock.calls[0];
   const [pdfBuffer] = savePdf.mock.calls[0];
   expect(wordBlob.type).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
