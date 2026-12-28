@@ -245,6 +245,7 @@ declare
   v_legacy_late_run uuid := '00000000-0000-4000-8000-000000000015';
   v_review_draft_run uuid := '00000000-0000-4000-8000-000000000016';
   v_skip_draft_run uuid := '00000000-0000-4000-8000-000000000017';
+  v_update_draft_run uuid := '00000000-0000-4000-8000-000000000019';
   v_open_job uuid;
   v_expired_job uuid;
   v_checked timestamptz := clock_timestamp();
@@ -387,16 +388,18 @@ begin
   perform pg_temp.check_true(not exists (select 1 from public.agent_run_jobs
       where run_id in (v_review_draft_run, v_skip_draft_run)),
     'ordinary Review and Skip runs cannot persist drafts for active listings');
+  insert into public.agent_runs (id, user_id, operation, status)
+  values (v_update_draft_run, v_user, 'run-agent', 'running');
   insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
-  values (v_review_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
+  values (v_update_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
   insert into public.agent_run_jobs (user_id, run_id, job_id, rank, fit_score, recommendation,
       reasons, gaps, uncertainties)
-  values (v_user, v_review_draft_run, v_open_job, 1, 60, 'maybe', '{}', '{}', '{}');
+  values (v_user, v_update_draft_run, v_open_job, 1, 60, 'maybe', '{}', '{}', '{}');
   update public.agent_run_jobs set recommendation = 'apply',
       assessment = 'Synthetic assessment', verdict = 'proceed',
       draft_resume = 'Synthetic draft added on update', draft_cover_letter = 'Synthetic letter added on update'
-    where run_id = v_review_draft_run and job_id = v_open_job;
-  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_review_draft_run
+    where run_id = v_update_draft_run and job_id = v_open_job;
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_update_draft_run
       and job_id = v_open_job and draft_resume = 'Synthetic draft added on update'
       and job_title_snapshot = 'Synthetic Open Role' and company_snapshot = 'Example'
       and source_attribution_snapshot = 'Himalayas' and application_url_snapshot = 'https://apply.example.test/open'),
