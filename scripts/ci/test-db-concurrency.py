@@ -193,6 +193,9 @@ def main() -> int:
       clock_timestamp() + interval '1 day'
     );
 
+    insert into public.job_matches (user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps)
+    values (:'owner_id', :'himalayas_agent_job_id', :'resume_id', 72, 'maybe', array['synthetic'], array[]::text[]);
+
     insert into public.agent_runs (id, user_id, operation, status)
     values (:'himalayas_agent_run_id', :'owner_id', 'run-agent', 'running');
 
