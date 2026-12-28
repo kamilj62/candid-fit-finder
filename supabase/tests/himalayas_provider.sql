@@ -145,11 +145,28 @@ begin
   perform pg_temp.check_true((v_claim->>'allowed')::boolean and v_claim->>'action' = 'refreshing',
     'a second caller cannot start a concurrent refresh');
 
-  perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64), v_lease,
-    '[{"provider":"himalayas","providerJobId":"synthetic-1"}]');
+  v_claim := public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64), v_lease,
+    jsonb_build_array(jsonb_build_object(
+      'provider', 'himalayas', 'providerJobId', 'synthetic-1', 'sourceAttribution', 'Himalayas',
+      'title', 'Synthetic Software Engineer', 'company', 'Synthetic Employer', 'location', 'Remote · worldwide eligibility',
+      'description', 'Synthetic normalized provider description', 'descriptionCompleteness', 'full',
+      'originalUrl', 'https://himalayas.app/companies/example/jobs/synthetic-1',
+      'applicationUrl', 'https://jobs.example.test/synthetic-1', 'publishedAt', v_checked::text,
+      'expiresAt', (v_checked + interval '1 day')::text, 'salaryMin', 100000, 'salaryMax', 120000,
+      'salaryCurrency', 'USD', 'salaryPeriod', 'annual', 'category', 'Engineering', 'workplace', 'remote',
+      'seniority', 'Entry level', 'employmentType', 'Full-time', 'geographicEligibility', 'Worldwide',
+      'locationRestrictions', '[]'::jsonb, 'geographicEligibilityStatus', 'eligible',
+      'availabilityCheckedAt', v_checked::text
+    )));
+  perform pg_temp.check_true(jsonb_array_length(v_claim) = 1
+      and v_claim->0->>'providerJobId' = 'synthetic-1'
+      and (v_claim->0->>'expiresAt')::timestamptz > clock_timestamp(),
+    'completion retains a normalized record with a valid future expiry');
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64));
   perform pg_temp.check_true(v_claim->>'action' = 'fresh' and jsonb_array_length(v_claim->'records') = 1,
-    'successful snapshots are reused within the provider refresh interval');
+    'successful snapshots are reused within the provider refresh interval (action=' ||
+      coalesce(v_claim->>'action', 'missing') || ', records=' ||
+      coalesce(jsonb_array_length(v_claim->'records')::text, 'missing') || ')');
 
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64));
   perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64),
