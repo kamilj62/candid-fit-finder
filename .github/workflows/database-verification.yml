@@ -125,6 +125,10 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s scripts/ci -p 'test_verify_supautils.py'
 
+      - name: Test database concurrency harness UUID handling
+        shell: bash
+        run: python3 -m unittest discover -s scripts/ci -p 'test_db_concurrency.py'
+
       - name: Verify supautils provenance, loading, and permission-denied behavior
         shell: bash
         run: |

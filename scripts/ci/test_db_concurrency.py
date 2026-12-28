@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import os
+import runpy
+import subprocess
+import unittest
+from unittest.mock import patch
+
+
+_previous_project_id = os.environ.get("SUPABASE_CI_PROJECT_ID")
+os.environ["SUPABASE_CI_PROJECT_ID"] = "ci123a456"
+_harness = runpy.run_path(
+    os.path.join(os.path.dirname(__file__), "test-db-concurrency.py"),
+    run_name="db_concurrency_harness",
+)
+if _previous_project_id is None:
+    os.environ.pop("SUPABASE_CI_PROJECT_ID", None)
+else:
+    os.environ["SUPABASE_CI_PROJECT_ID"] = _previous_project_id
+
+parse_uuid_text = _harness["parse_uuid_text"]
+psql = _harness["psql"]
+
+
+class ConcurrencyUuidParsingTests(unittest.TestCase):
+    def test_accepts_single_uuid_from_postgres_single_column_output(self) -> None:
+        value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
+        self.assertEqual(parse_uuid_text(f"\n{value}\n", "resume id"), value)
+
+    def test_rejects_multiline_uuid_budget_and_provider_output_as_one_uuid(self) -> None:
+        value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
+        representative_psql_output = f"{value}\nminute\nusajobs\n"
+        with self.assertRaisesRegex(ValueError, "not exactly one valid UUID"):
+            parse_uuid_text(representative_psql_output, "barrier id")
+        with self.assertRaisesRegex(ValueError, "not exactly one valid UUID"):
+            parse_uuid_text(value + "minute", "barrier id")
+
+    def test_rejects_malformed_uuid_before_building_psql_command(self) -> None:
+        value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
+        with patch("subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "not exactly one valid UUID"):
+                psql("select 1", {"barrier_id": value + "minute"})
+            run.assert_not_called()
+
+    def test_keeps_barrier_uuid_separate_from_budget_and_provider_labels(self) -> None:
+        value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
+        completed = subprocess.CompletedProcess([], 0, "", "")
+        with patch("subprocess.run", return_value=completed) as run:
+            psql("select 1", {
+                "barrier_id": value,
+                "budget_window": "minute",
+                "provider": "usajobs",
+            })
+        command = run.call_args.args[0]
+        self.assertIn(f"barrier_id={value}", command)
+        self.assertIn("budget_window=minute", command)
+        self.assertIn("provider=usajobs", command)
+
+
+if __name__ == "__main__":
+    unittest.main()

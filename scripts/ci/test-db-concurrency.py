@@ -28,7 +28,6 @@ EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
 JOBICY_BARRIER_ID = str(uuid.uuid4())
-USAJOBS_BUDGET_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_LEASE_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRY_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRED_EXTERNAL_ID = f"ci-usajobs-expired-{uuid.uuid4()}"
@@ -40,6 +39,21 @@ REFERENCE_DELETE_BARRIER_ID = str(uuid.uuid4())
 HIMALAYAS_REDACTION_BARRIER_ID = str(uuid.uuid4())
 HIMALAYAS_EXTERNAL_ID = f"ci-himalayas-{uuid.uuid4()}"
 HIMALAYAS_JOB_ID = str(uuid.uuid4())
+UUID_PSQL_VARIABLES = frozenset({
+    "owner_id", "resume_id", "series_id", "library_resume_id", "library_series_id",
+    "reference_resume_id", "reference_series_id", "reference_job_id", "job_id",
+    "himalayas_job_id", "other_resume_id", "barrier_id",
+})
+
+
+def parse_uuid_text(value: str, label: str) -> str:
+    """Accept exactly one UUID, never adjacent psql labels or output columns."""
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a UUID string.")
+    try:
+        return str(uuid.UUID(value.strip()))
+    except (ValueError, AttributeError, TypeError) as error:
+        raise ValueError(f"{label} is not exactly one valid UUID.") from error
 
 
 def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
@@ -67,12 +81,15 @@ def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
     for name, value in (variables or {}).items():
         if not re.fullmatch(r"[a-z_]+", name) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError("Unsafe psql variable rejected.")
+        if name in UUID_PSQL_VARIABLES:
+            value = parse_uuid_text(value, f"psql variable {name}")
         command.extend(["-v", f"{name}={value}"])
     result = subprocess.run(command, input=sql, text=True, capture_output=True, check=False, timeout=20)
     return result.returncode, result.stdout + result.stderr
 
 
 def run_pair(sql: str, variables: dict[str, str], barrier_id: str) -> list[str]:
+    barrier_id = parse_uuid_text(barrier_id, "concurrency barrier id")
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         futures = [
             pool.submit(
@@ -312,10 +329,11 @@ def main() -> int:
             "select id from public.resumes where user_id = :'owner_id' and series_id = :'library_series_id' and version = 3;",
             {"owner_id": OWNER_ID, "library_series_id": LIBRARY_SERIES_ID},
         )
-        if code or not re.fullmatch(r"[0-9a-f-]{36}\s*", newest_resume_id):
+        if code:
             print("Could not identify the latest synthetic résumé version for default-selection testing.")
             print(newest_resume_id[-2000:])
             return code or 1
+        newest_resume_id = parse_uuid_text(newest_resume_id, "latest synthetic résumé version id")
 
         default_sql = """
         set role authenticated;
@@ -564,7 +582,7 @@ def main() -> int:
                 return code
             outputs = run_pair(provider_sql,
                 {"owner_id": OWNER_ID, "budget_window": window, "provider": "usajobs"},
-                USAJOBS_BUDGET_BARRIER_ID + window)
+                str(uuid.uuid4()))
             if marker_count(outputs, f"CI_PROVIDER=reserved:{window}") != 1 or marker_count(
                 outputs, f"CI_PROVIDER=blocked:{window}"
             ) != 1:
