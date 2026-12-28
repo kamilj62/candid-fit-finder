@@ -27,9 +27,10 @@ select pg_temp.check_true(exists (
   where provider = 'usajobs' and not enabled and permission_status = 'review_required'
     and requests_per_minute = 6 and requests_per_day = 200 and requests_per_month = 3000
 ), 'USAJOBS starts disabled behind permission review with bounded configurable budgets');
-select pg_temp.check_true(not (select enabled from public.job_provider_controls where provider = 'adzuna')
-    and (select enabled from public.job_provider_controls where provider = 'jobicy'),
-  'Adzuna remains disabled and Jobicy remains operational');
+select pg_temp.check_true(not (select enabled from public.job_provider_controls where provider = 'adzuna'),
+  'Adzuna remains disabled by migration 012');
+select pg_temp.check_true(exists (select 1 from public.job_provider_controls where provider = 'jobicy'),
+  'Jobicy provider control remains present; activation is environment-specific');
 select pg_temp.check_true((select relrowsecurity from pg_class where oid = 'public.job_provider_query_cache'::regclass)
     and not has_table_privilege('anon', 'public.job_provider_query_cache', 'select')
     and not has_table_privilege('authenticated', 'public.job_provider_query_cache', 'select'),
