@@ -287,7 +287,7 @@ begin
   perform pg_temp.check_true(jsonb_array_length(v_claim) = 0,
     'a concurrent title query cannot reinsert a tombstoned closed provider ID');
   perform pg_temp.check_true(jsonb_array_length(public.record_job_search(v_user, v_resume,
-      jsonb_build_array(jsonb_build_object('source', 'Himalayas', 'externalId', 'synthetic-closed'))) = 0,
+      jsonb_build_array(jsonb_build_object('source', 'Himalayas', 'externalId', 'synthetic-closed')))) = 0,
     'a stale search persistence request cannot recreate tombstoned provider content');
   perform pg_temp.check_true(exists (select 1 from public.applications where id = v_application and status = 'approved'
       and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
