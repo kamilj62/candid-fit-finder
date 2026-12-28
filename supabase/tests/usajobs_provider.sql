@@ -50,10 +50,54 @@ select pg_temp.check_true(not has_function_privilege('anon', 'public.protect_clo
     and exists (select 1 from pg_trigger where tgrelid = 'public.applications'::regclass
       and tgname = 'applications_open_usajobs_only' and not tgisinternal),
   'closed-announcement application guard is installed and not directly executable by app roles');
+with protected_functions(oid) as (
+  values
+    ('public.claim_job_provider_snapshot(uuid,text,text)'::regprocedure::oid),
+    ('public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])'::regprocedure::oid),
+    ('public.release_job_provider_snapshot(uuid,text,text,uuid,text[])'::regprocedure::oid),
+    ('public.reserve_job_provider_request(uuid,text)'::regprocedure::oid),
+    ('public.set_job_provider_cooldown(uuid,text,integer)'::regprocedure::oid),
+    ('public.record_job_search(uuid,uuid,jsonb)'::regprocedure::oid)
+)
+select pg_temp.check_true(
+  (select bool_and(has_function_privilege('service_role', oid, 'execute')) from protected_functions)
+  and (select bool_and(
+    not has_function_privilege('anon', oid, 'execute')
+    and not has_function_privilege('authenticated', oid, 'execute')
+    and not has_function_privilege('authenticator', oid, 'execute')
+  ) from protected_functions)
+  and not exists (
+    select 1 from protected_functions f join pg_proc p on p.oid = f.oid
+      cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) as acl
+    where acl.grantee = 0 and acl.privilege_type = 'EXECUTE'
+  ),
+  'snapshot, budget, cooldown, and persistence RPCs have no PUBLIC grant and are executable only by service_role');
+with protected_tables(oid) as (
+  values
+    ('public.job_provider_query_cache'::regclass::oid),
+    ('public.job_provider_controls'::regclass::oid),
+    ('public.job_provider_request_budget'::regclass::oid)
+)
+select pg_temp.check_true(
+  (select bool_and(
+    not has_table_privilege('anon', oid, 'select') and not has_table_privilege('anon', oid, 'insert')
+    and not has_table_privilege('anon', oid, 'update') and not has_table_privilege('anon', oid, 'delete')
+    and not has_table_privilege('authenticated', oid, 'select') and not has_table_privilege('authenticated', oid, 'insert')
+    and not has_table_privilege('authenticated', oid, 'update') and not has_table_privilege('authenticated', oid, 'delete')
+    and not has_table_privilege('authenticator', oid, 'select') and not has_table_privilege('authenticator', oid, 'insert')
+    and not has_table_privilege('authenticator', oid, 'update') and not has_table_privilege('authenticator', oid, 'delete')
+  ) from protected_tables)
+  and not exists (
+    select 1 from protected_tables t join pg_class c on c.oid = t.oid
+      cross join lateral aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) as acl
+    where acl.grantee = 0 and acl.privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+  ),
+  'shared cache and budget tables expose no PUBLIC, anon, authenticated, or authenticator table privileges');
 
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000013', 'usajobs-owner@example.test');
 set local role service_role;
-select pg_temp.expect_error($q$select public.claim_job_provider_snapshot('00000000-0000-0000-0000-000000000013','usajobs',repeat('0',64))$q$, '42501');
+select pg_temp.check_true(current_user = 'service_role', 'USAJOBS RPC test session runs as service_role');
+select pg_temp.expect_error($q$select public.claim_job_provider_snapshot(null::uuid,'usajobs',repeat('0',64))$q$, '42501');
 
 do $$
 declare
@@ -65,6 +109,7 @@ declare
   v_job_id uuid;
   v_resume_id uuid;
   v_application_id uuid;
+  v_budget jsonb;
   v_expires timestamptz := clock_timestamp() + interval '7 days';
 begin
   v_claim := public.claim_job_provider_snapshot(v_owner, 'usajobs', repeat('1', 64));
@@ -77,6 +122,9 @@ begin
     'server configuration cannot bypass the permission review gate');
 
   update public.job_provider_controls set permission_status = 'verified' where provider = 'usajobs';
+  v_budget := public.reserve_job_provider_request(v_owner, 'usajobs');
+  perform pg_temp.check_true((v_budget->>'allowed')::boolean,
+    'service_role can reserve an authorized USAJOBS request');
   v_claim := public.claim_job_provider_snapshot(v_owner, 'usajobs', repeat('1', 64));
   perform pg_temp.check_true((v_claim->>'allowed')::boolean and v_claim->>'action' = 'refresh',
     'first eligible search receives a shared refresh lease');
@@ -125,6 +173,11 @@ begin
   v_claim := public.claim_job_provider_snapshot(v_owner, 'usajobs', repeat('1', 64));
   perform pg_temp.check_true(v_claim->>'action' = 'fresh' and jsonb_array_length(v_claim->'records') = 1,
     'fresh cache reuse contains no expired announcement');
+
+  v_claim := public.claim_job_provider_snapshot(v_owner, 'usajobs', repeat('2', 64));
+  perform pg_temp.check_true(v_claim->>'action' = 'refresh',
+    'service_role can claim a distinct USAJOBS snapshot for a failed refresh');
+  perform public.release_job_provider_snapshot(v_owner, 'usajobs', repeat('2', 64), (v_claim->>'lease_id')::uuid);
 
   v_saved := public.record_job_search(v_owner, null, jsonb_build_array(jsonb_build_object(
     'source', 'USAJOBS', 'externalId', 'synthetic-announcement-13', 'title', 'Synthetic Federal Engineer',
