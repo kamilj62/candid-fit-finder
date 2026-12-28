@@ -110,6 +110,7 @@ const result: AgentResult = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   invoke.mockResolvedValue({
     data: {
       state: { status: "completed" },
@@ -125,7 +126,7 @@ beforeEach(() => {
 });
 
 it("starts a run with candidate profile preferences and a selected original résumé", async () => {
-  render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+  render(<AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
   expect(screen.getByText(/Selected original: Engineering · v1 · Software Engineer/)).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Add target job title" }), { target: { value: "Applied AI Engineer" } });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -146,6 +147,24 @@ it("starts a run with candidate profile preferences and a selected original rés
   expect(screen.getByText(/Per-run cap: 1 search, 20 jobs, 4 assessments, 3 drafts, 8 tool calls, and 90 seconds/)).toBeInTheDocument();
 });
 
+it("restores the authenticated user's agent search preferences after remount without storing résumé text", () => {
+  const first = render(<AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText("Location"), { target: { value: "Pasadena, CA" } });
+  fireEvent.change(screen.getByRole("combobox", { name: /Nearby search radius/ }), { target: { value: "10" } });
+  fireEvent.change(screen.getByLabelText("Seniority"), { target: { value: "entry" } });
+  fireEvent.change(screen.getByLabelText("Résumé selection"), { target: { value: "automatic" } });
+  fireEvent.change(screen.getByLabelText("Search area"), { target: { value: "remote" } });
+  first.unmount();
+
+  render(<AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+  expect(screen.getByLabelText("Location")).toHaveValue("Pasadena, CA");
+  expect(screen.getByRole("combobox", { name: /Nearby search radius/ })).toHaveValue("10");
+  expect(screen.getByLabelText("Seniority")).toHaveValue("entry");
+  expect(screen.getByRole("combobox", { name: /Résumé selection/ })).toHaveValue("automatic");
+  expect(screen.getByLabelText("Search area")).toHaveValue("remote");
+  expect(localStorage.getItem("candid-fit-finder:search-preferences:v1:owner-id")).not.toContain(resume.resume_text);
+});
+
 it("shows historical per-job résumé comparisons and keeps the saved draft bound to its source version", async () => {
   const onResumeSelection = vi.fn().mockResolvedValue(undefined);
   const historical: AgentResult = {
@@ -158,7 +177,10 @@ it("shows historical per-job résumé comparisons and keeps the saved draft boun
   render(<MemoryRouter><AgentHistory results={[historical]} applications={[]} resumeOptions={[resume, {
     ...resume, id: "other-resume", label: "AI/ML", category: "AI/ML Engineer", resume_text: "Synthetic machine learning résumé",
   }]} onResumeSelection={onResumeSelection} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(document.body.textContent).toContain("Recommended résumé · Engineering · v1");
+  expect(document.body.textContent).toContain("Selected for preparation · Engineering · v1");
   fireEvent.click(screen.getByText(/Résumé comparison/));
+  expect(screen.getByRole("status")).toHaveTextContent("Selected for preparation");
   fireEvent.click(screen.getByRole("button", { name: "Use for future preparation" }));
   await waitFor(() => expect(onResumeSelection).toHaveBeenCalledWith("job-id", "other-resume"));
   expect(screen.getByText(/Draft prepared with the résumé version selected for this job/)).toBeInTheDocument();
@@ -170,7 +192,7 @@ it("uses the server retry-after value when the quota is reached", async () => {
     quota: { perMinute: 1, remainingMinute: 0, perDay: 5, remainingDay: 0, observedAt: "2026-12-26T12:00:00Z" },
   }), { status: 429, headers: { "Retry-After": "47", "Content-Type": "application/json" } });
   invoke.mockResolvedValue({ data: null, error: { context: response, message: "FunctionsHttpError" } });
-  render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
+  render(<AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
 
@@ -183,7 +205,7 @@ it("uses the server retry-after value when the quota is reached", async () => {
 it("refreshes history after an ambiguous failed agent response", async () => {
   const onComplete = vi.fn().mockResolvedValue(undefined);
   invoke.mockResolvedValue({ data: null, error: new Error("Network interrupted") });
-  render(<AgentRunForm profile={profile} resumes={[resume]} onComplete={onComplete} />);
+  render(<AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={onComplete} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
 

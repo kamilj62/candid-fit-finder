@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, CircleHelp, CircleAlert, X } from "lucide-react";
 import { EstimatedFitIndicator, type FitRecommendation } from "@/components/EstimatedFitIndicator";
@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { isRecord } from "@/lib/function-responses";
 import { invokeMessage, messageFor, resumeLabel, type AgentResult, useRefreshWorkspace } from "./data";
+import { defaultSearchPreferences, loadSearchPreferences, saveSearchPreferences } from "./search-preferences";
 import { EmptyState, Field, Panel, selectClass } from "./presentation";
 
 type Profile = Tables<"candidate_profiles">;
@@ -66,23 +67,33 @@ const resultStatus: Record<string, string> = {
   awaiting_approval: "Drafts ready for your review",
 };
 
-export function AgentRunForm({ profile, resumes, onComplete }: {
+export function AgentRunForm({ profile, resumes, userId, onComplete }: {
   profile: Profile | null | undefined;
   resumes: Resume[];
+  userId: string;
   onComplete: () => void;
 }) {
   const { toast } = useToast();
-  const [titles, setTitles] = useState(profile?.preferred_titles.join(", ") ?? "");
+  const fallback = defaultSearchPreferences(profile ?? null, resumes);
+  const [initial] = useState(() => loadSearchPreferences(userId, resumes, fallback));
+  const [titles, setTitles] = useState(initial.targetTitles.join(", "));
   const [titleDraft, setTitleDraft] = useState("");
-  const [location, setLocation] = useState(profile?.preferred_location ?? "");
-  const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(25);
-  const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(profile?.search_mode ?? "both");
-  const [seniority, setSeniority] = useState(profile?.experience_level ?? "");
-  const [resumeId, setResumeId] = useState(resumes.find((resume) => resume.is_default)?.id ?? resumes[0]?.id ?? "");
-  const [resumeSelectionMode, setResumeSelectionMode] = useState<"manual" | "automatic">("manual");
+  const [location, setLocation] = useState(initial.location);
+  const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(initial.radiusMiles);
+  const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(initial.searchMode);
+  const [seniority, setSeniority] = useState<Profile["experience_level"] | "">(initial.experienceLevel ?? "");
+  const [resumeId, setResumeId] = useState(initial.resumeId);
+  const [resumeSelectionMode, setResumeSelectionMode] = useState<"manual" | "automatic">(initial.resumeSelectionMode);
   const [busy, setBusy] = useState(false);
   const [quota, setQuota] = useState<QuotaSnapshot | null>(null);
   const titleTags = titles.split(",").map((title) => title.trim()).filter(Boolean);
+
+  useEffect(() => {
+    saveSearchPreferences(userId, {
+      searchMode, location, radiusMiles, targetTitles: titles.split(",").map((title) => title.trim()).filter(Boolean).slice(0, 3),
+      experienceLevel: seniority || null, resumeSelectionMode, resumeId,
+    }, resumes);
+  }, [userId, searchMode, location, radiusMiles, titles, seniority, resumeSelectionMode, resumeId, resumes]);
 
   function addTitles() {
     const additions = titleDraft.split(",").map((title) => title.trim()).filter(Boolean);
@@ -293,22 +304,36 @@ function ResultJobCard({ result, job, application, resumeOptions, onResumeSelect
     ? job.resume_scores.flatMap((item) => isRecord(item) && typeof item.resumeId === "string" &&
       typeof item.resumeLabel === "string" && typeof item.fitScore === "number" && Number.isFinite(item.fitScore) ? [item] : [])
     : [];
+  const orderedResumeScores = [...resumeScores].sort((left, right) =>
+    Number(right.fitScore) - Number(left.fitScore) || Number(right.resumeId === job.recommended_resume_id) - Number(left.resumeId === job.recommended_resume_id));
+  const recommendedResume = orderedResumeScores.find((score) => score.resumeId === job.recommended_resume_id);
+  const selectedForPreparationId = job.currentResumeOverrideId ?? job.currentResumeId ?? job.recommended_resume_id ?? job.resume_id;
+  const selectedResumeFromOptions = resumeOptions.find((resume) => resume.id === selectedForPreparationId);
+  const selectedResumeScoreLabel = orderedResumeScores.find((score) => score.resumeId === selectedForPreparationId)?.resumeLabel;
+  const selectedForPreparationLabel = typeof selectedResumeScoreLabel === "string" ? selectedResumeScoreLabel
+    : selectedResumeFromOptions ? resumeLabel(selectedResumeFromOptions) : "Selected active résumé";
   return (
     <li className="border-b border-border py-3 first:pt-0 last:border-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h4 className="font-medium">{listing.title} · {listing.company}</h4>
           <p className="text-sm text-muted-foreground">{listing.location}</p>
+          {!!recommendedResume && <p className="mt-1 break-words text-xs text-primary"><span className="font-semibold">Recommended résumé · </span>{String(recommendedResume.resumeLabel)}</p>}
+          {selectedForPreparationId && <p className="mt-0.5 break-words text-xs text-slate-600"><span className="font-semibold">Selected for preparation · </span>{selectedForPreparationLabel}</p>}
         </div>
         <div className="flex items-center gap-2"><EstimatedFitIndicator score={job.fit_score} recommendation={toFitRecommendation(job.recommendation)} className="size-10" /><span className="text-right text-xs text-muted-foreground"><span className="block font-medium text-foreground">{eligibilityAssessment && typeof eligibilityAssessment.status === "string" ? "Eligibility-adjusted fit" : "Stored fit · eligibility not assessed"} · {job.fit_score}/100</span>{recommendationLabel[toFitRecommendation(job.recommendation)]}</span></div>
       </div>
       <details className="mt-2 text-xs text-muted-foreground"><summary className="min-h-9 cursor-pointer py-2 font-medium text-primary">Score and eligibility details</summary>{eligibilityAssessment && typeof eligibilityAssessment.status === "string" && <p>Original matching score · {job.original_fit_score}/100</p>}<p>Recommendation · {job.recommendation === "apply" ? "Apply" : job.recommendation === "skip" ? "Skip" : "Review"}</p><p>Mandatory eligibility · {eligibilityAssessment && typeof eligibilityAssessment.status === "string" ? eligibilityAssessment.status : "not assessed"}</p>{eligibilityPenalties.map((item, index) => <p key={`${item.requirement}-${index}`}>−{item.points} points · {item.requirement} is unconfirmed</p>)}</details>
       {!!resumeScores.length && <details className="mt-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-sm">
         <summary className="min-h-9 cursor-pointer font-semibold text-primary">Résumé comparison · recommended version used for this draft</summary>
-        <div className="mt-2 space-y-2">{resumeScores.map((score) => <div key={String(score.resumeId)} className="rounded-md border border-blue-100 bg-white p-2">
+        <div className="mt-2 space-y-2">{orderedResumeScores.map((score) => <div key={String(score.resumeId)} className="rounded-md border border-blue-100 bg-white p-2">
           <p className="font-medium">{String(score.resumeLabel)} · {String(score.fitScore)}/100{score.resumeId === job.resume_id ? " · used for this run" : ""}</p>
           <p className="text-xs text-muted-foreground">{score.recommendation === "apply" ? "Apply" : score.recommendation === "skip" ? "Skip" : "Review"} recommendation. Switching a résumé for future preparation does not rewrite this saved draft.</p>
-          {score.resumeId !== job.currentResumeId && resumeOptions.some((resume) => resume.id === score.resumeId && !resume.archived_at && !resume.deletion_pending_at) && <Button type="button" size="sm" variant="outline" className="mt-2" disabled={selectionBusy} onClick={async () => { setSelectionBusy(true); try { await onResumeSelection(job.job_id, String(score.resumeId)); } finally { setSelectionBusy(false); } }}>Use for future preparation</Button>}
+          <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-medium">
+            {score.resumeId === job.recommended_resume_id && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-primary">Recommended</span>}
+            {score.resumeId === selectedForPreparationId && <span role="status" className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">Selected for preparation</span>}
+          </div>
+          {score.resumeId !== selectedForPreparationId && resumeOptions.some((resume) => resume.id === score.resumeId && !resume.archived_at && !resume.deletion_pending_at) && <Button type="button" size="sm" variant="outline" className="mt-2" disabled={selectionBusy} onClick={async () => { setSelectionBusy(true); try { await onResumeSelection(job.job_id, String(score.resumeId)); } finally { setSelectionBusy(false); } }}>Use for future preparation</Button>}
           {job.currentResumeOverrideId === score.resumeId && <Button type="button" size="sm" variant="ghost" className="ml-2 mt-2" disabled={selectionBusy} onClick={async () => { setSelectionBusy(true); try { await onResumeSelection(job.job_id, null); } finally { setSelectionBusy(false); } }}>Restore recommended</Button>}
         </div>)}</div>
       </details>}

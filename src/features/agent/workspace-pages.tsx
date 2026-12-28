@@ -83,6 +83,7 @@ export function Dashboard() {
 }
 
 export function AgentWorkspace() {
+  const user = useAccount();
   const profile = useProfile();
   const resumes = useResumes();
   const applications = useApplications();
@@ -103,7 +104,7 @@ export function AgentWorkspace() {
       </div>
       <section className="space-y-5">
         <LoadState loading={profile.isPending || resumes.isPending} error={profile.error || resumes.error} />
-        {profile.data !== undefined && resumes.data && <AgentRunForm key={profile.data?.updated_at ?? "new"} profile={profile.data} resumes={resumes.data} onComplete={refresh} />}
+        {profile.data !== undefined && resumes.data && <AgentRunForm key={user.id} userId={user.id} profile={profile.data} resumes={resumes.data} onComplete={refresh} />}
       </section>
       <section className="mt-6 space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import JobCard, { type Job } from "@/components/JobCard";
 import type { Tables } from "@/integrations/supabase/types";
@@ -59,6 +59,48 @@ describe("JobCard recommendation labels", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use this résumé for application preparation" }));
     await vi.waitFor(() => expect(onResumeSelection).toHaveBeenCalledWith(expect.objectContaining({ id: "job-match" }), "resume-swe"));
     expect(screen.getByText(/Existing approved materials are unchanged/)).toBeInTheDocument();
+  });
+
+  it("shows the recommended résumé on the collapsed card and distinguishes a preparation override", () => {
+    render(<JobCard job={{ ...job, resumeSelectionMode: "automatic", recommendedResumeId: "resume-recommended", resumeOverrideId: "resume-selected",
+      resumeId: "resume-selected", resumeScores: [
+        { resumeId: "resume-recommended", resumeLabel: "AI/ML · v2 · AI/ML Engineer", resumeCategory: "AI/ML Engineer", fitScore: 86, originalFitScore: 86, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "apply", reasons: [], gaps: [], uncertainties: [] },
+      ] }} rank={1} resumeOptions={[{ id: "resume-selected", label: "Software", category: "Software Engineer", version: 1, resume_text: "Private résumé", is_default: true, archived_at: null, deletion_pending_at: null }] as Tables<"resumes">[]} />);
+    expect(screen.getByText("AI/ML · v2 · AI/ML Engineer")).toBeInTheDocument();
+    expect(document.body.textContent).toContain("Selected for preparation · Software");
+    expect(screen.getByText("Software")).toBeInTheDocument();
+  });
+
+  it("sorts résumé comparisons by adjusted fit, puts the recommendation first on ties, and marks the selected version", () => {
+    render(<JobCard job={{ ...job, id: "job-match", resumeSelectionMode: "automatic", recommendedResumeId: "resume-recommended", resumeOverrideId: "resume-tied",
+      resumeId: "resume-tied", resumeScores: [
+        { resumeId: "resume-tied", resumeLabel: "Tied default", resumeCategory: "Software", isDefault: true, fitScore: 80, originalFitScore: 80, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "apply", reasons: [], gaps: [], uncertainties: [] },
+        { resumeId: "resume-low", resumeLabel: "Lower score", resumeCategory: "Other", fitScore: 65, originalFitScore: 65, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "maybe", reasons: [], gaps: [], uncertainties: [] },
+        { resumeId: "resume-recommended", resumeLabel: "Recommended résumé", resumeCategory: "AI/ML", fitScore: 80, originalFitScore: 90, eligibilityPenalty: 10, eligibilityPenalties: [{ requirement: "Eligibility", points: 10 }], recommendation: "maybe", reasons: [], gaps: [], uncertainties: [] },
+      ] }} rank={1} onResumeSelection={vi.fn()} resumeOptions={[
+        { id: "resume-tied", label: "Tied default", category: "Software", version: 1, resume_text: "Private", is_default: true, archived_at: null, deletion_pending_at: null },
+        { id: "resume-low", label: "Lower score", category: "Other", version: 1, resume_text: "Private", is_default: false, archived_at: null, deletion_pending_at: null },
+        { id: "resume-recommended", label: "Recommended", category: "AI/ML", version: 1, resume_text: "Private", is_default: false, archived_at: null, deletion_pending_at: null },
+      ] as Tables<"resumes">[]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    const selectionPanel = screen.getByLabelText("Résumé selection for this job");
+    const matchingQualifications = screen.getByText("Matching qualifications");
+    expect(selectionPanel.compareDocumentPosition(matchingQualifications) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByText("Compare résumé scores"));
+    const orderedLabels = [
+      within(selectionPanel).getAllByText("Recommended résumé").at(-1)!,
+      within(selectionPanel).getAllByText("Tied default").at(-1)!,
+      within(selectionPanel).getByText("Lower score"),
+    ];
+    expect(orderedLabels[0].compareDocumentPosition(orderedLabels[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(orderedLabels[1].compareDocumentPosition(orderedLabels[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const selectedStatus = screen.getByRole("status");
+    expect(selectedStatus).toHaveTextContent("Selected for preparation");
+    const selectedCard = selectedStatus.closest(".rounded-lg");
+    expect(selectedCard).not.toBeNull();
+    expect(within(selectedCard as HTMLElement).queryByRole("button", { name: "Use this résumé for application preparation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore recommended résumé" })).toBeInTheDocument();
+    expect(screen.getAllByText(/heuristic, not a hiring probability/)).toHaveLength(1);
   });
 
   it("keeps the comparison open and explains when a résumé override could not be saved", async () => {

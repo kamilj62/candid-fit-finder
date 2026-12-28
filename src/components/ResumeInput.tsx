@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { Tables } from "@/integrations/supabase/types";
 import { resumeLabel } from "@/features/agent/data";
+import { defaultSearchPreferences, loadSearchPreferences, saveSearchPreferences } from "@/features/agent/search-preferences";
 import { Field, selectClass } from "@/features/agent/presentation";
 
 type Profile = Tables<"candidate_profiles">;
@@ -19,25 +20,34 @@ export interface SearchOptions {
   seniority: Profile["experience_level"];
 }
 
-export default function ResumeInput({ onSubmit, isLoading, profile, resumes }: {
+export default function ResumeInput({ onSubmit, isLoading, profile, resumes, userId }: {
   onSubmit: (options: SearchOptions) => void;
   isLoading: boolean;
   profile: Profile | null;
   resumes: Tables<"resumes">[];
+  userId: string;
 }) {
-  const [resumeId, setResumeId] = useState(() => resumes.find((item) => item.is_default && item.resume_text.trim())?.id ?? "");
-  const [resumeSelectionMode, setResumeSelectionMode] = useState<"manual" | "automatic">("manual");
+  const [initial] = useState(() => loadSearchPreferences(userId, resumes, defaultSearchPreferences(profile, resumes)));
+  const [resumeId, setResumeId] = useState(initial.resumeId);
+  const [resumeSelectionMode, setResumeSelectionMode] = useState(initial.resumeSelectionMode);
   const [paste, setPaste] = useState("");
-  const [location, setLocation] = useState(profile?.preferred_location ?? "");
-  const [titles, setTitles] = useState(profile?.preferred_titles.join(", ") ?? "");
-  const [seniority, setSeniority] = useState<Profile["experience_level"]>(profile?.experience_level ?? null);
-  const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(profile?.search_mode ?? "both");
-  const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(25);
+  const [location, setLocation] = useState(initial.location);
+  const [titles, setTitles] = useState(initial.targetTitles.join(", "));
+  const [seniority, setSeniority] = useState<Profile["experience_level"]>(initial.experienceLevel);
+  const [searchMode, setSearchMode] = useState<Profile["search_mode"]>(initial.searchMode);
+  const [radiusMiles, setRadiusMiles] = useState<10 | 25 | 50>(initial.radiusMiles);
 
   const originals = resumes.filter((item) => item.resume_text.trim());
   useEffect(() => {
     if (!originals.some((item) => item.id === resumeId)) setResumeId(originals.find((item) => item.is_default)?.id ?? originals[0]?.id ?? "");
   }, [resumeId, originals]);
+  useEffect(() => {
+    saveSearchPreferences(userId, {
+      searchMode, location, radiusMiles,
+      targetTitles: titles.split(",").map((title) => title.trim()).filter(Boolean).slice(0, 3),
+      experienceLevel: seniority, resumeSelectionMode, resumeId,
+    }, resumes);
+  }, [userId, searchMode, location, radiusMiles, titles, seniority, resumeSelectionMode, resumeId, resumes]);
   const selectedResume = originals.find((item) => item.id === resumeId);
   const resumeText = selectedResume?.resume_text ?? paste.trim();
   const missingLocation = searchMode === "nearby" && !location.trim();

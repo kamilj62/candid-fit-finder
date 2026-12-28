@@ -6,7 +6,7 @@ import JobCard, { type Job } from "@/components/JobCard";
 import ManualJobAssessment, { type ManualAssessmentInput } from "@/components/ManualJobAssessment";
 import { useToast } from "@/hooks/use-toast";
 import { isJobSearchResponse, isRecord } from "@/lib/function-responses";
-import { invokeMessage, useProfile, useRefreshWorkspace, useResumes } from "@/features/agent/data";
+import { invokeMessage, useAccount, useProfile, useRefreshWorkspace, useResumes } from "@/features/agent/data";
 import { EmptyState, LoadState, PageHeading } from "@/features/agent/presentation";
 import { JobActions } from "@/features/agent/job-actions";
 
@@ -19,6 +19,7 @@ export default function FindJobs() {
   const [partialMessage, setPartialMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const { toast } = useToast();
+  const user = useAccount();
   const profile = useProfile();
   const resumes = useResumes();
   const refresh = useRefreshWorkspace();
@@ -58,7 +59,7 @@ export default function FindJobs() {
       } else if (isRecord(meta) && isRecord(meta.location) && typeof meta.location.unknownDistanceResults === "number" && meta.location.unknownDistanceResults > 0) {
         setPartialMessage(`${meta.location.unknownDistanceResults} nearby result(s) have no precise coordinates. Their distance is marked unknown; check each listing location before relying on your selected radius. Straight-line distance is not a driving or transit estimate.`);
       }
-      setQuery({ resumeText: selectedResumeText, resumeId: selectedResumeId });
+      setQuery({ resumeText: selectedResumeText, resumeId: selectedResumeId, resumeSelectionMode: body.resumeSelectionMode === "automatic" ? "automatic" : "manual" });
       setJobs(data.jobs);
       setNotRecommendedJobs(data.notRecommendedJobs ?? []);
       setExcludedJobs(data.excludedJobs ?? []);
@@ -99,7 +100,7 @@ export default function FindJobs() {
       <LoadState loading={profile.isPending || resumes.isPending} error={profile.error || resumes.error} />
       {!(profile.isPending || resumes.isPending) && (
         <>
-        <ResumeInput profile={profile.data ?? null} resumes={resumes.data ?? []} onSubmit={search} isLoading={loading} />
+        <ResumeInput key={user.id} userId={user.id} profile={profile.data ?? null} resumes={resumes.data ?? []} onSubmit={search} isLoading={loading} />
         <ManualJobAssessment profile={profile.data ?? null} resumes={resumes.data ?? []} isLoading={loading} onSubmit={assessManual} />
         </>
       )}
