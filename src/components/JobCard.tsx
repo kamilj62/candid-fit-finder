@@ -18,6 +18,9 @@ export interface Job {
   externalId?: string;
   workplace?: string;
   locationDistanceStatus?: "verified" | "unknown";
+  nearestDutyStation?: string;
+  nearestDutyStationMiles?: number;
+  dutyStations?: Array<{ name?: string; coordinates?: { latitude: number; longitude: number } }>;
   status?: "discovered" | "saved" | "dismissed";
   uncertainties?: string[];
   descriptionIncomplete?: boolean;
@@ -28,10 +31,12 @@ export interface Job {
   applicationUrl?: string | null;
   salaryCurrency?: string | null;
   salaryPeriod?: string | null;
+  salaryRanges?: Array<{ minimum: number | null; maximum: number | null; currency: string | null; period: string | null }>;
   expiresAt?: string | null;
   seniority?: string | null;
   employmentType?: string | null;
   geographicEligibility?: string | null;
+  providerMetadata?: Record<string, unknown>;
   requiredSkills?: string[];
   preferredSkills?: string[];
   bonusSkills?: string[];
@@ -118,6 +123,7 @@ const getJobLink = (job: Job) => {
 const getJobLinkLabel = (url: string, source?: string) => {
   if (!url) return "Link unavailable";
   if (source?.toLowerCase() === "himalayas") return "Apply via Himalayas";
+  if (source?.toLowerCase() === "usajobs") return "Apply via USAJOBS";
 
   try {
     const hostname = new URL(url).hostname.toLowerCase();
@@ -151,6 +157,9 @@ const JobCard = ({
   const jobLink = getJobLink(job);
   const linkLabel = getJobLinkLabel(jobLink, job.source ?? job.sourceAttribution);
   const salaryText = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency ?? "USD", job.salaryPeriod);
+  const salaryRangeTexts = job.salaryRanges?.map((range) => formatSalary(range.minimum, range.maximum, range.currency ?? "USD", range.period))
+    .filter((value) => value !== "N/A") ?? [];
+  const federal = job.providerMetadata?.provider === "usajobs" ? job.providerMetadata : null;
   const safeSourceUrl = (() => {
     try {
       if (!job.sourceUrl) return null;
@@ -195,7 +204,7 @@ const JobCard = ({
               <MapPin className="h-3 w-3" />
               {job.location}
             </span>
-            {job.locationDistanceStatus === "verified" && <span>Within radius of the selected community reference point · straight-line</span>}
+            {job.locationDistanceStatus === "verified" && <span>Nearest verified duty station{job.nearestDutyStation ? ` · ${job.nearestDutyStation}` : ""}{job.nearestDutyStationMiles !== undefined ? ` · ${job.nearestDutyStationMiles} mi straight-line distance` : ""} · not a commute estimate</span>}
             {job.locationDistanceStatus === "unknown" && <span className="font-medium text-amber-800">Distance unknown · verify listing location</span>}
             {job.workplace && job.workplace !== "unknown" && (
               <span className="capitalize">{job.workplace === "onsite" ? "On-site" : job.workplace}</span>
@@ -203,16 +212,27 @@ const JobCard = ({
             {job.seniority && <span>{job.seniority}</span>}
             {job.employmentType && <span>{job.employmentType}</span>}
             {job.geographicEligibility && <span>Geographic restriction · {job.geographicEligibility}</span>}
+            {job.providerMetadata?.provider === "usajobs" && typeof job.providerMetadata.workplaceArrangement === "string" && job.providerMetadata.workplaceArrangement === "telework" && <span>Telework eligible · onsite schedule not inferred</span>}
+            {job.providerMetadata?.provider === "usajobs" && job.providerMetadata.workplaceMetadataConflict === true && <span className="font-medium text-amber-800">USAJOBS workplace fields conflict · confirm the current arrangement on the announcement</span>}
             {job.workplaceAssessment?.conflict && <span className="font-medium text-amber-800">Workplace conflict · remote eligibility unverified</span>}
             {job.workplaceAssessment?.nearbyEligibility === "verified" && <span>Nearby eligibility · distance verified</span>}
 
             <span className="flex items-center gap-1">
               <DollarSign className="h-3 w-3" />
-              {salaryText}
+              {salaryRangeTexts.length ? salaryRangeTexts.join("; ") : salaryText}
             </span>
 
             <span className="font-medium text-foreground">Estimated fit · {getFitLabel(job.fitScore)}</span>
             {job.sourceAttribution && (safeSourceUrl ? <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline-offset-2 hover:underline">Source · {job.sourceAttribution}</a> : <span>Source · {job.sourceAttribution}</span>)}
+            {job.sourceAttribution === "USAJOBS" && <span>Candidate Fit Finder is not affiliated with or endorsed by OPM.</span>}
+            {federal && typeof federal.whoMayApply === "string" && federal.whoMayApply && <span>Applicant scope · {federal.whoMayApply}</span>}
+            {federal && typeof federal.payPlan === "string" && federal.payPlan && <span>Pay plan · {federal.payPlan}</span>}
+            {federal && Array.isArray(federal.jobGrades) && federal.jobGrades.length > 0 && <span>Published grades · {federal.jobGrades.filter((grade): grade is string => typeof grade === "string").join(", ")} (not mapped to seniority)</span>}
+            {federal && (typeof federal.lowGrade === "string" || typeof federal.highGrade === "string") && <span>Federal grade · {String(federal.lowGrade ?? "")}{federal.highGrade && federal.highGrade !== federal.lowGrade ? `–${String(federal.highGrade)}` : ""} (not mapped to seniority)</span>}
+            {federal && typeof federal.securityClearance === "string" && federal.securityClearance && <span>Clearance · {federal.securityClearance}</span>}
+            {federal && Array.isArray(federal.hiringPaths) && federal.hiringPaths.length > 0 && <span>Hiring paths · {federal.hiringPaths.filter((item): item is string => typeof item === "string").join(", ")}</span>}
+            {federal && Array.isArray(federal.remoteStateRestrictions) && federal.remoteStateRestrictions.length > 0 && <span>Remote work restricted to · {federal.remoteStateRestrictions.filter((item): item is string => typeof item === "string").join(", ")}</span>}
+            {federal?.remoteStateRestrictionDetected === true && (!Array.isArray(federal.remoteStateRestrictions) || federal.remoteStateRestrictions.length === 0) && <span className="font-medium text-amber-800">Remote state restriction · verify eligible states in the announcement</span>}
           </div>
         </div>
 
@@ -228,6 +248,10 @@ const JobCard = ({
               {job.description}
             </p>
           )}
+          {!!job.dutyStations?.length && <div className="text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">All announced duty stations · </span>
+            {job.dutyStations.map((station) => station.name).filter(Boolean).join("; ")}
+          </div>}
           {job.descriptionCompleteness !== "full" && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
             {job.descriptionCompleteness === "excerpt" ? "This provider supplied an excerpt, so requirements may be missing." : "The completeness of this description is unknown. Requirements not shown cannot be assumed satisfied."}
           </p>}

@@ -64,6 +64,9 @@ it("saves and reloads confirmed eligibility fields from the profile", async () =
   fireEvent.change(screen.getByLabelText("Years (enter 0 if none; leave unknown if you’re unsure)"), { target: { value: "2.5" } });
   fireEvent.change(screen.getByRole("combobox", { name: "How many years of relevant professional experience do you have?" }), { target: { value: "confirmed" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Have you listed all your completed college or university degrees?" }));
+  fireEvent.click(screen.getByText("Federal hiring details (optional)"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Citizenship or work eligibility for federal roles" }), { target: { value: "us_citizen" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Current security clearance (if you choose to provide it)" }), { target: { value: "secret" } });
   fireEvent.submit(first.container.querySelector("form")!);
 
   await waitFor(() => expect(profileState.save).toHaveBeenCalledTimes(1));
@@ -72,6 +75,7 @@ it("saves and reloads confirmed eligibility fields from the profile", async () =
     current_enrollment: { status: "confirmed", degree_level: "doctoral", field_of_study: "Economics" },
     recent_graduate: { status: "confirmed", degree_level: "masters", field_of_study: "", graduation_date: "2025-06-01" },
     professional_experience_years: { status: "confirmed", years: 2.5 },
+    federal: { citizenship: "us_citizen", veteran: "unknown", federal_employment: "unknown", clearance: "secret" },
   });
 
   first.unmount();
@@ -84,6 +88,9 @@ it("saves and reloads confirmed eligibility fields from the profile", async () =
   expect(screen.getByRole("combobox", { name: "How many years of relevant professional experience do you have?" })).toHaveValue("confirmed");
   expect(screen.getByLabelText("Years (enter 0 if none; leave unknown if you’re unsure)")).toHaveValue(2.5);
   expect(screen.getByRole("checkbox", { name: "Have you listed all your completed college or university degrees?" })).toBeChecked();
+  fireEvent.click(screen.getByText("Federal hiring details (optional)"));
+  expect(screen.getByRole("combobox", { name: "Citizenship or work eligibility for federal roles" })).toHaveValue("us_citizen");
+  expect(screen.getByRole("combobox", { name: "Current security clearance (if you choose to provide it)" })).toHaveValue("secret");
 });
 
 function legacyDuplicateProfile() {

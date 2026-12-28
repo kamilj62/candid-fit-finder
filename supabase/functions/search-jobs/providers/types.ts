@@ -1,4 +1,4 @@
-export type JobProviderId = "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby";
+export type JobProviderId = "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs";
 export type DescriptionCompleteness = "full" | "excerpt" | "unknown";
 
 export interface NormalizedJobRecord {
@@ -10,6 +10,8 @@ export interface NormalizedJobRecord {
   location: string;
   locationAreas?: string[];
   coordinates?: { latitude: number; longitude: number };
+  /** Provider-reported physical duty stations. Coordinates are kept per station. */
+  dutyStations?: Array<{ name: string; coordinates?: { latitude: number; longitude: number } }>;
   description: string;
   descriptionCompleteness: DescriptionCompleteness;
   descriptionTruncated?: boolean;
@@ -22,6 +24,8 @@ export interface NormalizedJobRecord {
   salaryMax: number | null;
   salaryCurrency?: string | null;
   salaryPeriod?: string | null;
+  /** Each provider remuneration entry keeps its own currency and period. */
+  salaryRanges?: Array<{ minimum: number | null; maximum: number | null; currency: string | null; period: string | null }>;
   category: string | null;
   workplace: "remote" | "hybrid" | "onsite" | "unknown";
   /** Provider supplied seniority label; intentionally retained as raw text. */
@@ -34,6 +38,8 @@ export interface NormalizedJobRecord {
   locationRestrictions?: string[];
   geographicEligibilityStatus?: "eligible" | "ineligible" | "unknown";
   availabilityCheckedAt?: string | null;
+  /** Bounded, provider-owned structured fields needed after a job is saved. */
+  providerMetadata?: Record<string, unknown>;
 }
 
 export interface ProviderSearchQuery {
@@ -41,9 +47,15 @@ export interface ProviderSearchQuery {
   location: string;
   /** Provider-neutral maximum search radius in kilometers, when supported. */
   radiusKm?: number;
+  /** Existing user-selected radius in miles for providers whose API uses miles. */
+  radiusMiles?: number;
   experienceLevel?: "entry" | "mid" | "senior" | null;
   /** Country inferred from the user's saved/search location, not their résumé. */
   country?: string | null;
+  /** User-location state/region, for explicit remote restrictions only. */
+  region?: string | null;
+  /** USAJOBS scopes are explicit; nearby searches use LocationName/Radius. */
+  workplaceScope?: "remote" | "nearby";
 }
 
 export interface ProviderBudgetDecision {

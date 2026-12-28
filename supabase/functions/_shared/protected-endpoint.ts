@@ -17,7 +17,11 @@ type AgentQuota = {
   remainingDay: number | null;
   observedAt: string;
 };
-export type ServerJobRecord = { source: string; title: string; company: string; location: string; description: string };
+export type ServerJobRecord = {
+  source: string; title: string; company: string; location: string; description: string;
+  sourceUrl?: string | null; applicationUrl?: string | null; expiresAt?: string | null; closedAt?: string | null;
+  providerMetadata?: Record<string, unknown>;
+};
 type AgentContext = {
   runId: string;
   quota: AgentQuota;
@@ -261,7 +265,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
 
       const readJob = async (jobId: string): Promise<ServerJobRecord | null> => {
         if (!isUuid(jobId)) return null;
-        const query = new URLSearchParams({ select: "source,title,company,location,description", id: `eq.${jobId}`, limit: "1" });
+        const query = new URLSearchParams({ select: "source,title,company,location,description,provider_metadata,source_url,application_url,provider_expires_at,provider_closed_at", id: `eq.${jobId}`, limit: "1" });
         const jobHeaders: Record<string, string> = { apikey: secretKey };
         if (secretKey === legacyServiceKey) jobHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/jobs?${query}`, {
@@ -274,7 +278,12 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         const row: unknown = Array.isArray(rows) ? rows[0] : null;
         return isRecord(row) && typeof row.source === "string" && typeof row.title === "string" &&
           typeof row.company === "string" && typeof row.location === "string" && typeof row.description === "string"
-          ? { source: row.source, title: row.title, company: row.company, location: row.location, description: row.description }
+          ? { source: row.source, title: row.title, company: row.company, location: row.location, description: row.description,
+            sourceUrl: typeof row.source_url === "string" ? row.source_url : null,
+            applicationUrl: typeof row.application_url === "string" ? row.application_url : null,
+            expiresAt: typeof row.provider_expires_at === "string" ? row.provider_expires_at : null,
+            closedAt: typeof row.provider_closed_at === "string" ? row.provider_closed_at : null,
+            ...(isRecord(row.provider_metadata) ? { providerMetadata: row.provider_metadata } : {}) }
           : null;
       };
 

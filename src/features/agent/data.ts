@@ -79,6 +79,19 @@ export function useMatches(scope: "recent" | "saved" | "dismissed" = "recent") {
 }
 
 function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
+  const providerMetadata = isRecord(job.provider_metadata) ? job.provider_metadata : undefined;
+  const dutyStations = Array.isArray(providerMetadata?.dutyStations) ? providerMetadata.dutyStations.flatMap((item) => {
+    if (!isRecord(item) || typeof item.name !== "string") return [];
+    const coordinates = isRecord(item.coordinates) && typeof item.coordinates.latitude === "number" && typeof item.coordinates.longitude === "number"
+      ? { latitude: item.coordinates.latitude, longitude: item.coordinates.longitude } : undefined;
+    return [{ name: item.name, ...(coordinates ? { coordinates } : {}) }];
+  }) : undefined;
+  const salaryRanges = Array.isArray(providerMetadata?.salaryRanges) ? providerMetadata.salaryRanges.flatMap((item) => {
+    if (!isRecord(item) || typeof item.currency !== "string") return [];
+    const numeric = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+    return [{ minimum: numeric(item.minimum), maximum: numeric(item.maximum), currency: item.currency,
+      period: typeof item.period === "string" ? item.period : null }];
+  }) : undefined;
   const recommendation = match.recommendation === "apply" || match.recommendation === "skip"
     ? match.recommendation : "maybe";
   return {
@@ -92,6 +105,9 @@ function toJob(job: Tables<"jobs">, match: Tables<"job_matches">): Job {
     seniority: job.seniority,
     employmentType: job.employment_type,
     geographicEligibility: job.geographic_eligibility,
+    ...(providerMetadata ? { providerMetadata } : {}),
+    ...(dutyStations ? { dutyStations } : {}),
+    ...(salaryRanges ? { salaryRanges } : {}),
     postedDate: job.posted_at, salaryMin: job.salary_min, salaryMax: job.salary_max, category: job.category,
     fitScore: match.fit_score, reasons: match.reasons, gaps: match.gaps, status: match.status,
     uncertainties: match.uncertainties, requiredSkills: match.required_skills, preferredSkills: match.preferred_skills,

@@ -12,6 +12,7 @@ export interface AgentJob {
   url?: string | null;
   sourceUrl?: string | null;
   applicationUrl?: string | null;
+  providerMetadata?: Record<string, unknown>;
   fitScore: number;
   recommendation: "apply" | "maybe" | "skip";
   reasons: string[];

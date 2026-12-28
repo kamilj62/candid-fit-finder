@@ -36,4 +36,25 @@ describe("JobCard recommendation labels", () => {
     fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
     expect(screen.getByRole("link", { name: "Apply via Himalayas" })).toHaveAttribute("href", applicationLink);
   });
+
+  it("identifies the nearest USAJOBS duty station, preserves other stations, and keeps pay periods separate", () => {
+    render(<JobCard job={{ ...job,
+      source: "USAJOBS", sourceAttribution: "USAJOBS", sourceUrl: "https://www.usajobs.gov/job/123",
+      applicationUrl: "https://apply.example.test/job/123", locationDistanceStatus: "verified",
+      nearestDutyStation: "Los Angeles, CA", nearestDutyStationMiles: 8.4,
+      dutyStations: [{ name: "Los Angeles, CA" }, { name: "Washington, DC" }],
+      salaryRanges: [
+        { minimum: 80000, maximum: 110000, currency: "USD", period: "Per Year" },
+        { minimum: 50, maximum: 70, currency: "USD", period: "Per Hour" },
+      ],
+      providerMetadata: { provider: "usajobs", remoteStateRestrictions: ["California", "Oregon"] },
+    }} rank={1} />);
+    expect(screen.getByText(/Nearest verified duty station · Los Angeles, CA · 8.4 mi straight-line distance · not a commute estimate/)).toBeInTheDocument();
+    expect(screen.getByText("$80,000 - $110,000 / Per Year; $50 - $70 / Per Hour")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText(/All announced duty stations/)).toBeInTheDocument();
+    expect(screen.getByText("Los Angeles, CA; Washington, DC")).toBeInTheDocument();
+    expect(screen.getByText("Candidate Fit Finder is not affiliated with or endorsed by OPM.")).toBeInTheDocument();
+    expect(screen.getByText("Remote work restricted to · California, Oregon")).toBeInTheDocument();
+  });
 });

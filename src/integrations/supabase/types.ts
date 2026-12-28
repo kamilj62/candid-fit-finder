@@ -601,6 +601,7 @@ export type Database = {
           provider_closed_at: string | null
           provider_expires_at: string | null
           provider_redacted_at: string | null
+          provider_metadata: Json
           salary_max: number | null
           salary_min: number | null
           salary_currency: string | null
@@ -631,6 +632,7 @@ export type Database = {
           provider_closed_at?: string | null
           provider_expires_at?: string | null
           provider_redacted_at?: string | null
+          provider_metadata?: Json
           salary_max?: number | null
           salary_min?: number | null
           salary_currency?: string | null
@@ -661,6 +663,7 @@ export type Database = {
           provider_closed_at?: string | null
           provider_expires_at?: string | null
           provider_redacted_at?: string | null
+          provider_metadata?: Json
           salary_max?: number | null
           salary_min?: number | null
           salary_currency?: string | null

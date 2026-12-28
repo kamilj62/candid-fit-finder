@@ -28,6 +28,11 @@ EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
 JOBICY_BARRIER_ID = str(uuid.uuid4())
+USAJOBS_BUDGET_BARRIER_ID = str(uuid.uuid4())
+USAJOBS_LEASE_BARRIER_ID = str(uuid.uuid4())
+USAJOBS_EXPIRY_BARRIER_ID = str(uuid.uuid4())
+USAJOBS_EXPIRED_EXTERNAL_ID = f"ci-usajobs-expired-{uuid.uuid4()}"
+USAJOBS_CACHE_KEY = uuid.uuid4().hex + uuid.uuid4().hex
 RESUME_VERSION_BARRIER_ID = str(uuid.uuid4())
 DEFAULT_RESUME_BARRIER_ID = str(uuid.uuid4())
 ARCHIVE_DELETE_BARRIER_ID = str(uuid.uuid4())
@@ -462,6 +467,7 @@ def main() -> int:
         set role service_role;
         select set_config('candid_ci.owner_id', :'owner_id', false);
         select set_config('candid_ci.budget_window', :'budget_window', false);
+        select set_config('candid_ci.provider', :'provider', false);
         insert into public.ci_concurrency_barrier (barrier_id, worker)
         values (:'barrier_id', :'worker');
         select set_config('candid_ci.barrier_id', :'barrier_id', false);
@@ -479,7 +485,7 @@ def main() -> int:
           end loop;
           perform pg_sleep(0.05);
           reservation := public.reserve_job_provider_request(
-            current_setting('candid_ci.owner_id')::uuid, 'adzuna'
+            current_setting('candid_ci.owner_id')::uuid, current_setting('candid_ci.provider')
           );
           if (reservation->>'allowed')::boolean then
             raise notice 'CI_PROVIDER=reserved:%', current_setting('candid_ci.budget_window');
@@ -509,13 +515,14 @@ def main() -> int:
                   requests_per_day = :'per_day'::integer,
                   requests_per_month = :'per_month'::integer,
                   cooldown_until = null
-                where provider = 'adzuna';
-                delete from public.job_provider_request_budget where provider = 'adzuna';
+                where provider = :'provider';
+                delete from public.job_provider_request_budget where provider = :'provider';
                 """,
                 {
                     "per_minute": str(per_minute),
                     "per_day": str(per_day),
                     "per_month": str(per_month),
+                    "provider": "adzuna",
                 },
             )
             if code:
@@ -525,7 +532,7 @@ def main() -> int:
 
             provider_outputs = run_pair(
                 provider_sql,
-                {"owner_id": OWNER_ID, "budget_window": window},
+                {"owner_id": OWNER_ID, "budget_window": window, "provider": "adzuna"},
                 str(uuid.uuid4()),
             )
             if marker_count(provider_outputs, f"CI_PROVIDER=reserved:{window}") != 1 or marker_count(
@@ -533,6 +540,36 @@ def main() -> int:
             ) != 1:
                 print(f"Concurrent provider reservations did not enforce the {window} budget.")
                 for result in provider_outputs:
+                    print(result[-2000:])
+                return 1
+
+        for window, (per_minute, per_day, per_month) in {
+            "minute": (1, 10, 10), "day": (10, 1, 10), "month": (10, 10, 1),
+        }.items():
+            code, output = psql(
+                """
+                update public.job_provider_controls
+                set enabled = true, permission_status = 'verified',
+                  requests_per_minute = :'per_minute'::integer,
+                  requests_per_day = :'per_day'::integer,
+                  requests_per_month = :'per_month'::integer, cooldown_until = null
+                where provider = 'usajobs';
+                delete from public.job_provider_request_budget where provider = 'usajobs';
+                """,
+                {"per_minute": str(per_minute), "per_day": str(per_day), "per_month": str(per_month)},
+            )
+            if code:
+                print(f"Could not prepare synthetic USAJOBS {window} budget fixtures:")
+                print(output[-3000:])
+                return code
+            outputs = run_pair(provider_sql,
+                {"owner_id": OWNER_ID, "budget_window": window, "provider": "usajobs"},
+                USAJOBS_BUDGET_BARRIER_ID + window)
+            if marker_count(outputs, f"CI_PROVIDER=reserved:{window}") != 1 or marker_count(
+                outputs, f"CI_PROVIDER=blocked:{window}"
+            ) != 1:
+                print(f"Concurrent USAJOBS reservations did not enforce the {window} budget.")
+                for result in outputs:
                     print(result[-2000:])
                 return 1
 
@@ -589,6 +626,95 @@ def main() -> int:
         ) != 1:
             print("Concurrent Jobicy claims did not produce exactly one refresh lease and one reuse response.")
             for result in jobicy_outputs:
+                print(result[-2000:])
+            return 1
+
+        code, output = psql(
+            """
+            update public.job_provider_controls
+            set enabled = true, permission_status = 'verified', cooldown_until = null,
+              minimum_refresh_interval_seconds = 900
+            where provider = 'usajobs';
+            delete from public.job_provider_query_cache
+            where provider = 'usajobs' and cache_key = :'cache_key';
+            """, {"cache_key": USAJOBS_CACHE_KEY},
+        )
+        if code:
+            print("Could not prepare the synthetic USAJOBS refresh fixture:")
+            print(output[-3000:])
+            return code
+
+        usajobs_sql = """
+        set role service_role;
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.cache_key', :'cache_key', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker)
+        values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        do $$
+        declare claim jsonb; deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Concurrent USAJOBS lease barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform pg_sleep(0.05);
+          claim := public.claim_job_provider_snapshot(
+            current_setting('candid_ci.owner_id')::uuid, 'usajobs', current_setting('candid_ci.cache_key'));
+          if claim->>'action' = 'refresh' and claim->>'lease_id' is not null then
+            raise notice 'CI_USAJOBS=refresh';
+          elsif claim->>'action' = 'refreshing' then
+            raise notice 'CI_USAJOBS=refreshing';
+          else
+            raise exception 'Unexpected concurrent USAJOBS snapshot claim: %', claim->>'action';
+          end if;
+        end;
+        $$;
+        """
+        usajobs_outputs = run_pair(usajobs_sql,
+            {"owner_id": OWNER_ID, "cache_key": USAJOBS_CACHE_KEY}, USAJOBS_LEASE_BARRIER_ID)
+        if marker_count(usajobs_outputs, "CI_USAJOBS=refresh\n") != 1 or marker_count(
+            usajobs_outputs, "CI_USAJOBS=refreshing"
+        ) != 1:
+            print("Concurrent USAJOBS snapshot claims did not produce exactly one refresh lease.")
+            for result in usajobs_outputs:
+                print(result[-2000:])
+            return 1
+
+        expired_persistence_sql = """
+        set role service_role;
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.external_id', :'external_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker)
+        values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds'; result jsonb;
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Expired USAJOBS persistence barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          result := public.record_job_search(current_setting('candid_ci.owner_id')::uuid, null,
+            jsonb_build_array(jsonb_build_object('source','USAJOBS',
+              'externalId',current_setting('candid_ci.external_id'),
+              'expiresAt',(clock_timestamp() - interval '1 second')::text)));
+          if jsonb_array_length(result) <> 0 or exists (select 1 from public.jobs
+              where source = 'USAJOBS' and external_id = current_setting('candid_ci.external_id')) then
+            raise exception 'Expired USAJOBS content was inserted by concurrent persistence';
+          end if;
+          raise notice 'CI_USAJOBS_EXPIRED=blocked';
+        end;
+        $$;
+        """
+        expired_outputs = run_pair(expired_persistence_sql, {
+            "owner_id": OWNER_ID, "external_id": USAJOBS_EXPIRED_EXTERNAL_ID,
+        }, USAJOBS_EXPIRY_BARRIER_ID)
+        if marker_count(expired_outputs, "CI_USAJOBS_EXPIRED=blocked") != 2:
+            print("Simultaneous persistence did not fail closed for an already expired USAJOBS announcement.")
+            for result in expired_outputs:
                 print(result[-2000:])
             return 1
 
@@ -682,6 +808,7 @@ def main() -> int:
         print("PASS: two simultaneous PostgreSQL sessions produced one quota reservation and one blocked run.")
         print("PASS: two simultaneous authenticated sessions produced one application and one duplicate rejection.")
         print("PASS: simultaneous service sessions enforced minute, daily, and monthly provider budgets independently.")
+        print("PASS: simultaneous persistence sessions both rejected expired USAJOBS content at the database boundary.")
         print("PASS: simultaneous Jobicy refresh claims produced one lease and one cache-reuse response.")
         print("PASS: concurrent Himalayas persistence and closure redaction cannot leave or restore active listing content.")
         print("PASS: simultaneous version creation and default selection preserved sequence and single-default invariants.")
@@ -690,8 +817,8 @@ def main() -> int:
         return 0
     finally:
         psql(
-            "delete from public.himalayas_listing_tombstones where external_id_hash = encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'); delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id') or external_id = :'himalayas_external_id'; delete from public.job_provider_request_budget where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
-            {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID},
+            "delete from public.himalayas_listing_tombstones where external_id_hash = encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id') or external_id = :'himalayas_external_id'; delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
+            {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
         )
 
 

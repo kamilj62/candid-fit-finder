@@ -107,7 +107,7 @@ Deno.serve(
       resume,
       tools,
       PRODUCTION_AGENT_BUDGET,
-      (job) => assessMandatoryEligibility(job.description, resume, candidateProfile),
+      (job) => assessMandatoryEligibility(job.description, resume, candidateProfile, new Date(), job.providerMetadata),
     );
 
     const saved = await context.rpc(

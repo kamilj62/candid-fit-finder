@@ -3,7 +3,7 @@ import type { CandidateProfileSnapshot, DegreeLevel } from "./profile-evidence.t
 
 export type EligibilityResult = "eligible" | "incompatible" | "unknown" | "not_required";
 export type EligibilityCheck = {
-  kind: "degree" | "field_of_study" | "current_enrollment" | "recent_graduate" | "professional_experience" | "equivalent_experience";
+  kind: "degree" | "field_of_study" | "current_enrollment" | "recent_graduate" | "professional_experience" | "equivalent_experience" | "citizenship" | "hiring_path" | "federal_employment" | "security_clearance";
   status: EligibilityResult;
   requirement: string;
   evidence: string[];
@@ -111,7 +111,13 @@ function fieldSatisfies(field: string, program: string, requiredFields: string[]
 }
 
 /** Deterministic, evidence-backed mandatory eligibility assessment. Preferred statements are never used here. */
-export function assessMandatoryEligibility(description: string, resume: string, profile: CandidateProfileSnapshot, asOf = new Date()): MandatoryEligibilityAssessment {
+export function assessMandatoryEligibility(
+  description: string,
+  resume: string,
+  profile: CandidateProfileSnapshot,
+  asOf = new Date(),
+  providerMetadata?: Record<string, unknown>,
+): MandatoryEligibilityAssessment {
   const qualifications = extractQualifications(description);
   const mandatory = qualifications.mandatoryStatements.filter((line) => !/\b(?:such as|for example|for instance|e\.g\.?|illustrative examples?)\b/i.test(line));
   const profileEducation = profile.education.filter((item) => item.confirmed);
@@ -250,8 +256,115 @@ export function assessMandatoryEligibility(description: string, resume: string, 
       evidenceYears === null ? [] : [`${requirement.scope === "production" ? "Selected résumé" : profile.professionalExperience.status === "confirmed" ? "Confirmed profile" : "Selected résumé"}: ${evidenceYears} years`]));
   }
 
+  checks.push(...assessFederalEligibility(description, providerMetadata, profile));
+
   const conflicts = checks.filter((item) => item.status === "incompatible").map((item) => item.requirement);
   const unresolved = checks.filter((item) => item.status === "unknown").map((item) => item.requirement);
   const status: EligibilityResult = conflicts.length ? "incompatible" : unresolved.length ? "unknown" : checks.length ? "eligible" : "not_required";
   return { status, checks, conflicts, unresolved };
+}
+
+/**
+ * Federal declarations are read only from the authenticated, validated profile.
+ * Résumé text is intentionally never inspected for citizenship, veteran status,
+ * federal employment status, or clearance.
+ */
+function assessFederalEligibility(
+  description: string,
+  metadata: Record<string, unknown> | undefined,
+  profile: CandidateProfileSnapshot,
+): EligibilityCheck[] {
+  if (!metadata || metadata.provider !== "usajobs") return [];
+  const checks: EligibilityCheck[] = [];
+  const federal = profile.federalEligibility;
+  const who = typeof metadata.whoMayApply === "string" ? metadata.whoMayApply.trim() : "";
+  const publicScope = /\bpublic\b|open to the public/i.test(who);
+  const citizenshipScope = /\b(?:u\.?\s*s\.?|united states)\s+citizens?\b/i.test(who) ||
+    /\b(?:must be|only|citizenship is)\b[^.\n]{0,80}\b(?:u\.?\s*s\.?|united states)\s+citi(?:zen|zens)\b/i.test(description) ||
+    /\b(?:u\.?\s*s\.?|united states)\s+citi(?:zen|zens)\s+(?:or|and)\s+(?:non[ -]?citizens?|lawful permanent residents?|nationals?)\b/i.test(description);
+  const scopeIncludesNationals = /\b(?:u\.?\s*s\.?|united states)\s+citi(?:zen|zens)\s+(?:and|or)\s+nationals?\b/i.test(`${who}\n${description}`);
+  const explicitResidentException = /\b(?:lawful )?permanent residents?\b[^.\n]{0,120}\b(?:may apply|eligible|except|accepted|qualify)\b|\b(?:may apply|eligible|accepted|qualify)\b[^.\n]{0,120}\b(?:lawful )?permanent residents?\b|\bciti(?:zen|zens)\b[^.\n]{0,80}\b(?:or|except)\s+(?:lawful )?permanent residents?\b/i.test(description);
+  const explicitAuthorizedException = /\bnon[ -]?citizens?\b[^.\n]{0,120}\b(?:may apply|eligible|except|accepted|qualify)\b|\b(?:may apply|eligible|accepted|qualify)\b[^.\n]{0,120}\bnon[ -]?citizens?\b/i.test(description);
+  if (citizenshipScope) {
+    const status: EligibilityResult = federal.citizenship === "us_citizen" ? "eligible"
+      : federal.citizenship === "us_national" && scopeIncludesNationals ? "eligible"
+      : federal.citizenship === "us_national" ? "unknown"
+      : federal.citizenship === "permanent_resident" && explicitResidentException ? "eligible"
+      : federal.citizenship === "other_authorized" && explicitAuthorizedException ? "eligible"
+      : federal.citizenship === "permanent_resident" || federal.citizenship === "other_authorized" || federal.citizenship === "not_eligible" ? "incompatible"
+      : "unknown";
+    checks.push(eligibilityCheck("citizenship", status,
+      `USAJOBS announcement lists applicant scope: ${who}`,
+      status === "eligible" ? ["Candidate explicitly confirmed this profile declaration"]
+        : status === "incompatible" ? ["Candidate explicitly declared a conflicting eligibility status"] : []));
+  }
+
+  const paths = Array.isArray(metadata.hiringPaths)
+    ? metadata.hiringPaths.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean)
+    : [];
+  const candidatePaths = paths.length ? paths : who && !publicScope && !citizenshipScope ? [who] : [];
+  if (candidatePaths.length && !candidatePaths.some((path) => /\bpublic|open to the public\b/i.test(path))) {
+    const alternatives = candidatePaths.map((path) => hiringPathStatus(path, profile) ??
+      eligibilityCheck("hiring_path", "unknown", path, []));
+    if (!alternatives.length) {
+      checks.push(eligibilityCheck("hiring_path", "unknown", `USAJOBS hiring paths: ${paths.join("; ")}`, []));
+    } else {
+      const eligible = alternatives.filter((item) => item.status === "eligible");
+      const unresolved = alternatives.filter((item) => item.status === "unknown");
+      const status: EligibilityResult = eligible.length ? "eligible" : unresolved.length ? "unknown" : "incompatible";
+      checks.push(eligibilityCheck("hiring_path", status, `At least one listed USAJOBS hiring path must apply: ${candidatePaths.join("; ")}`,
+        eligible.length ? ["Candidate explicitly confirmed a compatible profile declaration"]
+          : status === "incompatible" ? ["Candidate explicitly confirmed none of the recognized listed paths"] : []));
+    }
+  }
+
+  const clearanceRequired = metadata.securityClearanceRequired === true ||
+    (typeof metadata.securityClearance === "string" && !/^(?:not required|none|no clearance required)$/i.test(metadata.securityClearance.trim()));
+  if (clearanceRequired) {
+    const level = typeof metadata.securityClearance === "string" ? metadata.securityClearance : "";
+    const activeRequired = metadata.securityClearanceRequired === true ||
+      /\b(?:must|must already|currently|required to)\s+(?:hold|possess|have)\b[^.\n]{0,100}\bclearance\b|\bactive\s+(?:secret|top secret|ts\/sci|sci)?\s*clearance\s+(?:is )?required\b/i.test(description);
+    const requiredLevel = clearanceLevel(level);
+    const candidateLevel = clearanceLevel(federal.clearance);
+    const status: EligibilityResult = !activeRequired ? "unknown"
+      : federal.clearance === "unknown" || federal.clearance === "other" ? "unknown"
+      : federal.clearance === "none" ? "incompatible"
+      : requiredLevel === null ? "unknown"
+      : candidateLevel === null ? "unknown"
+      : candidateLevel >= requiredLevel ? "eligible" : "incompatible";
+    checks.push(eligibilityCheck("security_clearance", status,
+      `Announcement clearance requirement: ${level || "clearance required; level not stated"}`,
+      status === "eligible" ? ["Candidate explicitly confirmed a clearance declaration"]
+        : status === "incompatible" ? ["Candidate explicitly declared that the active required level is not held"] : []));
+  }
+  return checks;
+}
+
+function hiringPathStatus(path: string, profile: CandidateProfileSnapshot): EligibilityCheck | null {
+  if (/\bveteran|veterans\b/i.test(path)) {
+    return eligibilityCheck("hiring_path", profile.federalEligibility.veteran === "veteran" ? "eligible"
+      : profile.federalEligibility.veteran === "not_veteran" ? "incompatible" : "unknown", path, []);
+  }
+  if (/\b(?:student|students|intern)\b/i.test(path)) {
+    return eligibilityCheck("hiring_path", profile.currentEnrollment.status === "confirmed" ? "eligible"
+      : profile.currentEnrollment.status === "contradicted" ? "incompatible" : "unknown", path, []);
+  }
+  if (/\b(?:recent graduate|graduates|graduate)\b/i.test(path)) {
+    return eligibilityCheck("hiring_path", profile.recentGraduate.status === "confirmed" ? "eligible"
+      : profile.recentGraduate.status === "contradicted" ? "incompatible" : "unknown", path, []);
+  }
+  if (/\b(?:federal employees?|federal employment|status candidates?|competitive service|excepted service|agency employees?)\b/i.test(path)) {
+    return eligibilityCheck("federal_employment", profile.federalEligibility.federalEmployment === "current_or_former" ? "eligible"
+      : profile.federalEligibility.federalEmployment === "none" ? "incompatible" : "unknown", path, []);
+  }
+  return null;
+}
+
+function clearanceLevel(value: string): number | null {
+  const normalized = value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (/\b(?:sci|sensitive compartmented information)\b/.test(normalized)) return 4;
+  if (/\b(?:top secret|ts)\b/.test(normalized)) return 3;
+  if (/\bsecret\b/.test(normalized)) return 2;
+  if (/\bconfidential\b/.test(normalized)) return 1;
+  return null;
 }

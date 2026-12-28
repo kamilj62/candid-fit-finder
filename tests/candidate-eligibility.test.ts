@@ -187,3 +187,55 @@ describe("candidate eligibility holdout cases", () => {
     expect(result.status).toBe("incompatible");
   });
 });
+
+describe("USAJOBS federal eligibility (synthetic fixtures)", () => {
+  const federalListing = {
+    provider: "usajobs",
+    whoMayApply: "United States Citizens",
+    hiringPaths: ["The public"],
+    securityClearanceRequired: false,
+    securityClearance: null,
+  };
+
+  it("uses only explicit profile citizenship declarations and leaves unknown status unresolved", () => {
+    const role = "Federal announcement";
+    expect(assessMandatoryEligibility(role, "U.S. citizen", emptyCandidateProfile(), new Date(), federalListing).status).toBe("unknown");
+    const citizen = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, citizenship: "us_citizen" } });
+    expect(assessMandatoryEligibility(role, "No citizenship statement", citizen, new Date(), federalListing).status).toBe("eligible");
+    const resident = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, citizenship: "permanent_resident" } });
+    expect(assessMandatoryEligibility(role, "Résumé mentions a citizenship status", resident, new Date(), federalListing).status).toBe("incompatible");
+    const national = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, citizenship: "us_national" } });
+    expect(assessMandatoryEligibility("Federal announcement accepts U.S. citizens and nationals.", "", national, new Date(), federalListing).status).toBe("eligible");
+  });
+
+  it("enforces mandatory citizenship despite public hiring scope, with only explicit exceptions", () => {
+    const publicCitizenOnly = { ...federalListing, whoMayApply: "The Public", hiringPaths: ["The public"] };
+    const requirement = "Applicants must be United States citizens. Other eligibility requirements apply.";
+    expect(assessMandatoryEligibility(requirement, "", emptyCandidateProfile(), new Date(), publicCitizenOnly).status).toBe("unknown");
+    const citizen = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, citizenship: "us_citizen" } });
+    expect(assessMandatoryEligibility(requirement, "", citizen, new Date(), publicCitizenOnly).status).toBe("eligible");
+    const resident = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, citizenship: "permanent_resident" } });
+    expect(assessMandatoryEligibility(requirement, "", resident, new Date(), publicCitizenOnly).status).toBe("incompatible");
+    expect(assessMandatoryEligibility("Applicants must be United States citizens, except lawful permanent residents may apply.", "", resident, new Date(), publicCitizenOnly).status).toBe("eligible");
+    const other = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, citizenship: "other_authorized" } });
+    expect(assessMandatoryEligibility("U.S. citizens or non-citizens with current work authorization may apply.", "", other, new Date(), publicCitizenOnly).status).toBe("eligible");
+  });
+
+  it("treats federal hiring paths as OR alternatives and leaves unknown declarations reviewable", () => {
+    const restricted = { ...federalListing, whoMayApply: "Veterans and current federal employees", hiringPaths: ["Veterans", "Current or former federal employees"] };
+    expect(assessMandatoryEligibility("Federal announcement", "Veteran", emptyCandidateProfile(), new Date(), restricted).status).toBe("unknown");
+    const veteran = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, veteran: "veteran" } });
+    expect(assessMandatoryEligibility("Federal announcement", "No veteran record", veteran, new Date(), restricted).status).toBe("eligible");
+    const noPath = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, veteran: "not_veteran", federalEmployment: "none" } });
+    expect(assessMandatoryEligibility("Federal announcement", "No federal-status record", noPath, new Date(), restricted).status).toBe("incompatible");
+  });
+
+  it("does not infer clearance or federal facts from résumé text and never maps GS grade to seniority", () => {
+    const clearance = { ...federalListing, securityClearanceRequired: true, securityClearance: "Secret" };
+    expect(assessMandatoryEligibility("Applicants must currently hold an active Secret clearance.", "Active Secret clearance; federal employee.", emptyCandidateProfile(), new Date(), clearance).status).toBe("unknown");
+    const noClearance = baseProfile({ federalEligibility: { ...emptyCandidateProfile().federalEligibility, clearance: "none" } });
+    expect(assessMandatoryEligibility("Applicants must currently hold an active Secret clearance.", "GS-14 software engineer", noClearance, new Date(), clearance).status).toBe("incompatible");
+    expect(assessMandatoryEligibility("Federal announcement with structured clearance requirement.", "No clearance claim in résumé.", noClearance, new Date(), clearance).status).toBe("incompatible");
+    expect(assessMandatoryEligibility("Pay plan GS, grade 14.", "Entry-level developer", emptyCandidateProfile(), new Date(), { ...federalListing, whoMayApply: "The public", payPlan: "GS", lowGrade: "14" }).status).toBe("not_required");
+  });
+});

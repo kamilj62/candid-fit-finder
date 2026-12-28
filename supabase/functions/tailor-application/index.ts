@@ -2,6 +2,9 @@ import { anthropicModel, anthropicTextBlocks } from "../_shared/anthropic.ts";
 import { candidateFactsOnly } from "../_shared/application-safety.ts";
 import { isRecord, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
+import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
+import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
+import { isClosedUSAJobsListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
 
 const tailorInstructions = `${candidateFactsOnly}
 Select up to five of the numbered résumé lines that best support this role.
@@ -26,6 +29,19 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
   const jobId = isUuid(job.id) ? job.id : isUuid(body.jobId) ? body.jobId : null;
   const persistedJob = jobId ? await context.readJob(jobId) : null;
   if (jobId && !persistedJob) return jsonResponse({ error: "The saved job could not be verified" }, 404);
+  if (persistedJob) {
+    if (isClosedUSAJobsListing(persistedJob)) {
+      return jsonResponse({ error: "This USAJOBS announcement is closed or its application deadline could not be verified. Existing application history is preserved, but new preparation is unavailable." }, 409);
+    }
+    const profile = normalizeCandidateProfile(await context.readCandidateProfile());
+    const eligibility = assessMandatoryEligibility(persistedJob.description, resume, profile, new Date(), persistedJob.providerMetadata);
+    if (eligibility.status === "incompatible") {
+      return jsonResponse({
+        error: "This listing has a confirmed mandatory eligibility conflict. Correct the listing or candidate profile before preparing a draft.",
+        eligibilityAssessment: eligibility,
+      }, 409);
+    }
+  }
   const title = singleLine(persistedJob?.title ?? job.title);
   const employer = singleLine(persistedJob?.company ?? job.company);
   const sourceLines = eligibleLines(resume);
@@ -41,7 +57,7 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
   const openAIKey = Deno.env.get("OPENAI_API_KEY");
   let excerpts: string[] | null = null;
   // Missing/unverifiable provenance uses the local deterministic template.
-  const blockedFromExternalAI = !persistedJob || persistedJob.source.toLowerCase() === "himalayas";
+  const blockedFromExternalAI = !persistedJob || resolveExternalAIProvenance(persistedJob).blocked;
   if (!blockedFromExternalAI && anthropicKey && sourceLines.size) {
     excerpts = readSelection(await callAnthropic(anthropicKey, input), sourceLines);
   }

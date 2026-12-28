@@ -18,11 +18,17 @@ let storedResume: string | null;
 let storedProfile: unknown | null;
 let storedJobSource: string | null;
 let storedJobDescription: string;
+let storedJobMetadata: unknown | null;
+let storedJobSourceUrl: string | null;
+let storedJobApplicationUrl: string | null;
+let storedJobExpiresAt: string | null;
+let storedJobClosedAt: string | null;
 let authUser: unknown;
 let providerBudgetDecision: unknown;
 let providerBudgetRpcFails: boolean;
 let jobicySnapshot: unknown;
 let himalayasSnapshot: unknown;
+let usaJobsSnapshot: unknown;
 
 const env = new Map<string, string>();
 
@@ -60,10 +66,16 @@ beforeEach(() => {
   providerBudgetRpcFails = false;
   jobicySnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000099", records: [] };
   himalayasSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000098", records: [] };
+  usaJobsSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000097", records: [] };
   storedResume = null;
   storedProfile = null;
   storedJobSource = "Adzuna";
   storedJobDescription = "Maintain distributed services.";
+  storedJobMetadata = null;
+  storedJobSourceUrl = null;
+  storedJobApplicationUrl = null;
+  storedJobExpiresAt = null;
+  storedJobClosedAt = null;
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
   fetchMock.mockReset().mockImplementation(async (input, init) => {
@@ -88,7 +100,12 @@ beforeEach(() => {
     if (url.pathname === "/rest/v1/jobs") {
       expect(new Headers(init?.headers).get("apikey")).toBe("fixture-server-key");
       return Response.json(storedJobSource ? [{ source: storedJobSource, title: "Backend Engineer", company: "Example Labs",
-        location: "Remote", description: storedJobDescription }] : []);
+        location: "Remote", description: storedJobDescription,
+        ...(storedJobSourceUrl ? { source_url: storedJobSourceUrl } : {}),
+        ...(storedJobApplicationUrl ? { application_url: storedJobApplicationUrl } : {}),
+        ...(storedJobExpiresAt ? { provider_expires_at: storedJobExpiresAt } : {}),
+        ...(storedJobClosedAt ? { provider_closed_at: storedJobClosedAt } : {}),
+        ...(storedJobMetadata ? { provider_metadata: storedJobMetadata } : {}) }] : []);
     }
     const body = JSON.parse(String(init?.body));
     expect(body.p_user_id).toBe(userId);
@@ -99,7 +116,7 @@ beforeEach(() => {
       return Response.json(providerBudgetDecision);
     }
     if (url.pathname.endsWith("/set_job_provider_cooldown")) return new Response(null, { status: 204 });
-    if (url.pathname.endsWith("/claim_job_provider_snapshot")) return Response.json(body.p_provider === "himalayas" ? himalayasSnapshot : jobicySnapshot);
+    if (url.pathname.endsWith("/claim_job_provider_snapshot")) return Response.json(body.p_provider === "himalayas" ? himalayasSnapshot : body.p_provider === "usajobs" ? usaJobsSnapshot : jobicySnapshot);
     if (url.pathname.endsWith("/complete_job_provider_snapshot")) return Response.json(body.p_records);
     if (url.pathname.endsWith("/release_job_provider_snapshot")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/claim_jobicy_snapshot")) return Response.json(jobicySnapshot);
@@ -169,6 +186,93 @@ describe("search-jobs", () => {
     });
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("disabled") });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("uses USAJOBS only after server configuration, searches remote and nearby independently, and keeps credentials private", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("JOBICY_ENABLED", "false");
+    env.set("HIMALAYAS_ENABLED", "false");
+    env.set("USAJOBS_ENABLED", "true");
+    env.set("USAJOBS_API_KEY", "server-only-synthetic-key");
+    env.set("USAJOBS_USER_AGENT", "synthetic-registration@example.test");
+    const future = new Date(Date.now() + 7 * 86400000).toISOString();
+    providerFetch.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.hostname).toBe("data.usajobs.gov");
+      expect(url.searchParams.get("Fields")).toBe("Full");
+      expect(url.searchParams.get("WhoMayApply")).toBeNull();
+      expect(["Software Engineer", "Python Developer"]).toContain(url.searchParams.get("PositionTitle"));
+      const headers = new Headers(init?.headers);
+      expect(headers.get("Authorization-Key")).toBe("server-only-synthetic-key");
+      expect(headers.get("User-Agent")).toBe("synthetic-registration@example.test");
+      expect(headers.get("Authorization-Key")).not.toBe("fixture-public-key");
+      const remote = url.searchParams.get("RemoteIndicator") === "True";
+      const title = url.searchParams.get("PositionTitle");
+      const titleToken = title === "Software Engineer" ? "software" : "python";
+      expect(["Software Engineer", "Python Developer"]).toContain(title);
+      const descriptor = {
+        PositionID: `${titleToken}-${remote ? "remote" : "nearby"}`,
+        PositionTitle: title,
+        PositionURI: `https://www.usajobs.gov/GetJob/ViewDetails/${titleToken}-${remote ? "7001" : "7002"}`,
+        ApplyURI: [`https://apply.example.test/federal/${titleToken}-${remote ? "7001" : "7002"}?source=usajobs`],
+        OrganizationName: "Synthetic Federal Office",
+        PositionLocationDisplay: remote ? "Washington, DC" : "Los Angeles, California",
+        PositionLocation: remote
+          ? [{ LocationName: "Washington, DC", CountryCode: "United States", Latitude: 38.90, Longitude: -77.03 }]
+          : [
+            { LocationName: "Washington, DC", CountryCode: "United States", Latitude: 38.90, Longitude: -77.03 },
+            { LocationName: "Los Angeles, California", CountryCode: "United States", Latitude: 34.05, Longitude: -118.24 },
+          ],
+        RemoteIndicator: remote,
+        ApplicationCloseDate: future,
+        JobGrade: [{ Code: "GS-07" }],
+        PositionRemuneration: [{ MinimumRange: "70000", MaximumRange: "90000", RateIntervalCode: "PA", Description: "Per Year" }],
+        UserArea: { Details: { JobSummary: "Synthetic role. Required: Python.",
+          Requirements: "Required: Python.", WhoMayApply: { Name: "The public" },
+          HiringPaths: [{ Name: "The public" }], SecurityClearanceRequired: false } },
+      };
+      return Response.json({ SearchResult: { SearchResultItems: [{ MatchedObjectId: `${titleToken}-${remote ? 7001 : 7002}`, MatchedObjectDescriptor: descriptor },
+        ], UserArea: { NumberOfPages: "1" } } });
+    });
+
+    const response = await post(searchJobs, {
+      resumeText: "Python developer.", targetTitles: ["Software Engineer", "Python Developer"], searchMode: "both",
+      location: "Los Angeles, CA", radiusMiles: 25, seniority: "entry",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.meta.providers).toContain("usajobs");
+    expect(data.meta.titleSearches).toEqual([
+      expect.objectContaining({ title: "Software Engineer", status: "succeeded" }),
+      expect.objectContaining({ title: "Python Developer", status: "succeeded" }),
+    ]);
+    const visible = allVisibleJobs(data) as Array<Record<string, unknown>>;
+    expect(visible).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: "USAJOBS", sourceAttribution: "USAJOBS", url: "https://apply.example.test/federal/software-7001?source=usajobs" }),
+      expect.objectContaining({ source: "USAJOBS", sourceAttribution: "USAJOBS", url: "https://apply.example.test/federal/software-7002?source=usajobs" }),
+      expect.objectContaining({ source: "USAJOBS", sourceAttribution: "USAJOBS", url: "https://apply.example.test/federal/python-7001?source=usajobs" }),
+      expect.objectContaining({ source: "USAJOBS", sourceAttribution: "USAJOBS", url: "https://apply.example.test/federal/python-7002?source=usajobs" }),
+    ]));
+    expect(visible).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nearestDutyStation: "Los Angeles, California", locationDistanceStatus: "verified" }),
+    ]));
+    expect(providerFetch).toHaveBeenCalledTimes(4);
+    expect(data).not.toHaveProperty("USAJOBS_API_KEY");
+    expect(JSON.stringify(data)).not.toContain("server-only-synthetic-key");
+    expect(providerFetch.mock.calls.every(([input]) => !String(input).includes("Python developer"))).toBe(true);
+  });
+
+  it("fails closed when the USAJOBS server flag lacks its private credential configuration", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("USAJOBS_ENABLED", "true");
+    env.delete("USAJOBS_API_KEY");
+    env.delete("USAJOBS_USER_AGENT");
+    const response = await post(searchJobs, {
+      resumeText: "Synthetic Python résumé", targetTitles: ["Python Developer"], searchMode: "remote",
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "provider_failure", provider: "USAJOBS" });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1093,16 +1197,53 @@ function expectGroundedDraft(data: { resume: string; cover_letter: string }) {
 }
 
 describe("tailor-application", () => {
-  it("does not forward a persisted Himalayas listing to external AI providers", async () => {
+  it.each(["Himalayas", "USAJOBS"])("does not forward persisted %s listing content to external AI providers", async (source) => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("OPENAI_API_KEY", "fixture-openai");
-    storedJobSource = "Himalayas";
+    storedJobSource = source;
     const jobId = "81639c92-e478-48b8-9db5-8c6492793031";
     const response = await post(tailorApplication, {
       ...tailorRequest, job: { ...tailorRequest.job, id: jobId, source: "Adzuna" },
     });
     expect(response.status).toBe(200);
     expect((await response.json()).resume).toContain("Review your original experience for this role.");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["USAJOBS", "https://careers.example.test/job"],
+    ["User provided", "https://agency.usajobs.gov/job/1"],
+    ["User provided", "https://jobs.himalayas.app/role/1"],
+    ["Adzuna", "https://usajobs.gov.attacker.example/job/1"],
+    ["Adzuna", "https://usajobs.gov@attacker.example/job/1"],
+  ])("blocks external tailoring for pasted provenance (%s)", async (source, sourceUrl) => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    env.set("OPENAI_API_KEY", "fixture-openai");
+    storedJobSource = source;
+    storedJobSourceUrl = sourceUrl;
+    const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "Adzuna" } });
+    expect(response.status).toBe(200);
+    expect((await response.json()).resume).toContain("Review your original experience for this role.");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("does not prepare a new draft for a closed USAJOBS announcement", async () => {
+    storedJobSource = "USAJOBS";
+    storedJobExpiresAt = new Date(Date.now() - 60_000).toISOString();
+    const response = await post(tailorApplication, tailorRequest);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("announcement is closed");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("blocks local draft preparation after a confirmed USAJOBS eligibility conflict", async () => {
+    storedJobSource = "USAJOBS";
+    storedJobDescription = "Applicants must be United States citizens.";
+    storedJobMetadata = { provider: "usajobs", whoMayApply: "United States Citizens" };
+    storedProfile = { eligibility: { federal: { citizenship: "permanent_resident" } } };
+    const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "USAJOBS" } });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("confirmed mandatory eligibility conflict") });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1223,14 +1364,38 @@ describe("tailor-application", () => {
 describe("assess-fit", () => {
   const request = { resume: tailorRequest.resume, jobDescription: "Backend Engineer", jobId: "81639c92-e478-48b8-9db5-8c6492793031" };
 
-  it("keeps persisted Himalayas listing descriptions out of external AI providers", async () => {
+  it.each(["Himalayas", "USAJOBS"])("keeps persisted %s listing descriptions out of external AI providers", async (source) => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
-    storedJobSource = "Himalayas";
+    storedJobSource = source;
     const response = await post(assessFit, {
       ...request, jobId: "81639c92-e478-48b8-9db5-8c6492793031", source: "Adzuna",
     });
     expect(response.status).toBe(200);
     expect((await response.json()).assessment).toContain("was not sent to an external AI provider");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["User provided", "https://agency.usajobs.gov/job/1"],
+    ["User provided", "https://jobs.himalayas.app/role/1"],
+    ["Adzuna", "https://usajobs.gov.attacker.example/job/1"],
+  ])("does not send manually pasted restricted-provider listing content to AI (%s)", async (source, sourceUrl) => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    storedJobSource = source;
+    storedJobSourceUrl = sourceUrl;
+    const response = await post(assessFit, { ...request, source: "Adzuna" });
+    expect(response.status).toBe(200);
+    expect((await response.json()).assessment).toContain("was not sent to an external AI provider");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps closed USAJOBS assessment out of active recommendations and AI", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    storedJobSource = "USAJOBS";
+    storedJobExpiresAt = new Date(Date.now() - 60_000).toISOString();
+    const response = await post(assessFit, request);
+    expect(response.status).toBe(200);
+    expect((await response.json()).assessment).toContain("announcement is closed");
     expect(providerFetch).not.toHaveBeenCalled();
   });
 

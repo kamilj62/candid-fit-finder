@@ -32,6 +32,7 @@ function isAgentJob(value: unknown): value is AgentJob {
     typeof value.company === "string" &&
     typeof value.location === "string" &&
     typeof value.description === "string" &&
+    (value.providerMetadata === undefined || isRecord(value.providerMetadata)) &&
     (value.source === undefined || typeof value.source === "string") &&
     typeof value.fitScore === "number" &&
     Number.isFinite(value.fitScore) &&

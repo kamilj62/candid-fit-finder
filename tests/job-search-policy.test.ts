@@ -98,4 +98,13 @@ describe("production job-search policy", () => {
     expect(results.primary[1].queryTitle).toBe("Python Developer");
     expect(results.primary[0].recommendation).toBe(results.primary[1].recommendation);
   });
+
+  it("uses the nearest verified duty station as a distance tie-break without treating unknown distance as verified", () => {
+    const result = applySearchRankingPolicy([
+      listing({ externalId: "far", locationDistanceStatus: "verified", nearestDutyStationMiles: 20 }),
+      listing({ externalId: "near", locationDistanceStatus: "verified", nearestDutyStationMiles: 3 }),
+      listing({ externalId: "unknown", locationDistanceStatus: "unknown" }),
+    ], input, { titleFairness: false });
+    expect(result.primary.map((item) => item.externalId)).toEqual(["near", "far", "unknown"]);
+  });
 });

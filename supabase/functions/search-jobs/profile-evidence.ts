@@ -38,6 +38,12 @@ export type ExplicitEligibilityClaim = {
   graduationDate: string;
   years: number | null;
 };
+export type FederalEligibilitySnapshot = {
+  citizenship: "unknown" | "us_citizen" | "us_national" | "permanent_resident" | "other_authorized" | "not_eligible";
+  veteran: "unknown" | "veteran" | "not_veteran";
+  federalEmployment: "unknown" | "current_or_former" | "none";
+  clearance: "unknown" | "none" | "confidential" | "secret" | "top_secret" | "sci" | "other";
+};
 export type CandidateProfileSnapshot = {
   technicalSkills: string[];
   education: ProfileEducationRecord[];
@@ -48,6 +54,8 @@ export type CandidateProfileSnapshot = {
   currentEnrollment: ExplicitEligibilityClaim;
   recentGraduate: ExplicitEligibilityClaim;
   professionalExperience: ExplicitEligibilityClaim;
+  /** Optional self-declarations. These are never inferred from résumé text. */
+  federalEligibility: FederalEligibilitySnapshot;
 };
 export type ProfileEvidence = {
   skills: CandidateSkillEvidence[];
@@ -57,11 +65,14 @@ export type ProfileEvidence = {
 export function emptyCandidateProfile(): CandidateProfileSnapshot {
   return {
     technicalSkills: [], education: [], employment: [], certifications: [], projects: [], educationHistoryComplete: false,
-    currentEnrollment: emptyClaim(), recentGraduate: emptyClaim(), professionalExperience: emptyClaim(),
+    currentEnrollment: emptyClaim(), recentGraduate: emptyClaim(), professionalExperience: emptyClaim(), federalEligibility: emptyFederalEligibility(),
   };
 }
 
 const emptyClaim = (): ExplicitEligibilityClaim => ({ status: "unknown", degreeLevel: "unknown", fieldOfStudy: "", graduationDate: "", years: null });
+export const emptyFederalEligibility = (): FederalEligibilitySnapshot => ({
+  citizenship: "unknown", veteran: "unknown", federalEmployment: "unknown", clearance: "unknown",
+});
 const bounded = (value: unknown, limit: number): string => typeof value === "string" ? value.trim().slice(0, limit) : "";
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -96,6 +107,17 @@ function eligibilityClaim(value: unknown): ExplicitEligibilityClaim {
     fieldOfStudy: bounded(item.field_of_study, 120),
     graduationDate: bounded(item.graduation_date, 40),
     years,
+  };
+}
+function federalEligibility(value: unknown): FederalEligibilitySnapshot {
+  const item = record(value) ?? {};
+  const isOneOf = <T extends string>(candidate: unknown, allowed: readonly T[]): T =>
+    typeof candidate === "string" && allowed.includes(candidate as T) ? candidate as T : "unknown" as T;
+  return {
+    citizenship: isOneOf(item.citizenship, ["us_citizen", "us_national", "permanent_resident", "other_authorized", "not_eligible"] as const),
+    veteran: isOneOf(item.veteran, ["veteran", "not_veteran"] as const),
+    federalEmployment: isOneOf(item.federal_employment, ["current_or_former", "none"] as const),
+    clearance: isOneOf(item.clearance, ["none", "confidential", "secret", "top_secret", "sci", "other"] as const),
   };
 }
 
@@ -146,6 +168,7 @@ export function normalizeCandidateProfile(value: unknown): CandidateProfileSnaps
     currentEnrollment: eligibilityClaim(eligibility.current_enrollment),
     recentGraduate: eligibilityClaim(eligibility.recent_graduate),
     professionalExperience: eligibilityClaim(eligibility.professional_experience_years),
+    federalEligibility: federalEligibility(eligibility.federal),
   };
 }
 

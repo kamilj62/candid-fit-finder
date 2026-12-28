@@ -4,6 +4,7 @@ import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 import { candidateFactsOnly } from "../_shared/application-safety.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
+import { isClosedUSAJobsListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
 
 const SYSTEM_PROMPT = `You are an AI assistant representing a job candidate. You speak in FIRST PERSON as the candidate.
 
@@ -100,8 +101,11 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
     // Use the owner-independent canonical listing text from the database. A
     // client cannot pair Himalayas content with a forged source label or ID.
     const jobDescription = persistedJob.description;
+    if (isClosedUSAJobsListing(persistedJob)) {
+      return jsonResponse({ assessment: "This USAJOBS announcement is closed or its application deadline could not be verified. Historical information remains available, but it is not an active recommendation.", verdict: "review" });
+    }
     const profile = normalizeCandidateProfile(await context.readCandidateProfile());
-    const eligibility = assessMandatoryEligibility(jobDescription, resume, profile);
+    const eligibility = assessMandatoryEligibility(jobDescription, resume, profile, new Date(), persistedJob.providerMetadata);
     const eligibilityOutput = eligibility.status === "not_required" ? {} : { eligibilityAssessment: eligibility };
     if (eligibility.status === "incompatible") {
       const conflicts = eligibility.conflicts.join("; ");
@@ -112,11 +116,12 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
       });
     }
 
-    // Himalayas' listing text stays in Candidate Fit Finder until external AI
-    // use is explicitly cleared. Provenance is read server-side for saved jobs.
-    if (persistedJob.source.toLowerCase() === "himalayas") {
+    // Provider listing content stays local for both providers until each source
+    // has an explicit external-AI permission decision. Provenance is server-read.
+    const provenance = resolveExternalAIProvenance(persistedJob);
+    if (provenance.blocked) {
       return jsonResponse({
-        assessment: "This Himalayas listing was not sent to an external AI provider. Use the local estimated-fit reasons and unresolved requirements for review.",
+        assessment: `This ${provenance.provider === "unresolved" ? "listing with unresolved source provenance" : provenance.provider} content was not sent to an external AI provider. Use the local estimated-fit reasons and unresolved requirements for review.`,
         verdict: "review",
         ...eligibilityOutput,
       });

@@ -22,10 +22,16 @@ type ProfileEligibility = {
   current_enrollment: { status: ClaimStatus; degree_level: string; field_of_study: string };
   recent_graduate: { status: ClaimStatus; degree_level: string; field_of_study: string; graduation_date: string };
   professional_experience_years: { status: ClaimStatus; years: string };
+  federal: {
+    citizenship: "unknown" | "us_citizen" | "us_national" | "permanent_resident" | "other_authorized" | "not_eligible";
+    veteran: "unknown" | "veteran" | "not_veteran";
+    federal_employment: "unknown" | "current_or_former" | "none";
+    clearance: "unknown" | "none" | "confidential" | "secret" | "top_secret" | "sci" | "other";
+  };
 };
 type DuplicateDecision = { merge: boolean; choices: Record<string, "existing" | "import">; confirmImported?: boolean };
 const blankEntry: HistoryEntry = { organization: "", title: "", start: "", end: "", verified: false, confirmation_status: "unconfirmed", experience_type: "unknown", summary: "", technologies: "", date_text: "", credential_type: "unknown", completion_status: "not_stated", evidence: "", degree_level: "unknown", field_of_study: "", enrollment_status: "unknown", graduation_date: "" };
-const blankEligibility: ProfileEligibility = { education_history_complete: false, current_enrollment: { status: "unknown", degree_level: "unknown", field_of_study: "" }, recent_graduate: { status: "unknown", degree_level: "unknown", field_of_study: "", graduation_date: "" }, professional_experience_years: { status: "unknown", years: "" } };
+const blankEligibility: ProfileEligibility = { education_history_complete: false, current_enrollment: { status: "unknown", degree_level: "unknown", field_of_study: "" }, recent_graduate: { status: "unknown", degree_level: "unknown", field_of_study: "", graduation_date: "" }, professional_experience_years: { status: "unknown", years: "" }, federal: { citizenship: "unknown", veteran: "unknown", federal_employment: "unknown", clearance: "unknown" } };
 
 function profileEligibility(value?: Json): ProfileEligibility {
   if (!isRecord(value)) return { ...blankEligibility, current_enrollment: { ...blankEligibility.current_enrollment }, recent_graduate: { ...blankEligibility.recent_graduate }, professional_experience_years: { ...blankEligibility.professional_experience_years } };
@@ -42,7 +48,17 @@ function profileEligibility(value?: Json): ProfileEligibility {
     current_enrollment: { status: current.status, degree_level: typeof current.item.degree_level === "string" ? current.item.degree_level : "unknown", field_of_study: typeof current.item.field_of_study === "string" ? current.item.field_of_study : "" },
     recent_graduate: { status: graduate.status, degree_level: typeof graduate.item.degree_level === "string" ? graduate.item.degree_level : "unknown", field_of_study: typeof graduate.item.field_of_study === "string" ? graduate.item.field_of_study : "", graduation_date: typeof graduate.item.graduation_date === "string" ? graduate.item.graduation_date : "" },
     professional_experience_years: { status: experience.status, years: typeof experience.item.years === "number" ? String(experience.item.years) : "" },
+    federal: isRecord(value.federal) ? {
+      citizenship: isChoice(value.federal.citizenship, ["us_citizen", "us_national", "permanent_resident", "other_authorized", "not_eligible"] as const),
+      veteran: isChoice(value.federal.veteran, ["veteran", "not_veteran"] as const),
+      federal_employment: isChoice(value.federal.federal_employment, ["current_or_former", "none"] as const),
+      clearance: isChoice(value.federal.clearance, ["none", "confidential", "secret", "top_secret", "sci", "other"] as const),
+    } : { ...blankEligibility.federal },
   };
+}
+
+function isChoice<const T extends readonly string[]>(value: unknown, choices: T): T[number] | "unknown" {
+  return typeof value === "string" && choices.includes(value) ? value : "unknown";
 }
 
 function recordConfirmation(value: unknown, legacyVerified: unknown): ClaimStatus {
@@ -252,6 +268,7 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
           current_enrollment: { ...eligibility.current_enrollment, field_of_study: eligibility.current_enrollment.field_of_study.trim() },
           recent_graduate: { ...eligibility.recent_graduate, field_of_study: eligibility.recent_graduate.field_of_study.trim(), graduation_date: eligibility.recent_graduate.graduation_date || null },
           professional_experience_years: { status: eligibility.professional_experience_years.status, years: professionalYears },
+          federal: eligibility.federal,
         }, minimum_salary, maximum_salary,
         preferred_titles: list(form.preferred_titles), technical_skills: list(form.technical_skills),
         experience_level: form.experience_level || null,
@@ -359,6 +376,32 @@ function ProfileForm({ profile }: { profile: Profile | null }) {
           <Field label="How many years of relevant professional experience do you have?"><select className={selectClass} value={eligibility.professional_experience_years.status} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { ...old.professional_experience_years, status: event.target.value as ClaimStatus } }))}><option value="unknown">I’m not sure / prefer not to say</option><option value="unconfirmed">I have a number, but haven’t confirmed it</option><option value="confirmed">I can confirm the number below</option><option value="contradicted">Conflicting information needs review</option></select></Field>
           {(eligibility.professional_experience_years.status === "confirmed" || eligibility.professional_experience_years.status === "unconfirmed") && <Field label="Years (enter 0 if none; leave unknown if you’re unsure)"><Input type="number" min={0} max={60} step={0.5} value={eligibility.professional_experience_years.years} onChange={(event) => setEligibility((old) => ({ ...old, professional_experience_years: { ...old.professional_experience_years, years: event.target.value, status: old.professional_experience_years.status === "confirmed" ? "unconfirmed" : old.professional_experience_years.status } }))} /></Field>}
         </div>
+        <details className="mt-4 rounded-lg border border-border px-3 py-2">
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-primary">Federal hiring details (optional)</summary>
+          <p className="mb-3 text-sm text-muted-foreground">Only choose details you confirm yourself. These are not inferred from a résumé and are not sent to job providers.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Citizenship or work eligibility for federal roles">
+              <select className={selectClass} value={eligibility.federal.citizenship} onChange={(event) => setEligibility((old) => ({ ...old, federal: { ...old.federal, citizenship: event.target.value as typeof old.federal.citizenship } }))}>
+                <option value="unknown">Not provided / unsure</option><option value="us_citizen">I confirm I am a U.S. citizen</option><option value="us_national">I confirm I am a U.S. national</option><option value="permanent_resident">I confirm I am a lawful permanent resident</option><option value="other_authorized">I confirm another eligibility basis</option><option value="not_eligible">I confirm I do not meet the stated citizenship/work eligibility</option>
+              </select>
+            </Field>
+            <Field label="Veteran hiring-path eligibility">
+              <select className={selectClass} value={eligibility.federal.veteran} onChange={(event) => setEligibility((old) => ({ ...old, federal: { ...old.federal, veteran: event.target.value as typeof old.federal.veteran } }))}>
+                <option value="unknown">Not provided / unsure</option><option value="veteran">I confirm I am eligible for a veteran hiring path</option><option value="not_veteran">I confirm I am not eligible for a veteran hiring path</option>
+              </select>
+            </Field>
+            <Field label="Federal employee hiring-path eligibility">
+              <select className={selectClass} value={eligibility.federal.federal_employment} onChange={(event) => setEligibility((old) => ({ ...old, federal: { ...old.federal, federal_employment: event.target.value as typeof old.federal.federal_employment } }))}>
+                <option value="unknown">Not provided / unsure</option><option value="current_or_former">I confirm I meet the federal employee or status path stated</option><option value="none">I confirm I do not meet a federal employee or status path</option>
+              </select>
+            </Field>
+            <Field label="Current security clearance (if you choose to provide it)">
+              <select className={selectClass} value={eligibility.federal.clearance} onChange={(event) => setEligibility((old) => ({ ...old, federal: { ...old.federal, clearance: event.target.value as typeof old.federal.clearance } }))}>
+                <option value="unknown">Not provided / unsure</option><option value="none">I confirm I do not currently hold a clearance</option><option value="confidential">Confidential</option><option value="secret">Secret</option><option value="top_secret">Top Secret</option><option value="sci">SCI access</option><option value="other">Another clearance level</option>
+              </select>
+            </Field>
+          </div>
+        </details>
       </Panel>
       <Panel title="Job preferences">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

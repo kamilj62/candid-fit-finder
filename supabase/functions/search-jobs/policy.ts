@@ -29,7 +29,9 @@ export interface SearchPolicyListing {
   descriptionIncomplete: boolean;
   workplace: Workplace;
   locationDistanceStatus?: "verified" | "unknown";
+  nearestDutyStationMiles?: number;
   queryTitle?: string;
+  providerMetadata?: Record<string, unknown>;
 }
 
 export interface SearchPolicyInput {
@@ -195,7 +197,9 @@ function scoreListing<T extends SearchPolicyListing>(
     (productionRequiredYears !== null && candidateProductionYears === null);
   const entryPreferenceConflict = Boolean(input.seniority === "entry" && requiredYears !== null && requiredYears >= 3);
   const remoteWorkplaceConflict = Boolean(input.searchMode === "remote" && workplaceAssessment.conflict);
-  const eligibilityAssessment = assessMandatoryEligibility(listing.description, input.resume, input.profile ?? emptyCandidateProfile(), new Date());
+  const eligibilityAssessment = assessMandatoryEligibility(
+    listing.description, input.resume, input.profile ?? emptyCandidateProfile(), new Date(), listing.providerMetadata,
+  );
   const needsReview = unknownRequired || hasAmbiguous || hasUnmappedLevel || eligibilityAssessment.status === "unknown";
   const recommendation: Recommendation = eligibilityAssessment.status === "incompatible" || insufficient || explicitDescriptionMismatch || remoteWorkplaceConflict ? "skip"
     : eligibilityAssessment.status === "unknown" ? "maybe"
@@ -296,11 +300,11 @@ function explicitDescriptionSeniority(description: string): Seniority | null {
   return null;
 }
 
-function sortByRecommendationAndScore<T extends { recommendation: Recommendation; fitScore: number }>(items: T[]): T[] {
-  return [...items].sort((a, b) => recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore);
+function sortByRecommendationAndScore<T extends { recommendation: Recommendation; fitScore: number; locationDistanceStatus?: "verified" | "unknown"; nearestDutyStationMiles?: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => recommendationOrder[a.recommendation] - recommendationOrder[b.recommendation] || b.fitScore - a.fitScore || compareVerifiedDistance(a, b));
 }
 
-function fairWithinScoreBands<T extends { recommendation: Recommendation; fitScore: number; queryTitle?: string }>(items: T[]): T[] {
+function fairWithinScoreBands<T extends { recommendation: Recommendation; fitScore: number; queryTitle?: string; locationDistanceStatus?: "verified" | "unknown"; nearestDutyStationMiles?: number }>(items: T[]): T[] {
   const sorted = sortByRecommendationAndScore(items);
   const result: T[] = [];
   const titleCounts = new Map<string, number>();
@@ -314,6 +318,9 @@ function fairWithinScoreBands<T extends { recommendation: Recommendation; fitSco
       let selectedCount = titleCount(titleCounts, band[0]);
       for (let index = 1; index < band.length; index += 1) {
         const count = titleCount(titleCounts, band[index]);
+        // The initial sort applies verified distance only after an exact score
+        // tie. Do not let distance reorder near-score candidates inside a
+        // fairness band; those are not score ties and can change relevance.
         if (count < selectedCount) {
           selectedIndex = index;
           selectedCount = count;
@@ -327,6 +334,19 @@ function fairWithinScoreBands<T extends { recommendation: Recommendation; fitSco
     start = end;
   }
   return result;
+}
+
+function compareVerifiedDistance(
+  a: { locationDistanceStatus?: "verified" | "unknown"; nearestDutyStationMiles?: number },
+  b: { locationDistanceStatus?: "verified" | "unknown"; nearestDutyStationMiles?: number },
+): number {
+  const rank = (item: typeof a) => item.locationDistanceStatus === "verified" ? 2 : item.locationDistanceStatus === "unknown" ? 1 : 0;
+  const difference = rank(b) - rank(a);
+  if (difference) return difference;
+  if (a.locationDistanceStatus === "verified" && b.locationDistanceStatus === "verified") {
+    return (a.nearestDutyStationMiles ?? Number.POSITIVE_INFINITY) - (b.nearestDutyStationMiles ?? Number.POSITIVE_INFINITY);
+  }
+  return 0;
 }
 
 function titleCount<T extends { queryTitle?: string }>(counts: Map<string, number>, item: T): number {
