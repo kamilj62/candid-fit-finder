@@ -1138,10 +1138,11 @@ def main() -> int:
         himalayas_outputs = run_pair(himalayas_redaction_sql, {
             "owner_id": OWNER_ID,
             "resume_id": RESUME_ID,
+            "himalayas_job_id": HIMALAYAS_JOB_ID,
             "himalayas_external_id": HIMALAYAS_EXTERNAL_ID,
-        "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
-        "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
-        "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
+            "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
+            "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
+            "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
         }, HIMALAYAS_REDACTION_BARRIER_ID)
         code, output = psql(
             """
