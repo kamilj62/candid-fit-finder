@@ -22,6 +22,24 @@ begin
 end;
 $$;
 
+create function pg_temp.normalized_himalayas_record(
+  p_id text, p_title text, p_description text, p_expires_at timestamptz
+) returns jsonb language sql stable as $$
+  select jsonb_build_object(
+    'provider', 'himalayas', 'providerJobId', p_id, 'sourceAttribution', 'Himalayas',
+    'title', p_title, 'company', 'Synthetic Employer', 'location', 'Remote · worldwide eligibility',
+    'description', p_description, 'descriptionCompleteness', 'full',
+    'originalUrl', 'https://himalayas.app/companies/example/jobs/' || p_id,
+    'applicationUrl', 'https://jobs.example.test/' || p_id, 'publishedAt', null,
+    'expiresAt', to_char(p_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'salaryMin', null, 'salaryMax', null,
+    'salaryCurrency', null, 'salaryPeriod', null, 'category', 'Engineering', 'workplace', 'remote',
+    'seniority', 'Entry level', 'employmentType', 'Full-time', 'geographicEligibility', 'Worldwide',
+    'locationRestrictions', '[]'::jsonb, 'geographicEligibilityStatus', 'eligible',
+    'availabilityCheckedAt', null
+  );
+$$;
+
 select pg_temp.check_true((select relrowsecurity from pg_class where oid = 'public.job_provider_query_cache'::regclass),
   'shared provider query cache has RLS enabled');
 select pg_temp.check_true(not has_table_privilege('authenticated', 'public.job_provider_query_cache', 'select')
@@ -146,18 +164,9 @@ begin
     'a second caller cannot start a concurrent refresh');
 
   v_claim := public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('a', 64), v_lease,
-    jsonb_build_array(jsonb_build_object(
-      'provider', 'himalayas', 'providerJobId', 'synthetic-1', 'sourceAttribution', 'Himalayas',
-      'title', 'Synthetic Software Engineer', 'company', 'Synthetic Employer', 'location', 'Remote · worldwide eligibility',
-      'description', 'Synthetic normalized provider description', 'descriptionCompleteness', 'full',
-      'originalUrl', 'https://himalayas.app/companies/example/jobs/synthetic-1',
-      'applicationUrl', 'https://jobs.example.test/synthetic-1', 'publishedAt', v_checked::text,
-      'expiresAt', (v_checked + interval '1 day')::text, 'salaryMin', 100000, 'salaryMax', 120000,
-      'salaryCurrency', 'USD', 'salaryPeriod', 'annual', 'category', 'Engineering', 'workplace', 'remote',
-      'seniority', 'Entry level', 'employmentType', 'Full-time', 'geographicEligibility', 'Worldwide',
-      'locationRestrictions', '[]'::jsonb, 'geographicEligibilityStatus', 'eligible',
-      'availabilityCheckedAt', v_checked::text
-    )));
+    jsonb_build_array(pg_temp.normalized_himalayas_record(
+      'synthetic-1', 'Synthetic Software Engineer', 'Synthetic normalized provider description',
+      v_checked + interval '1 day')));
   perform pg_temp.check_true(jsonb_array_length(v_claim) = 1
       and v_claim->0->>'providerJobId' = 'synthetic-1'
       and (v_claim->0->>'expiresAt')::timestamptz > clock_timestamp(),
@@ -171,8 +180,12 @@ begin
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64));
   perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64),
     (v_claim->>'lease_id')::uuid,
-    '[{"provider":"himalayas","providerJobId":"expired","expiresAt":"2020-01-01T00:00:00Z"},' ||
-    '{"provider":"himalayas","providerJobId":"current","expiresAt":"2030-01-01T00:00:00Z"}]'::jsonb);
+    jsonb_build_array(
+      pg_temp.normalized_himalayas_record('expired', 'Expired synthetic role', 'expired synthetic description',
+        v_checked - interval '1 day'),
+      pg_temp.normalized_himalayas_record('current', 'Current synthetic role', 'current synthetic description',
+        v_checked + interval '1 day')
+    ));
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('b', 64));
   perform pg_temp.check_true(v_claim->>'action' = 'fresh' and jsonb_array_length(v_claim->'records') = 1
       and v_claim->'records'->0->>'providerJobId' = 'current',
@@ -224,6 +237,9 @@ begin
   update public.job_provider_query_cache set refresh_lease_until = clock_timestamp() - interval '1 second'
     where provider = 'himalayas' and cache_key = repeat('d', 64);
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64));
+  v_new_lease := (v_claim->>'lease_id')::uuid;
+  perform pg_temp.check_true(v_claim->>'action' = 'refresh' and v_new_lease <> v_stale,
+    'a stale-closure scenario receives a distinct replacement lease');
   begin
     perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64), v_stale,
       '[]'::jsonb, array['synthetic-closed']);
@@ -243,10 +259,9 @@ begin
   -- Put closed content in more than one query snapshot to verify shared-cache
   -- removal is global, not limited to the query currently being refreshed.
   update public.job_provider_query_cache set records = jsonb_build_array(
-    jsonb_build_object('providerJobId', 'synthetic-closed', 'title', 'private listing title', 'description', 'private listing body',
-      'expiresAt', (v_checked + interval '1 day')::text),
-    jsonb_build_object('providerJobId', 'synthetic-open', 'title', 'open title', 'description', 'open body',
-      'expiresAt', (v_checked + interval '1 day')::text))
+    pg_temp.normalized_himalayas_record('synthetic-closed', 'private listing title', 'private listing body',
+      v_checked + interval '1 day'),
+    pg_temp.normalized_himalayas_record('synthetic-open', 'open title', 'open body', v_checked + interval '1 day'))
   where provider = 'himalayas' and cache_key = repeat('b', 64);
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('c', 64));
   perform public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('c', 64),
@@ -267,11 +282,12 @@ begin
       where c.provider = 'himalayas' and item.value->>'providerJobId' = 'synthetic-open'),
     'confirmed closed listing is removed from every shared snapshot while unrelated entries remain');
   v_claim := public.complete_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64), v_new_lease,
-    '[{"provider":"himalayas","providerJobId":"synthetic-closed","title":"late snapshot","description":"late body","expiresAt":"2030-01-01T00:00:00Z"}]'::jsonb);
+    jsonb_build_array(pg_temp.normalized_himalayas_record('synthetic-closed', 'Late synthetic role',
+      'late synthetic body', v_checked + interval '1 day')));
   perform pg_temp.check_true(jsonb_array_length(v_claim) = 0,
     'a concurrent title query cannot reinsert a tombstoned closed provider ID');
   perform pg_temp.check_true(jsonb_array_length(public.record_job_search(v_user, v_resume,
-      '[{"source":"Himalayas","externalId":"synthetic-closed"}]'::jsonb)) = 0,
+      jsonb_build_array(jsonb_build_object('source', 'Himalayas', 'externalId', 'synthetic-closed'))) = 0,
     'a stale search persistence request cannot recreate tombstoned provider content');
   perform pg_temp.check_true(exists (select 1 from public.applications where id = v_application and status = 'approved'
       and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
@@ -305,8 +321,8 @@ begin
       'https://himalayas.app/companies/example/jobs/synthetic-expired', v_checked - interval '1 second')
     returning id into v_expired_job;
   update public.job_provider_query_cache set records = jsonb_build_array(
-    jsonb_build_object('providerJobId', 'synthetic-expired', 'title', 'Expired Engineer', 'description', 'expired provider content',
-      'expiresAt', (v_checked - interval '1 second')::text))
+    pg_temp.normalized_himalayas_record('synthetic-expired', 'Expired Engineer', 'expired synthetic provider content',
+      v_checked - interval '1 second'))
   where provider = 'himalayas' and cache_key = repeat('b', 64);
   perform public.redact_himalayas_listing_content('{}'::text[], v_checked);
   perform pg_temp.check_true((select provider_redacted_at is not null and description = '' and title = 'Listing details removed'

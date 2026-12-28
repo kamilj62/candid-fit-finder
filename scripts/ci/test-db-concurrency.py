@@ -119,7 +119,7 @@ def main() -> int:
       'Synthetic Employer', 'Remote', 'Synthetic description to redact',
       'https://jobs.example.test/application', 'remote', 'Himalayas',
       'https://jobs.example.test/application', 'https://himalayas.app/companies/example/jobs/synthetic',
-      '2030-01-01T00:00:00Z'
+      clock_timestamp() + interval '1 day'
     );
 
     insert into public.job_matches (
@@ -616,12 +616,19 @@ def main() -> int:
               current_setting('candid_ci.owner_id')::uuid,
               current_setting('candid_ci.resume_id')::uuid,
               jsonb_build_array(jsonb_build_object(
+                'provider', 'himalayas', 'providerJobId', current_setting('candid_ci.external_id'),
                 'source', 'Himalayas', 'externalId', current_setting('candid_ci.external_id'),
                 'title', 'Synthetic delayed role', 'company', 'Synthetic Employer',
                 'location', 'Remote', 'description', 'Synthetic description to redact',
                 'url', 'https://jobs.example.test/application', 'applicationUrl', 'https://jobs.example.test/application',
                 'sourceUrl', 'https://himalayas.app/companies/example/jobs/synthetic',
-                'workplace', 'remote', 'sourceAttribution', 'Himalayas', 'expiresAt', '2030-01-01T00:00:00Z',
+                'workplace', 'remote', 'sourceAttribution', 'Himalayas', 'descriptionCompleteness', 'full',
+                'expiresAt', clock_timestamp() + interval '1 day',
+                'postedDate', null, 'salaryMin', null, 'salaryMax', null, 'salaryCurrency', null,
+                'salaryPeriod', null, 'category', 'Engineering', 'seniority', 'Entry level',
+                'employmentType', 'Full-time', 'geographicEligibility', 'Worldwide',
+                'locationRestrictions', '[]'::jsonb, 'geographicEligibilityStatus', 'eligible',
+                'availabilityCheckedAt', clock_timestamp(),
                 'fitScore', 70, 'recommendation', 'maybe', 'reasons', jsonb_build_array('synthetic'),
                 'gaps', '[]'::jsonb, 'requiredSkills', '[]'::jsonb, 'preferredSkills', '[]'::jsonb,
                 'uncertainties', '[]'::jsonb
@@ -683,7 +690,7 @@ def main() -> int:
         return 0
     finally:
         psql(
-            "delete from public.himalayas_listing_tombstones where external_id_hash = encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'); delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id') or external_id = :'himalayas_external_id'; delete from public.job_provider_request_budget where provider = 'adzuna'; update public.job_provider_controls set enabled = true, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
+            "delete from public.himalayas_listing_tombstones where external_id_hash = encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'); delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id') or external_id = :'himalayas_external_id'; delete from public.job_provider_request_budget where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
             {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID},
         )
 
