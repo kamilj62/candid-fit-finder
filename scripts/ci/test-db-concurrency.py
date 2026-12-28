@@ -52,11 +52,15 @@ REFERENCE_DELETE_BARRIER_ID = str(uuid.uuid4())
 HIMALAYAS_REDACTION_BARRIER_ID = str(uuid.uuid4())
 HIMALAYAS_EXTERNAL_ID = f"ci-himalayas-{uuid.uuid4()}"
 HIMALAYAS_JOB_ID = str(uuid.uuid4())
+HIMALAYAS_AGENT_BARRIER_ID = str(uuid.uuid4())
+HIMALAYAS_AGENT_EXTERNAL_ID = f"ci-himalayas-agent-{uuid.uuid4()}"
+HIMALAYAS_AGENT_JOB_ID = str(uuid.uuid4())
+HIMALAYAS_AGENT_RUN_ID = str(uuid.uuid4())
 UUID_PSQL_VARIABLES = frozenset({
     "owner_id", "resume_id", "series_id", "library_resume_id", "library_series_id",
     "reference_resume_id", "reference_series_id", "reference_job_id", "search_resume_id",
     "search_series_id", "compare_resume_id", "compare_resume_v2_id", "compare_series_id", "job_id",
-    "himalayas_job_id", "other_resume_id", "barrier_id",
+    "himalayas_job_id", "himalayas_agent_job_id", "himalayas_agent_run_id", "other_resume_id", "barrier_id",
 })
 
 
@@ -172,6 +176,23 @@ def main() -> int:
       :'owner_id', :'job_id', :'resume_id', 70, 'maybe', array['synthetic match'], array[]::text[]
     );
 
+    insert into public.job_matches (user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps)
+    values (:'owner_id', :'himalayas_job_id', :'resume_id', 70, 'maybe', array['synthetic'], array[]::text[]);
+
+    insert into public.jobs (
+      id, source, external_id, title, company, location, description, url, workplace,
+      source_attribution, application_url, source_url, provider_expires_at
+    ) values (
+      :'himalayas_agent_job_id', 'Himalayas', :'himalayas_agent_external_id', 'Synthetic agent race role',
+      'Synthetic Agent Employer', 'Remote', 'Synthetic agent description to redact',
+      'https://jobs.example.test/agent-application', 'remote', 'Himalayas',
+      'https://jobs.example.test/agent-application', 'https://himalayas.app/companies/example/jobs/agent-race',
+      clock_timestamp() + interval '1 day'
+    );
+
+    insert into public.agent_runs (id, user_id, operation, status)
+    values (:'himalayas_agent_run_id', :'owner_id', 'run-agent', 'running');
+
     insert into public.jobs (
       id, source, external_id, title, company, location, description, url, workplace
     ) values (
@@ -210,6 +231,9 @@ def main() -> int:
         "external_id": EXTERNAL_ID,
         "himalayas_job_id": HIMALAYAS_JOB_ID,
         "himalayas_external_id": HIMALAYAS_EXTERNAL_ID,
+        "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
+        "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
+        "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
     }
     code, output = psql(fixture_sql, variables)
     if code:
@@ -1055,6 +1079,7 @@ def main() -> int:
         select set_config('candid_ci.owner_id', :'owner_id', false);
         select set_config('candid_ci.resume_id', :'resume_id', false);
         select set_config('candid_ci.external_id', :'himalayas_external_id', false);
+        select set_config('candid_ci.himalayas_job_id', :'himalayas_job_id', false);
         select set_config('candid_ci.worker', :'worker', false);
         do $$
         declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
@@ -1090,6 +1115,15 @@ def main() -> int:
               ))
             );
           else
+            begin
+              insert into public.applications (user_id, job_id, resume_id)
+              values (current_setting('candid_ci.owner_id')::uuid,
+                current_setting('candid_ci.himalayas_job_id')::uuid,
+                current_setting('candid_ci.resume_id')::uuid);
+              raise notice 'CI_HIMA_APPLICATION=created';
+            exception when check_violation then
+              raise notice 'CI_HIMA_APPLICATION=rejected';
+            end;
             perform public.redact_himalayas_listing_content(
               array[current_setting('candid_ci.external_id')], clock_timestamp()
             );
@@ -1101,6 +1135,9 @@ def main() -> int:
             "owner_id": OWNER_ID,
             "resume_id": RESUME_ID,
             "himalayas_external_id": HIMALAYAS_EXTERNAL_ID,
+        "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
+        "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
+        "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
         }, HIMALAYAS_REDACTION_BARRIER_ID)
         code, output = psql(
             """
@@ -1114,6 +1151,117 @@ def main() -> int:
         if code or output.strip() != "0|1":
             print("Concurrent Himalayas persistence and redaction left active listing content.")
             for result in himalayas_outputs:
+                print(result[-2000:])
+            print(output[-2000:])
+            return code or 1
+        if marker_count(himalayas_outputs, "CI_HIMA_APPLICATION=") != 1:
+            print("Concurrent application creation did not produce exactly one created-or-rejected result.")
+            for result in himalayas_outputs:
+                print(result[-2000:])
+            return 1
+        code, output = psql(
+            """
+            select count(*) || '|' || case when coalesce(bool_and(
+              job_title_snapshot = 'Synthetic delayed role'
+              and company_snapshot = 'Synthetic Employer'
+              and source_attribution_snapshot = 'Himalayas'
+              and application_url_snapshot = 'https://jobs.example.test/application'
+            ), true) then '1' else '0' end
+            from public.applications where job_id = :'himalayas_job_id';
+            """,
+            {"himalayas_job_id": HIMALAYAS_JOB_ID},
+        )
+        if code or output.strip() not in {"0|1", "1|1"}:
+            print("Concurrent creation/redaction did not preserve an exact private application snapshot.")
+            print(output[-2000:])
+            return code or 1
+
+        himalayas_agent_sql = """
+        set role service_role;
+        insert into public.ci_concurrency_barrier (barrier_id, worker)
+        values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        select set_config('candid_ci.external_id', :'himalayas_agent_external_id', false);
+        select set_config('candid_ci.himalayas_agent_job_id', :'himalayas_agent_job_id', false);
+        select set_config('candid_ci.himalayas_agent_run_id', :'himalayas_agent_run_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then
+              raise exception 'Concurrent Himalayas agent-draft barrier timed out';
+            end if;
+            perform pg_sleep(0.02);
+          end loop;
+          if current_setting('candid_ci.worker') = '1' then
+            perform public.persist_agent_result(
+              current_setting('candid_ci.owner_id')::uuid,
+              current_setting('candid_ci.himalayas_agent_run_id')::uuid,
+              current_setting('candid_ci.resume_id')::uuid,
+              'completed', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb,
+              jsonb_build_array(jsonb_build_object(
+                'job', jsonb_build_object(
+                  'id', current_setting('candid_ci.himalayas_agent_job_id')::uuid,
+                  'fitScore', 72, 'recommendation', 'apply',
+                  'reasons', jsonb_build_array('Synthetic candidate fit'),
+                  'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb
+                ),
+                'assessment', jsonb_build_object('assessment', 'Synthetic assessment', 'verdict', 'proceed'),
+                'draft', jsonb_build_object('resume', 'Synthetic private agent draft', 'cover_letter', 'Synthetic private letter')
+              ))
+            );
+            raise notice 'CI_HIMA_AGENT=persisted';
+          else
+            perform public.redact_himalayas_listing_content(
+              array[current_setting('candid_ci.external_id')], clock_timestamp()
+            );
+            raise notice 'CI_HIMA_AGENT=redacted';
+          end if;
+        end;
+        $$;
+        """
+        himalayas_agent_outputs = run_pair(himalayas_agent_sql, {
+            "owner_id": OWNER_ID,
+            "resume_id": RESUME_ID,
+            "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
+            "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
+            "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
+        }, HIMALAYAS_AGENT_BARRIER_ID)
+        if marker_count(himalayas_agent_outputs, "CI_HIMA_AGENT=") != 2:
+            print("Concurrent Himalayas agent persistence and redaction did not both complete.")
+            for result in himalayas_agent_outputs:
+                print(result[-2000:])
+            return 1
+        code, output = psql(
+            """
+            select (select count(*) from public.jobs where source = 'Himalayas'
+              and external_id = :'himalayas_agent_external_id' and description <> '') as active_content,
+              (select count(*) from public.himalayas_listing_tombstones
+              where external_id_hash = encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')) as tombstone,
+              (select count(*) from public.agent_run_jobs where run_id = :'himalayas_agent_run_id'
+                and job_id = :'himalayas_agent_job_id' and provider_listing_redacted_at is not null
+                and fit_score = 0 and original_fit_score = 0 and eligibility_penalty = 0
+                and eligibility_penalties = '[]'::jsonb and eligibility_assessment = '{}'::jsonb
+                and recommendation = 'maybe' and reasons = '{}' and gaps = '{}' and uncertainties = '{}'
+                and assessment = 'Listing details removed after provider retention review.' and verdict = 'review'
+                and draft_resume = 'Synthetic private agent draft' and draft_cover_letter = 'Synthetic private letter'
+                and num_nonnulls(job_title_snapshot, company_snapshot, source_attribution_snapshot, application_url_snapshot) in (0, 4)
+                and (job_title_snapshot is null or job_title_snapshot = 'Synthetic agent race role')
+                and (company_snapshot is null or company_snapshot = 'Synthetic Agent Employer')
+                and (source_attribution_snapshot is null or source_attribution_snapshot = 'Himalayas')
+                and (application_url_snapshot is null or application_url_snapshot = 'https://jobs.example.test/agent-application')) as sanitized_drafts;
+            """,
+            {"himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
+             "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
+             "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID},
+        )
+        if code or output.strip() != "0|1|1":
+            print("Concurrent Himalayas agent persistence and redaction left active content or an actionable draft.")
+            for result in himalayas_agent_outputs:
                 print(result[-2000:])
             print(output[-2000:])
             return code or 1
@@ -1139,15 +1287,16 @@ def main() -> int:
         print("PASS: simultaneous service sessions enforced minute, daily, and monthly provider budgets independently.")
         print("PASS: simultaneous persistence sessions both rejected expired USAJOBS content at the database boundary.")
         print("PASS: simultaneous Jobicy refresh claims produced one lease and one cache-reuse response.")
-        print("PASS: concurrent Himalayas persistence and closure redaction cannot leave or restore active listing content.")
+        print("PASS: concurrent Himalayas search persistence and closure redaction cannot restore active listing content.")
+        print("PASS: concurrent Himalayas agent-draft persistence and closure redaction leave only sanitized history.")
         print("PASS: simultaneous version creation and default selection preserved sequence and single-default invariants.")
         print("PASS: simultaneous archival and deletion serialized without unsafe file or history removal.")
         print("PASS: persistent rows confirm exactly one run, one application, and one final monthly provider reservation.")
         return 0
     finally:
         psql(
-            "delete from public.himalayas_listing_tombstones where external_id_hash = encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id') or external_id = :'himalayas_external_id'; delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
-            {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
+            "delete from public.himalayas_listing_tombstones where external_id_hash in (encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'), encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id', :'himalayas_agent_job_id') or external_id in (:'himalayas_external_id', :'himalayas_agent_external_id'); delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
+            {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID, "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
         )
 
 

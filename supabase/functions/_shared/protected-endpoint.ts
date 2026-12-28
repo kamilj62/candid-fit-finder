@@ -20,6 +20,7 @@ type AgentQuota = {
 export type ServerJobRecord = {
   source: string; title: string; company: string; location: string; description: string;
   sourceUrl?: string | null; applicationUrl?: string | null; expiresAt?: string | null; closedAt?: string | null;
+  redactedAt?: string | null; providerIdTombstoned?: boolean;
   providerMetadata?: Record<string, unknown>;
 };
 export type ServerJobMatch = { fitScore: number; originalFitScore: number; recommendation: "apply" | "maybe" | "skip" };
@@ -312,7 +313,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
 
       const readJob = async (jobId: string): Promise<ServerJobRecord | null> => {
         if (!isUuid(jobId)) return null;
-        const query = new URLSearchParams({ select: "source,title,company,location,description,provider_metadata,source_url,application_url,provider_expires_at,provider_closed_at", id: `eq.${jobId}`, limit: "1" });
+        const query = new URLSearchParams({ select: "source,external_id,title,company,location,description,provider_metadata,source_url,application_url,provider_expires_at,provider_closed_at,provider_redacted_at", id: `eq.${jobId}`, limit: "1" });
         const jobHeaders: Record<string, string> = { apikey: secretKey };
         if (secretKey === legacyServiceKey) jobHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/jobs?${query}`, {
@@ -323,6 +324,21 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
         if (!response.ok) throw new Error("Job source lookup failed");
         const rows: unknown = await response.json();
         const row: unknown = Array.isArray(rows) ? rows[0] : null;
+        if (!isRecord(row) || typeof row.source !== "string" || typeof row.title !== "string" ||
+          typeof row.company !== "string" || typeof row.location !== "string" || typeof row.description !== "string") return null;
+        let providerIdTombstoned = false;
+        if (row.source.toLowerCase() === "himalayas" && row.provider_redacted_at == null && typeof row.external_id === "string") {
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(row.external_id));
+          const externalIdHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+          const tombstoneQuery = new URLSearchParams({ select: "external_id_hash", external_id_hash: `eq.${externalIdHash}`, limit: "1" });
+          const tombstoneResponse = await fetch(`${url}/rest/v1/himalayas_listing_tombstones?${tombstoneQuery}`, {
+            headers: jobHeaders, redirect: "error", signal: AbortSignal.timeout(5_000),
+          });
+          if (!tombstoneResponse.ok) throw new Error("Job lifecycle lookup failed");
+          const tombstones: unknown = await tombstoneResponse.json();
+          if (!Array.isArray(tombstones)) throw new Error("Invalid job lifecycle response");
+          providerIdTombstoned = tombstones.length > 0;
+        }
         return isRecord(row) && typeof row.source === "string" && typeof row.title === "string" &&
           typeof row.company === "string" && typeof row.location === "string" && typeof row.description === "string"
           ? { source: row.source, title: row.title, company: row.company, location: row.location, description: row.description,
@@ -330,6 +346,8 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
             applicationUrl: typeof row.application_url === "string" ? row.application_url : null,
             expiresAt: typeof row.provider_expires_at === "string" ? row.provider_expires_at : null,
             closedAt: typeof row.provider_closed_at === "string" ? row.provider_closed_at : null,
+            redactedAt: typeof row.provider_redacted_at === "string" ? row.provider_redacted_at : null,
+            providerIdTombstoned,
             ...(isRecord(row.provider_metadata) ? { providerMetadata: row.provider_metadata } : {}) }
           : null;
       };

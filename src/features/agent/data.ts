@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import type { Job } from "@/components/JobCard";
 import { isRecord } from "@/lib/function-responses";
+import { isInactiveHimalayasListing } from "./application-history";
 
 export type AgentResult = Tables<"agent_run_results"> & {
   jobs: (Tables<"agent_run_jobs"> & { listing: Tables<"jobs"> | null; currentResumeId?: string | null; currentResumeOverrideId?: string | null })[];
@@ -86,6 +87,7 @@ export function useMatches(scope: "recent" | "saved" | "dismissed" = "recent") {
       }
       const now = Date.now();
       return data.flatMap((match) => match.jobs &&
+        !isInactiveHimalayasListing(match.jobs, now) &&
         !(match.jobs.provider_expires_at && Date.parse(match.jobs.provider_expires_at) <= now)
         && !match.jobs.provider_closed_at && !match.jobs.provider_redacted_at
         ? [toJob(match.jobs, match, resumeScores.filter((score) => score.job_id === match.job_id), resumeLabels)] : []);

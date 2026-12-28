@@ -5,7 +5,7 @@ import { candidateFactsOnly } from "../_shared/application-safety.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { applyEligibilityAdjustedScore } from "../search-jobs/policy.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
-import { isClosedUSAJobsListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
+import { isClosedUSAJobsListing, isInactiveHimalayasListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
 
 const SYSTEM_PROMPT = `You are an AI assistant representing a job candidate. You speak in FIRST PERSON as the candidate.
 
@@ -105,6 +105,9 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
     if (isClosedUSAJobsListing(persistedJob)) {
       return jsonResponse({ assessment: "This USAJOBS announcement is closed or its application deadline could not be verified. Historical information remains available, but it is not an active recommendation.", verdict: "review" });
     }
+    if (isInactiveHimalayasListing(persistedJob)) {
+      return jsonResponse({ assessment: "This Himalayas listing is expired, closed, redacted, or cannot be verified as active. Historical application materials remain available, but it is not an active recommendation.", verdict: "review" });
+    }
     const profile = normalizeCandidateProfile(await context.readCandidateProfile());
     const eligibility = assessMandatoryEligibility(jobDescription, resume, profile, new Date(), persistedJob.providerMetadata);
     const eligibilityOutput = eligibility.status === "not_required" ? {} : { eligibilityAssessment: eligibility };
@@ -125,8 +128,9 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
       });
     }
 
-    // Provider listing content stays local for both providers until each source
-    // has an explicit external-AI permission decision. Provenance is server-read.
+    // External AI processing remains blocked for Himalayas and USAJOBS in this
+    // phase. Provenance is server-read; the provider permission alone does not
+    // enable transmission or replace user consent.
     const provenance = resolveExternalAIProvenance(persistedJob);
     if (provenance.blocked) {
       return jsonResponse({

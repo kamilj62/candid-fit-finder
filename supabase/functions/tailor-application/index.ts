@@ -4,7 +4,7 @@ import { isRecord, isUuid, jsonResponse } from "../_shared/http.ts";
 import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
-import { isClosedUSAJobsListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
+import { isClosedUSAJobsListing, isInactiveHimalayasListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
 
 const tailorInstructions = `${candidateFactsOnly}
 Select up to five of the numbered résumé lines that best support this role.
@@ -29,6 +29,13 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
   const jobId = isUuid(job.id) ? job.id : isUuid(body.jobId) ? body.jobId : null;
   const persistedJob = jobId ? await context.readJob(jobId) : null;
   if (jobId && !persistedJob) return jsonResponse({ error: "The saved job could not be verified" }, 404);
+  if (!persistedJob && resolveExternalAIProvenance({
+    source: typeof job.source === "string" ? job.source : null,
+    sourceUrl: typeof job.sourceUrl === "string" ? job.sourceUrl : typeof job.source_url === "string" ? job.source_url : typeof job.url === "string" ? job.url : null,
+    applicationUrl: typeof job.applicationUrl === "string" ? job.applicationUrl : typeof job.application_url === "string" ? job.application_url : null,
+  }).provider === "Himalayas") {
+    return jsonResponse({ error: "This Himalayas listing cannot be prepared because its active status could not be verified. Save and verify an active listing first." }, 409);
+  }
   if (persistedJob) {
     const persistedMatch = await context.readJobMatch(jobId!);
     // An explicit résumé override changes which version is used, never the
@@ -38,6 +45,9 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
     }
     if (isClosedUSAJobsListing(persistedJob)) {
       return jsonResponse({ error: "This USAJOBS announcement is closed or its application deadline could not be verified. Existing application history is preserved, but new preparation is unavailable." }, 409);
+    }
+    if (isInactiveHimalayasListing(persistedJob)) {
+      return jsonResponse({ error: "This Himalayas listing is expired, closed, redacted, or cannot be verified as active. Existing application history is preserved, but new preparation is unavailable." }, 409);
     }
     const profile = normalizeCandidateProfile(await context.readCandidateProfile());
     const eligibility = assessMandatoryEligibility(persistedJob.description, resume, profile, new Date(), persistedJob.providerMetadata);

@@ -24,6 +24,8 @@ let storedJobSourceUrl: string | null;
 let storedJobApplicationUrl: string | null;
 let storedJobExpiresAt: string | null;
 let storedJobClosedAt: string | null;
+let storedJobRedactedAt: string | null;
+let storedJobTombstoned: boolean;
 let storedJobMatch: { fit_score: number; original_fit_score: number; recommendation: "apply" | "maybe" | "skip" } | null;
 let authUser: unknown;
 let providerBudgetDecision: unknown;
@@ -82,6 +84,8 @@ beforeEach(() => {
   storedJobApplicationUrl = null;
   storedJobExpiresAt = null;
   storedJobClosedAt = null;
+  storedJobRedactedAt = null;
+  storedJobTombstoned = false;
   storedJobMatch = null;
   storedIds = new Map();
   providerFetch.mockReset().mockRejectedValue(new Error("Unexpected provider call in test"));
@@ -111,13 +115,18 @@ beforeEach(() => {
     }
     if (url.pathname === "/rest/v1/jobs") {
       expect(new Headers(init?.headers).get("apikey")).toBe("fixture-server-key");
-      return Response.json(storedJobSource ? [{ source: storedJobSource, title: "Backend Engineer", company: "Example Labs",
+      return Response.json(storedJobSource ? [{ source: storedJobSource, external_id: "synthetic-provider-id", title: "Backend Engineer", company: "Example Labs",
         location: "Remote", description: storedJobDescription,
         ...(storedJobSourceUrl ? { source_url: storedJobSourceUrl } : {}),
         ...(storedJobApplicationUrl ? { application_url: storedJobApplicationUrl } : {}),
         ...(storedJobExpiresAt ? { provider_expires_at: storedJobExpiresAt } : {}),
         ...(storedJobClosedAt ? { provider_closed_at: storedJobClosedAt } : {}),
+        ...(storedJobRedactedAt ? { provider_redacted_at: storedJobRedactedAt } : {}),
         ...(storedJobMetadata ? { provider_metadata: storedJobMetadata } : {}) }] : []);
+    }
+    if (url.pathname === "/rest/v1/himalayas_listing_tombstones") {
+      expect(new Headers(init?.headers).get("apikey")).toBe("fixture-server-key");
+      return Response.json(storedJobTombstoned ? [{ external_id_hash: "0".repeat(64) }] : []);
     }
     if (url.pathname === "/rest/v1/job_matches") {
       expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
@@ -1284,6 +1293,7 @@ describe("tailor-application", () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("OPENAI_API_KEY", "fixture-openai");
     storedJobSource = source;
+    if (source === "Himalayas") storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
     const jobId = "81639c92-e478-48b8-9db5-8c6492793031";
     const response = await post(tailorApplication, {
       ...tailorRequest, job: { ...tailorRequest.job, id: jobId, source: "Adzuna" },
@@ -1307,6 +1317,25 @@ describe("tailor-application", () => {
     const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "Adzuna" } });
     expect(response.status).toBe(200);
     expect((await response.json()).resume).toContain("Review your original experience for this role.");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing expiry", "missing"],
+    ["expired", "expired"],
+    ["closed", "closed"],
+    ["redacted", "redacted"],
+    ["tombstoned", "tombstoned"],
+  ])("rejects a Himalayas draft when lifecycle state is %s", async (_label, state) => {
+    storedJobSource = "Himalayas";
+    storedJobExpiresAt = state === "missing" ? null : new Date(Date.now() + 86_400_000).toISOString();
+    if (state === "expired") storedJobExpiresAt = new Date(Date.now() - 60_000).toISOString();
+    if (state === "closed") storedJobClosedAt = new Date().toISOString();
+    if (state === "redacted") storedJobRedactedAt = new Date().toISOString();
+    if (state === "tombstoned") storedJobTombstoned = true;
+    const response = await post(tailorApplication, tailorRequest);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("Himalayas listing is expired, closed, redacted, or cannot be verified as active");
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1352,6 +1381,18 @@ describe("tailor-application", () => {
       job: { ...tailorRequest.job, id: undefined, source: "Adzuna", description: "Himalayas-only synthetic listing content" },
     });
     expect(response.status).toBe(200);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("does not prepare an unpersisted listing identified as Himalayas without verifiable expiry", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    storedJobSource = null;
+    const response = await post(tailorApplication, {
+      ...tailorRequest,
+      job: { ...tailorRequest.job, id: undefined, source: "Himalayas", url: "https://himalayas.app/jobs/synthetic" },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("active status could not be verified") });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1463,6 +1504,7 @@ describe("assess-fit", () => {
   it.each(["Himalayas", "USAJOBS"])("keeps persisted %s listing descriptions out of external AI providers", async (source) => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     storedJobSource = source;
+    if (source === "Himalayas") storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
     const response = await post(assessFit, {
       ...request, jobId: "81639c92-e478-48b8-9db5-8c6492793031", source: "Adzuna",
     });
@@ -1485,6 +1527,26 @@ describe("assess-fit", () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["missing expiry", "missing"],
+    ["expired", "expired"],
+    ["closed", "closed"],
+    ["redacted", "redacted"],
+    ["tombstoned", "tombstoned"],
+  ])("returns review without external inference for a Himalayas listing that is %s", async (_label, state) => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    storedJobSource = "Himalayas";
+    storedJobExpiresAt = state === "missing" ? null : new Date(Date.now() + 86_400_000).toISOString();
+    if (state === "expired") storedJobExpiresAt = new Date(Date.now() - 60_000).toISOString();
+    if (state === "closed") storedJobClosedAt = new Date().toISOString();
+    if (state === "redacted") storedJobRedactedAt = new Date().toISOString();
+    if (state === "tombstoned") storedJobTombstoned = true;
+    const response = await post(assessFit, request);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ verdict: "review", assessment: expect.stringContaining("Himalayas listing is expired, closed, redacted, or cannot be verified as active") });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("keeps closed USAJOBS assessment out of active recommendations and AI", async () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     storedJobSource = "USAJOBS";
@@ -1504,6 +1566,18 @@ describe("assess-fit", () => {
     });
     expect(response.status).toBe(200);
     expect((await response.json()).verdict).toBe("review");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unpersisted Himalayas listing in review because expiry cannot be verified", async () => {
+    env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
+    const response = await post(assessFit, {
+      resume: tailorRequest.resume,
+      jobDescription: "Synthetic pasted Himalayas listing content",
+      source: "Himalayas",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ verdict: "review", assessment: expect.stringContaining("source could not be verified") });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 

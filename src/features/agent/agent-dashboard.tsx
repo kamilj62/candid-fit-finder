@@ -10,6 +10,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { isRecord } from "@/lib/function-responses";
 import { invokeMessage, messageFor, resumeLabel, type AgentResult, useRefreshWorkspace } from "./data";
 import { defaultSearchPreferences, loadSearchPreferences, saveSearchPreferences } from "./search-preferences";
+import { isInactiveHimalayasListing } from "./application-history";
 import { EmptyState, Field, Panel, selectClass } from "./presentation";
 
 type Profile = Tables<"candidate_profiles">;
@@ -234,7 +235,8 @@ function TransferDraft({ result, job, alreadyTracked, onTransferred }: {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const hasDraft = Boolean(job.draft_resume && job.draft_cover_letter);
-  const canTransfer = hasDraft && Boolean(job.listing);
+  const listingInactive = isInactiveHimalayasListing(job.listing);
+  const canTransfer = hasDraft && Boolean(job.listing) && !listingInactive;
 
   async function transfer() {
     if (!job.listing || !job.draft_resume || !job.draft_cover_letter) return;
@@ -267,6 +269,7 @@ function TransferDraft({ result, job, alreadyTracked, onTransferred }: {
 
   if (!hasDraft) return <p className="mt-3 text-sm text-muted-foreground">No suggested application draft for this job.</p>;
   if (alreadyTracked) return <p className="mt-3 text-sm">Already in Applications: <Link className="inline-flex min-h-11 items-center text-primary hover:underline" to={`/applications?id=${alreadyTracked.id}`}>open existing application</Link>. Its materials were left unchanged.</p>;
+  if (listingInactive) return <p className="mt-3 text-sm text-muted-foreground">This Himalayas listing is no longer active. The saved draft remains in your private agent history and cannot be transferred into a new application.</p>;
 
   return (
       <div className="mt-3 space-y-2">
@@ -312,12 +315,18 @@ function ResultJobCard({ result, job, application, resumeOptions, onResumeSelect
   const selectedResumeScoreLabel = orderedResumeScores.find((score) => score.resumeId === selectedForPreparationId)?.resumeLabel;
   const selectedForPreparationLabel = typeof selectedResumeScoreLabel === "string" ? selectedResumeScoreLabel
     : selectedResumeFromOptions ? resumeLabel(selectedResumeFromOptions) : "Selected active résumé";
+  const listingInactive = isInactiveHimalayasListing(listing);
+  const displayTitle = listingInactive ? job.job_title_snapshot ?? "Listing details removed" : listing.title;
+  const displayCompany = listingInactive ? job.company_snapshot ?? "Listing details removed" : listing.company;
+  const displayAttribution = listingInactive ? job.source_attribution_snapshot : listing.source_attribution;
+  const historicalApplicationUrl = listingInactive ? job.application_url_snapshot : null;
   return (
     <li className="border-b border-border py-3 first:pt-0 last:border-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h4 className="font-medium">{listing.title} · {listing.company}</h4>
-          <p className="text-sm text-muted-foreground">{listing.location}</p>
+          <h4 className="font-medium">{displayTitle} · {displayCompany}</h4>
+          <p className="text-sm text-muted-foreground">{listingInactive ? "Provider listing expired or closed" : listing.location}</p>
+          {displayAttribution && <p className="mt-1 text-xs text-muted-foreground">Source · {displayAttribution}{listingInactive ? " · historical" : ""}</p>}
           {!!recommendedResume && <p className="mt-1 break-words text-xs text-primary"><span className="font-semibold">Recommended résumé · </span>{String(recommendedResume.resumeLabel)}</p>}
           {selectedForPreparationId && <p className="mt-0.5 break-words text-xs text-slate-600"><span className="font-semibold">Selected for preparation · </span>{selectedForPreparationLabel}</p>}
         </div>
@@ -337,7 +346,8 @@ function ResultJobCard({ result, job, application, resumeOptions, onResumeSelect
           {job.currentResumeOverrideId === score.resumeId && <Button type="button" size="sm" variant="ghost" className="ml-2 mt-2" disabled={selectionBusy} onClick={async () => { setSelectionBusy(true); try { await onResumeSelection(job.job_id, null); } finally { setSelectionBusy(false); } }}>Restore recommended</Button>}
         </div>)}</div>
       </details>}
-      {isValidListingUrl(listing.url) && <a className="mt-2 inline-flex min-h-9 items-center text-sm font-medium text-primary hover:underline" href={listing.url} target="_blank" rel="noopener noreferrer">View job listing</a>}
+      {listingInactive ? isValidListingUrl(historicalApplicationUrl) && <a className="mt-2 inline-flex min-h-9 items-center text-sm font-medium text-primary hover:underline" href={historicalApplicationUrl!} target="_blank" rel="noopener noreferrer">Historical application link · Himalayas</a>
+        : isValidListingUrl(listing.url) && <a className="mt-2 inline-flex min-h-9 items-center text-sm font-medium text-primary hover:underline" href={listing.url} target="_blank" rel="noopener noreferrer">View job listing</a>}
       <div className="mt-3 space-y-2 text-sm">
         <section><h5 className="flex items-center gap-1.5 font-medium"><CheckCircle2 className="size-4 text-emerald-700" />Matching qualifications</h5><ul className="mt-1 space-y-1 pl-5 text-muted-foreground">{job.reasons.map((reason, index) => <li key={`${index}-${reason}`}>{reason}</li>)}</ul></section>
         <section><h5 className="flex items-center gap-1.5 font-medium"><CircleAlert className="size-4 text-amber-700" />Qualification gaps</h5><ul className="mt-1 space-y-1 pl-5 text-muted-foreground">{job.gaps.length ? job.gaps.map((gap, index) => <li key={`${index}-${gap}`}>{gap}</li>) : <li>No gaps identified in available details.</li>}</ul></section>
@@ -351,7 +361,8 @@ function ResultJobCard({ result, job, application, resumeOptions, onResumeSelect
   );
 }
 
-function isValidListingUrl(value: string): boolean {
+function isValidListingUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
   try {
     const url = new URL(value);
     return url.protocol === "http:" || url.protocol === "https:";

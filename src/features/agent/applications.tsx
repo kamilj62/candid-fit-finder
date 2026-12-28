@@ -10,6 +10,7 @@ import { isRecord } from "@/lib/function-responses";
 import { invokeMessage, messageFor, resumeLabel, useAccount, useAllResumes, useApplications, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 import { nextStatuses, statusLabel } from "./labels";
+import { historicalApplicationIdentity, isInactiveHimalayasListing } from "./application-history";
 
 type Application = Tables<"applications"> & { jobs: Tables<"jobs"> | null };
 type Status = Application["status"];
@@ -29,10 +30,10 @@ function ApplicationCreator({ initialJob, resumes, onCreate }: {
   const matches = useQuery({
     queryKey: ["workspace", id, "application-job-choices"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("job_matches").select("job_id, jobs(title,company)")
+      const { data, error } = await supabase.from("job_matches").select("job_id, jobs(source,title,company,provider_expires_at,provider_closed_at,provider_redacted_at)")
         .eq("user_id", id).neq("status", "dismissed").order("updated_at", { ascending: false });
       if (error) throw error;
-      return data;
+      return data.filter((match) => !isInactiveHimalayasListing(match.jobs));
     },
   });
 
@@ -147,10 +148,11 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
   const canEdit = ["discovered", "shortlisted", "preparing", "ready_for_review", "approved"].includes(application.status);
   const dirty = resumeId !== application.resume_id || draftResume !== application.draft_resume || draftLetter !== application.draft_cover_letter;
   const complete = Boolean(draftResume.trim() && draftLetter.trim());
-  const listingExpired = Boolean(application.jobs?.provider_closed_at || application.jobs?.provider_redacted_at ||
+  const listingExpired = isInactiveHimalayasListing(application.jobs) || Boolean(application.jobs?.provider_closed_at || application.jobs?.provider_redacted_at ||
     (application.jobs?.provider_expires_at && Date.parse(application.jobs.provider_expires_at) <= Date.now()));
-  const applicationUrl = safeExternalJobUrl(application.jobs?.application_url ?? application.jobs?.url);
-  const sourceUrl = safeExternalJobUrl(application.jobs?.source_url);
+  const identity = historicalApplicationIdentity(application, application.jobs);
+  const applicationUrl = safeExternalJobUrl(identity.applicationUrl);
+  const sourceUrl = listingExpired ? null : safeExternalJobUrl(application.jobs?.source_url);
 
   async function update(commit: () => PromiseLike<{ error: unknown }>, success: string) {
     setBusy(true);
@@ -195,17 +197,17 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[2fr_1fr]">
-      <Panel title={application.jobs ? `${application.jobs.title} at ${application.jobs.company}` : "Application materials"}>
+      <Panel title={identity.title && identity.company ? `${identity.title} at ${identity.company}` : identity.title}>
         <p className="text-sm text-primary">{statusLabel[application.status]} · {application.draft_version ? `Draft v${application.draft_version}` : "Awaiting first draft"}</p>
-        {application.jobs?.source_attribution && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          {sourceUrl ? <a className="text-primary underline-offset-2 hover:underline" href={sourceUrl} target="_blank" rel="noopener noreferrer">Source · {application.jobs.source_attribution}</a>
-            : <span>Source · {application.jobs.source_attribution}</span>}
+        {identity.attribution && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {sourceUrl ? <a className="text-primary underline-offset-2 hover:underline" href={sourceUrl} target="_blank" rel="noopener noreferrer">Source · {identity.attribution}</a>
+            : <span>Source · {identity.attribution}{listingExpired ? " · historical" : ""}</span>}
           {applicationUrl && <a className="text-primary underline-offset-2 hover:underline" href={applicationUrl} target="_blank" rel="noopener noreferrer">
-            {application.jobs.source.toLowerCase() === "himalayas" ? "Apply via Himalayas" : "Open job listing"}
+            {listingExpired ? "Historical application link · Himalayas" : application.jobs?.source.toLowerCase() === "himalayas" ? "Apply via Himalayas" : "Open job listing"}
           </a>}
         </div>}
         {listingExpired && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Provider listing details are no longer available because this listing expired or closed. Your application history and saved materials are preserved.
+          The provider listing is no longer active. This private application history keeps the title, company, and provider-supplied application link; the listing description was removed.
         </p>}
         <Field label="Original résumé version">
           <select className={selectClass} value={resumeId} disabled={!canEdit || busy}
@@ -226,9 +228,10 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
         )}
         {original && !originalAvailable && <p className="text-sm text-muted-foreground">This résumé version is archived and remains attached to this application history. Choose an active version to create a new draft.</p>}
         {canEdit && (
-          <Button type="button" variant="outline" size="sm" disabled={busy || !originalAvailable || !original?.resume_text.trim() || !application.jobs}
+          <Button type="button" variant="outline" size="sm" disabled={busy || listingExpired || !originalAvailable || !original?.resume_text.trim() || !application.jobs}
             onClick={generate}>Generate draft from selected original</Button>
         )}
+        {listingExpired && canEdit && <p className="text-sm text-muted-foreground">New draft generation is unavailable because this Himalayas listing is no longer active. Existing private application materials remain available for review.</p>}
         <Field label="Draft résumé">
           <Textarea maxLength={24000} rows={9} value={draftResume} readOnly={!canEdit || busy}
             onChange={(event) => setDraftResume(event.target.value)} />
@@ -302,15 +305,17 @@ export default function ApplicationsPage() {
         {!!applications.data?.length && (
           <Panel title="Tracked applications">
             <ul className="flex flex-wrap gap-2">
-              {applications.data.map((application) => (
+              {applications.data.map((application) => {
+                const identity = historicalApplicationIdentity(application, application.jobs);
+                return (
                 <li key={application.id}>
                   <Button asChild variant={application.id === active?.id ? "secondary" : "outline"} className="h-auto min-h-11 whitespace-normal text-left">
                     <Link className="min-w-0 break-words" to={`?id=${application.id}`} aria-current={application.id === active?.id ? "true" : undefined}>
-                      {application.jobs?.title ?? "Application"} · {statusLabel[application.status]}
+                      {identity.title} · {statusLabel[application.status]}
                     </Link>
                   </Button>
                 </li>
-              ))}
+              );})}
             </ul>
           </Panel>
         )}

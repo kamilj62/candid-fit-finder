@@ -86,8 +86,10 @@ export type Database = {
       }
       agent_run_jobs: {
         Row: {
+          application_url_snapshot: string | null
           assessment: string | null
           created_at: string
+          company_snapshot: string | null
           draft_cover_letter: string | null
           draft_resume: string | null
           fit_score: number
@@ -109,10 +111,14 @@ export type Database = {
           user_id: string
           verdict: string | null
           provider_listing_redacted_at: string | null
+          job_title_snapshot: string | null
+          source_attribution_snapshot: string | null
         }
         Insert: {
+          application_url_snapshot?: string | null
           assessment?: string | null
           created_at?: string
+          company_snapshot?: string | null
           draft_cover_letter?: string | null
           draft_resume?: string | null
           fit_score: number
@@ -134,10 +140,14 @@ export type Database = {
           user_id: string
           verdict?: string | null
           provider_listing_redacted_at?: string | null
+          job_title_snapshot?: string | null
+          source_attribution_snapshot?: string | null
         }
         Update: {
+          application_url_snapshot?: string | null
           assessment?: string | null
           created_at?: string
+          company_snapshot?: string | null
           draft_cover_letter?: string | null
           draft_resume?: string | null
           fit_score?: number
@@ -159,6 +169,8 @@ export type Database = {
           user_id?: string
           verdict?: string | null
           provider_listing_redacted_at?: string | null
+          job_title_snapshot?: string | null
+          source_attribution_snapshot?: string | null
         }
         Relationships: [
           {
@@ -237,52 +249,64 @@ export type Database = {
       }
       applications: {
         Row: {
+          application_url_snapshot: string | null
           approved_at: string | null
           approved_draft_version: number | null
           approved_resume_id: string | null
           created_at: string
+          company_snapshot: string | null
           draft_cover_letter: string
           draft_resume: string
           draft_version: number
           id: string
+          job_title_snapshot: string | null
           job_id: string
           resume_id: string
           revision: number
           status: Database["public"]["Enums"]["application_status"]
+          source_attribution_snapshot: string | null
           submitted_at: string | null
           updated_at: string
           user_id: string
         }
         Insert: {
+          application_url_snapshot?: string | null
           approved_at?: string | null
           approved_draft_version?: number | null
           approved_resume_id?: string | null
           created_at?: string
+          company_snapshot?: string | null
           draft_cover_letter?: string
           draft_resume?: string
           draft_version?: number
           id?: string
           job_id: string
+          job_title_snapshot?: string | null
           resume_id: string
           revision?: number
           status?: Database["public"]["Enums"]["application_status"]
+          source_attribution_snapshot?: string | null
           submitted_at?: string | null
           updated_at?: string
           user_id: string
         }
         Update: {
+          application_url_snapshot?: string | null
           approved_at?: string | null
           approved_draft_version?: number | null
           approved_resume_id?: string | null
           created_at?: string
+          company_snapshot?: string | null
           draft_cover_letter?: string
           draft_resume?: string
           draft_version?: number
           id?: string
           job_id?: string
+          job_title_snapshot?: string | null
           resume_id?: string
           revision?: number
           status?: Database["public"]["Enums"]["application_status"]
+          source_attribution_snapshot?: string | null
           submitted_at?: string | null
           updated_at?: string
           user_id?: string

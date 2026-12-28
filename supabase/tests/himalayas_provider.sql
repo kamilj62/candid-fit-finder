@@ -125,6 +125,11 @@ select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_himal
     and not has_function_privilege('authenticator', 'public.guard_himalayas_agent_result_content()', 'execute')
     and not has_function_privilege('service_role', 'public.guard_himalayas_agent_result_content()', 'execute'),
   'agent-result retention trigger has no effective EXECUTE grants to API or backend roles');
+select pg_temp.check_true(not has_function_privilege('anon', 'public.snapshot_himalayas_application_history()', 'execute')
+    and not has_function_privilege('authenticated', 'public.snapshot_himalayas_application_history()', 'execute')
+    and not has_function_privilege('authenticator', 'public.snapshot_himalayas_application_history()', 'execute')
+    and not has_function_privilege('service_role', 'public.snapshot_himalayas_application_history()', 'execute'),
+  'application history snapshot trigger is not directly executable by API or backend roles');
 select pg_temp.check_true(not has_function_privilege('anon', 'public.initialize_original_fit_score()', 'execute')
     and not has_function_privilege('authenticated', 'public.initialize_original_fit_score()', 'execute')
     and not has_function_privilege('authenticator', 'public.initialize_original_fit_score()', 'execute')
@@ -148,6 +153,7 @@ select pg_temp.check_true((
       'public.redact_himalayas_listing_content(text[],timestamptz)'::regprocedure,
       'public.guard_himalayas_job_match_content()'::regprocedure,
       'public.guard_himalayas_agent_result_content()'::regprocedure,
+      'public.snapshot_himalayas_application_history()'::regprocedure,
       'public.claim_job_provider_snapshot(uuid,text,text)'::regprocedure,
       'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])'::regprocedure,
       'public.release_job_provider_snapshot(uuid,text,text,uuid,text[])'::regprocedure,
@@ -217,7 +223,9 @@ select pg_temp.expect_error('delete from cron.job', '42501');
 select pg_temp.expect_error('delete from cron.job_run_details', '42501');
 reset role;
 
-insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000012', 'himalayas-owner@example.test');
+insert into auth.users (id, email) values
+  ('00000000-0000-4000-8000-000000000012', 'himalayas-owner@example.test'),
+  ('00000000-0000-4000-8000-000000000018', 'himalayas-other@example.test');
 set local role service_role;
 select pg_temp.expect_error($q$select public.claim_job_provider_snapshot(null::uuid,'himalayas',repeat('0',64))$q$, '42501');
 
@@ -325,6 +333,19 @@ begin
       approved_at, approved_resume_id, approved_draft_version)
   values (v_user, v_job, v_resume, 'approved', 'User-reviewed résumé draft', 'User-reviewed cover letter',
       v_checked, v_resume, 0) returning id into v_application;
+  perform pg_temp.check_true(exists (select 1 from public.applications where id = v_application
+      and job_title_snapshot = 'Software Engineer' and company_snapshot = 'Example'
+      and source_attribution_snapshot = 'Himalayas'
+      and application_url_snapshot = 'https://apply.example.test/role'),
+    'application creation snapshots trusted title, company, provider attribution and exact application URL');
+  update public.applications set job_title_snapshot = 'Forged title', company_snapshot = 'Forged company',
+    source_attribution_snapshot = 'Forged provider', application_url_snapshot = 'https://attacker.example/'
+    where id = v_application;
+  perform pg_temp.check_true(exists (select 1 from public.applications where id = v_application
+      and job_title_snapshot = 'Software Engineer' and company_snapshot = 'Example'
+      and source_attribution_snapshot = 'Himalayas'
+      and application_url_snapshot = 'https://apply.example.test/role'),
+    'application snapshot fields remain immutable during later updates');
   insert into public.agent_runs (id, user_id, operation, status, completed_at)
   values (v_run, v_user, 'run-agent', 'completed', v_checked);
   insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
@@ -333,6 +354,19 @@ begin
       reasons, gaps, uncertainties, assessment, verdict, draft_resume, draft_cover_letter)
   values (v_user, v_run, v_job, 1, 72, 'apply', array['Synthetic listing requirement'], '{}', '{}',
       'Synthetic listing-derived assessment', 'proceed', 'Agent-reviewed draft', 'Agent-reviewed letter');
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_run and job_id = v_job
+      and job_title_snapshot = 'Software Engineer' and company_snapshot = 'Example'
+      and source_attribution_snapshot = 'Himalayas'
+      and application_url_snapshot = 'https://apply.example.test/role'),
+    'new agent drafts receive the same trusted private history snapshot');
+  update public.agent_run_jobs set job_title_snapshot = 'Forged title', company_snapshot = 'Forged company',
+    source_attribution_snapshot = 'Forged provider', application_url_snapshot = 'https://attacker.example/'
+    where run_id = v_run and job_id = v_job;
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_run and job_id = v_job
+      and job_title_snapshot = 'Software Engineer' and company_snapshot = 'Example'
+      and source_attribution_snapshot = 'Himalayas'
+      and application_url_snapshot = 'https://apply.example.test/role'),
+    'agent snapshot fields remain immutable during later updates');
 
   -- The row marker is not proof of redaction. A service payload that proposes
   -- Review or Skip with a new draft for an active listing must fail, even if
@@ -355,6 +389,18 @@ begin
     'ordinary Review and Skip runs cannot persist drafts for active listings');
   insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
   values (v_review_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
+  insert into public.agent_run_jobs (user_id, run_id, job_id, rank, fit_score, recommendation,
+      reasons, gaps, uncertainties)
+  values (v_user, v_review_draft_run, v_open_job, 1, 60, 'maybe', '{}', '{}', '{}');
+  update public.agent_run_jobs set recommendation = 'apply',
+      assessment = 'Synthetic assessment', verdict = 'proceed',
+      draft_resume = 'Synthetic draft added on update', draft_cover_letter = 'Synthetic letter added on update'
+    where run_id = v_review_draft_run and job_id = v_open_job;
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_review_draft_run
+      and job_id = v_open_job and draft_resume = 'Synthetic draft added on update'
+      and job_title_snapshot = 'Synthetic Open Role' and company_snapshot = 'Example'
+      and source_attribution_snapshot = 'Himalayas' and application_url_snapshot = 'https://apply.example.test/open'),
+    'an agent draft added by an update receives a snapshot exactly once from the active listing');
   perform pg_temp.expect_constraint_error(format(
     'insert into public.agent_run_jobs (user_id,run_id,job_id,rank,fit_score,original_fit_score,recommendation,assessment,verdict,draft_resume,draft_cover_letter,provider_listing_redacted_at) values (%L::uuid,%L::uuid,%L::uuid,1,60,60,''maybe'',''Synthetic assessment'',''review'',''Synthetic forged draft'',''Synthetic forged letter'',%L::timestamptz)',
     v_user, v_review_draft_run, v_open_job, v_checked), 'agent_run_jobs_draft_consistency_check');
@@ -453,7 +499,10 @@ begin
       and eligibility_penalties = '[]'::jsonb and eligibility_assessment = '{}'::jsonb
       and recommendation = 'maybe' and status = 'saved')
       and exists (select 1 from public.applications where id = v_application and status = 'approved'
-        and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'),
+        and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
+        and job_title_snapshot = 'Software Engineer' and company_snapshot = 'Example'
+        and source_attribution_snapshot = 'Himalayas'
+        and application_url_snapshot = 'https://apply.example.test/role'),
     'repeated redaction is idempotent and retains the saved state and user-approved materials');
   update public.job_matches set fit_score = 70, original_fit_score = 70, eligibility_penalty = 0,
     eligibility_penalties = '[]'::jsonb,
@@ -543,6 +592,30 @@ begin
     'expiry sweep redacts persisted job content and prunes expired entries from all shared snapshots');
 end;
 $$;
+
+-- Verify normal authenticated application creation, owner-only snapshot reads,
+-- and that clients cannot forge or edit private snapshot fields.
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000012';
+select (public.create_application(
+  (select id from public.jobs where source = 'Himalayas' and external_id = 'synthetic-open-draft'),
+  (select id from public.resumes where user_id = '00000000-0000-4000-8000-000000000012' limit 1)
+)).id;
+select pg_temp.check_true(exists (select 1 from public.applications as a join public.jobs as j on j.id = a.job_id
+    where a.user_id = '00000000-0000-4000-8000-000000000012' and j.external_id = 'synthetic-open-draft'
+      and a.job_title_snapshot = 'Synthetic Open Role' and a.company_snapshot = 'Example'
+      and a.source_attribution_snapshot = 'Himalayas' and a.application_url_snapshot = 'https://apply.example.test/open'),
+  'authenticated create_application receives a trusted snapshot for an active listing');
+select pg_temp.expect_error($q$select public.create_application(
+  (select id from public.jobs where source = 'Himalayas' and external_id = 'synthetic-closed'),
+  (select id from public.resumes where user_id = '00000000-0000-4000-8000-000000000012' limit 1))$q$, '23514');
+select pg_temp.expect_error($q$update public.applications set job_title_snapshot = 'Forged title' where user_id = '00000000-0000-4000-8000-000000000012'$q$, '42501');
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000018';
+select pg_temp.check_true(not exists (select 1 from public.applications where user_id = '00000000-0000-4000-8000-000000000012')
+    and not exists (select 1 from public.agent_run_jobs as arj join public.agent_runs as ar on ar.id = arj.run_id
+      where ar.user_id = '00000000-0000-4000-8000-000000000012'),
+  'another authenticated user cannot read private application or agent-history snapshots');
+reset role;
 
 select 'ok 1 - Himalayas activation, RLS, fenced cache, fair reconciliation, redaction, and application history' as tap;
 rollback;

@@ -48,3 +48,18 @@ export function isClosedUSAJobsListing(input: {
   const deadline = Date.parse(input.expiresAt);
   return !Number.isFinite(deadline) || deadline <= now;
 }
+
+/** Himalayas content is usable only while the canonical persisted listing is verifiably active. */
+export function isInactiveHimalayasListing(input: {
+  source?: string | null;
+  expiresAt?: string | null;
+  closedAt?: string | null;
+  redactedAt?: string | null;
+  providerIdTombstoned?: boolean;
+}, now = Date.now()): boolean {
+  if (input.source?.trim().toLowerCase() !== "himalayas") return false;
+  if (input.closedAt || input.redactedAt || input.providerIdTombstoned) return true;
+  if (!input.expiresAt) return true;
+  const deadline = Date.parse(input.expiresAt);
+  return !Number.isFinite(deadline) || deadline <= now;
+}
