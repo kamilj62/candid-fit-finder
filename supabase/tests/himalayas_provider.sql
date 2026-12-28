@@ -519,6 +519,11 @@ begin
       and recommendation = 'maybe' and status = 'saved' and reasons = '{}' and gaps = '{}'
       and required_skills = '{}' and preferred_skills = '{}' and uncertainties = '{}'),
     'direct updates cannot restore score evidence or Apply recommendation after redaction');
+  -- Keep the known fixture UUID for the authenticated RPC check below. The
+  -- redacted job itself is intentionally hidden by active-job RLS, so a
+  -- caller-side SELECT would pass NULL and only exercise the RPC's existence
+  -- guard instead of its lifecycle trigger.
+  perform pg_catalog.set_config('test.himalayas_closed_job_id', v_job::text, true);
 
   insert into public.agent_runs (id, user_id, operation, status)
   values (v_late_run, v_user, 'run-agent', 'running');
@@ -610,7 +615,7 @@ select pg_temp.check_true(exists (select 1 from public.applications as a join pu
       and a.source_attribution_snapshot = 'Himalayas' and a.application_url_snapshot = 'https://apply.example.test/open'),
   'authenticated create_application receives a trusted snapshot for an active listing');
 select pg_temp.expect_error($q$select public.create_application(
-  (select id from public.jobs where source = 'Himalayas' and external_id = 'synthetic-closed'),
+  current_setting('test.himalayas_closed_job_id')::uuid,
   (select id from public.resumes where user_id = '00000000-0000-4000-8000-000000000012' limit 1))$q$, '23514');
 select pg_temp.expect_error($q$update public.applications set job_title_snapshot = 'Forged title' where user_id = '00000000-0000-4000-8000-000000000012'$q$, '42501');
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000018';
