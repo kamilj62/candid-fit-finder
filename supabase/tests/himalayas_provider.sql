@@ -22,6 +22,33 @@ begin
 end;
 $$;
 
+create function pg_temp.expect_agent_draft_rejected(
+  p_user_id uuid, p_run_id uuid, p_resume_id uuid, p_job_id uuid, p_recommendation text
+) returns void language plpgsql as $$
+declare
+  v_constraint text;
+begin
+  begin
+    perform public.persist_agent_result(
+      p_user_id, p_run_id, p_resume_id, 'completed', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb,
+      jsonb_build_array(jsonb_build_object(
+        'job', jsonb_build_object(
+          'id', p_job_id, 'fitScore', 60, 'recommendation', p_recommendation,
+          'reasons', '[]'::jsonb, 'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb
+        ),
+        'assessment', jsonb_build_object('assessment', 'Synthetic test assessment', 'verdict', 'review'),
+        'draft', jsonb_build_object('resume', 'Synthetic new draft', 'cover_letter', 'Synthetic new letter')
+      ))
+    );
+  exception when check_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint = 'agent_run_jobs_draft_consistency_check' then return; end if;
+    raise;
+  end;
+  raise exception 'Expected % draft persistence to be rejected by draft consistency constraint', p_recommendation;
+end;
+$$;
+
 create function pg_temp.normalized_himalayas_record(
   p_id text, p_title text, p_description text, p_expires_at timestamptz
 ) returns jsonb language sql stable as $$
@@ -71,6 +98,13 @@ select pg_temp.check_true(has_function_privilege('service_role', 'public.claim_j
     and not has_function_privilege('authenticated', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
     and not has_function_privilege('anon', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute'),
   'snapshot RPC is service-role-only');
+select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_himalayas_job_match_content()', 'execute')
+    and not has_function_privilege('authenticated', 'public.guard_himalayas_job_match_content()', 'execute')
+    and not has_function_privilege('service_role', 'public.guard_himalayas_job_match_content()', 'execute')
+    and not has_function_privilege('anon', 'public.guard_himalayas_agent_result_content()', 'execute')
+    and not has_function_privilege('authenticated', 'public.guard_himalayas_agent_result_content()', 'execute')
+    and not has_function_privilege('service_role', 'public.guard_himalayas_agent_result_content()', 'execute'),
+  'retention trigger functions are not directly executable by application or backend roles');
 select pg_temp.check_true(has_function_privilege('service_role', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
     and not has_function_privilege('authenticated', 'public.redact_himalayas_listing_content(text[],timestamptz)', 'execute')
     and has_function_privilege('service_role', 'public.complete_job_provider_snapshot(uuid,text,text,uuid,jsonb,text[])', 'execute')
@@ -133,8 +167,13 @@ declare
   v_resume uuid;
   v_job uuid;
   v_application uuid;
+  v_application_count integer;
   v_run uuid := '00000000-0000-4000-8000-000000000013';
   v_late_run uuid := '00000000-0000-4000-8000-000000000014';
+  v_legacy_late_run uuid := '00000000-0000-4000-8000-000000000015';
+  v_review_draft_run uuid := '00000000-0000-4000-8000-000000000016';
+  v_skip_draft_run uuid := '00000000-0000-4000-8000-000000000017';
+  v_open_job uuid;
   v_expired_job uuid;
   v_checked timestamptz := clock_timestamp();
 begin
@@ -231,6 +270,40 @@ begin
   values (v_user, v_run, v_job, 1, 72, 'apply', array['Synthetic listing requirement'], '{}', '{}',
       'Synthetic listing-derived assessment', 'proceed', 'Agent-reviewed draft', 'Agent-reviewed letter');
 
+  -- The row marker is not proof of redaction. A service payload that proposes
+  -- Review or Skip with a new draft for an active listing must fail, even if
+  -- the direct table write also forges provider_listing_redacted_at.
+  insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
+      source_attribution, application_url, source_url, provider_expires_at)
+  values ('Himalayas', 'synthetic-open-draft', 'Synthetic Open Role', 'Example', 'Remote', 'Active synthetic listing',
+      'https://apply.example.test/open', 'remote', 'Himalayas', 'https://apply.example.test/open',
+      'https://himalayas.app/companies/example/jobs/synthetic-open-draft', v_checked + interval '1 day')
+    returning id into v_open_job;
+  insert into public.job_matches (user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps)
+  values (v_user, v_open_job, v_resume, 60, 'maybe', '{}', '{}');
+  insert into public.agent_runs (id, user_id, operation, status)
+  values (v_review_draft_run, v_user, 'run-agent', 'running'),
+    (v_skip_draft_run, v_user, 'run-agent', 'running');
+  perform pg_temp.expect_agent_draft_rejected(v_user, v_review_draft_run, v_resume, v_open_job, 'maybe');
+  perform pg_temp.expect_agent_draft_rejected(v_user, v_skip_draft_run, v_resume, v_open_job, 'skip');
+  perform pg_temp.check_true(not exists (select 1 from public.agent_run_jobs
+      where run_id in (v_review_draft_run, v_skip_draft_run)),
+    'ordinary Review and Skip runs cannot persist drafts for active listings');
+  insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
+  values (v_review_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
+  perform pg_temp.expect_error(format(
+    'insert into public.agent_run_jobs (user_id,run_id,job_id,rank,fit_score,original_fit_score,recommendation,assessment,verdict,draft_resume,draft_cover_letter,provider_listing_redacted_at) values (%L::uuid,%L::uuid,%L::uuid,1,60,60,''maybe'',''Synthetic assessment'',''review'',''Synthetic forged draft'',''Synthetic forged letter'',%L::timestamptz)',
+    v_user, v_review_draft_run, v_open_job, v_checked), '23514');
+  insert into public.agent_run_results (run_id, user_id, resume_id, status, request, usage, events)
+  values (v_skip_draft_run, v_user, v_resume, 'completed', '{}', '{}', '[]');
+  perform pg_temp.expect_error(format(
+    'insert into public.agent_run_jobs (user_id,run_id,job_id,rank,fit_score,original_fit_score,recommendation,assessment,verdict,draft_resume,draft_cover_letter,provider_listing_redacted_at) values (%L::uuid,%L::uuid,%L::uuid,1,60,60,''skip'',''Synthetic assessment'',''review'',''Synthetic forged draft'',''Synthetic forged letter'',%L::timestamptz)',
+    v_user, v_skip_draft_run, v_open_job, v_checked), '23514');
+  perform pg_temp.check_true(not exists (select 1 from public.agent_run_jobs where run_id = v_review_draft_run),
+    'a client-controlled redaction timestamp cannot grant the Review retained-draft exception');
+  perform pg_temp.check_true(not exists (select 1 from public.agent_run_jobs where run_id = v_skip_draft_run),
+    'a client-controlled redaction timestamp cannot grant the Skip retained-draft exception');
+
   v_claim := public.claim_job_provider_snapshot(v_user, 'himalayas', repeat('d', 64));
   v_new_lease := (v_claim->>'lease_id')::uuid;
   v_stale := (v_claim->>'lease_id')::uuid;
@@ -289,6 +362,12 @@ begin
   perform pg_temp.check_true(jsonb_array_length(public.record_job_search(v_user, v_resume,
       jsonb_build_array(jsonb_build_object('source', 'Himalayas', 'externalId', 'synthetic-closed')))) = 0,
     'a stale search persistence request cannot recreate tombstoned provider content');
+  perform pg_temp.check_true(jsonb_array_length(public.record_job_search(v_user, v_resume,
+      jsonb_build_array(jsonb_build_object('source', 'Himalayas', 'externalId', 'synthetic-closed',
+        'fitScore', 63, 'originalFitScore', 88, 'eligibilityPenalty', 25,
+        'eligibilityPenalties', jsonb_build_array(jsonb_build_object('requirement', 'Synthetic', 'points', 25)),
+        'eligibilityAssessment', jsonb_build_object('status', 'unknown'))))) = 0,
+    'eligibility-aware late search persistence cannot recreate tombstoned provider content');
   perform pg_temp.check_true(exists (select 1 from public.applications where id = v_application and status = 'approved'
       and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
       and approved_resume_id = v_resume and approved_draft_version = 0)
@@ -300,23 +379,87 @@ begin
   perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_run and job_id = v_job
       and provider_listing_redacted_at is not null and fit_score = 0 and original_fit_score = 0
       and eligibility_penalty = 0 and eligibility_penalties = '[]'::jsonb
-      and eligibility_assessment = '{}'::jsonb and reasons = '{}' and assessment = 'Listing details removed after provider retention review.'
+      and eligibility_assessment = '{}'::jsonb and recommendation = 'maybe'
+      and reasons = '{}' and assessment = 'Listing details removed after provider retention review.'
       and verdict = 'review' and draft_resume = 'Agent-reviewed draft' and draft_cover_letter = 'Agent-reviewed letter'),
     'redaction clears stored listing assessment details but preserves agent-generated drafts and run references');
+  perform public.redact_himalayas_listing_content(array['synthetic-closed'], v_checked + interval '1 second');
+  perform pg_temp.check_true(exists (select 1 from public.job_matches where user_id = v_user and job_id = v_job
+      and fit_score = 0 and original_fit_score = 0 and eligibility_penalty = 0
+      and eligibility_penalties = '[]'::jsonb and eligibility_assessment = '{}'::jsonb
+      and recommendation = 'maybe' and status = 'saved')
+      and exists (select 1 from public.applications where id = v_application and status = 'approved'
+        and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'),
+    'repeated redaction is idempotent and retains the saved state and user-approved materials');
+  update public.job_matches set fit_score = 70, original_fit_score = 70, eligibility_penalty = 0,
+    eligibility_penalties = '[]'::jsonb,
+    eligibility_assessment = jsonb_build_object('status', 'eligible'), recommendation = 'apply',
+    reasons = array['Late listing evidence'], gaps = '{}', required_skills = array['Python'],
+    preferred_skills = '{}', uncertainties = '{}'
+  where user_id = v_user and job_id = v_job;
+  perform pg_temp.check_true(exists (select 1 from public.job_matches where user_id = v_user and job_id = v_job
+      and fit_score = 0 and original_fit_score = 0 and eligibility_penalty = 0
+      and eligibility_penalties = '[]'::jsonb and eligibility_assessment = '{}'::jsonb
+      and recommendation = 'maybe' and status = 'saved' and reasons = '{}' and gaps = '{}'
+      and required_skills = '{}' and preferred_skills = '{}' and uncertainties = '{}'),
+    'direct updates cannot restore score evidence or Apply recommendation after redaction');
+
   insert into public.agent_runs (id, user_id, operation, status)
   values (v_late_run, v_user, 'run-agent', 'running');
   perform public.persist_agent_result(v_user, v_late_run, v_resume, 'completed', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb,
     jsonb_build_array(jsonb_build_object(
-      'job', jsonb_build_object('id', v_job, 'fitScore', 88, 'recommendation', 'apply',
-        'reasons', jsonb_build_array('Late provider-derived reason'), 'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb),
+      'job', jsonb_build_object('id', v_job, 'fitScore', 63, 'originalFitScore', 88,
+        'eligibilityPenalty', 25, 'eligibilityPenalties', jsonb_build_array(jsonb_build_object(
+          'requirement', 'Synthetic eligibility requirement', 'points', 25)),
+        'eligibilityAssessment', jsonb_build_object('status', 'unknown', 'checks', '[]'::jsonb,
+          'conflicts', '[]'::jsonb, 'unresolved', jsonb_build_array('Synthetic eligibility requirement')),
+        'recommendation', 'apply', 'reasons', jsonb_build_array('Late provider-derived reason'), 'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb),
       'assessment', jsonb_build_object('assessment', 'Late provider-derived assessment', 'verdict', 'proceed'),
       'draft', jsonb_build_object('resume', 'Late user draft', 'cover_letter', 'Late user letter')
     )));
   perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_late_run and job_id = v_job
-      and provider_listing_redacted_at is not null and fit_score = 0 and reasons = '{}'
+      and provider_listing_redacted_at is not null and fit_score = 0 and original_fit_score = 0
+      and eligibility_penalty = 0 and eligibility_penalties = '[]'::jsonb
+      and eligibility_assessment = '{}'::jsonb and recommendation = 'maybe' and reasons = '{}'
       and assessment = 'Listing details removed after provider retention review.' and verdict = 'review'
       and draft_resume = 'Late user draft' and draft_cover_letter = 'Late user letter'),
     'a delayed agent persistence cannot restore listing-derived assessment details after redaction');
+  update public.agent_run_jobs set fit_score = 88, original_fit_score = 88, eligibility_penalty = 0,
+    eligibility_penalties = '[]'::jsonb, eligibility_assessment = jsonb_build_object('status', 'eligible'),
+    recommendation = 'apply', reasons = array['Late agent reason'], gaps = array['Late agent gap'],
+    uncertainties = array['Late agent uncertainty'], assessment = 'Late update assessment', verdict = 'proceed'
+  where run_id = v_late_run and job_id = v_job;
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_late_run and job_id = v_job
+      and fit_score = 0 and original_fit_score = 0 and eligibility_penalty = 0
+      and eligibility_penalties = '[]'::jsonb and eligibility_assessment = '{}'::jsonb
+      and recommendation = 'maybe' and reasons = '{}' and gaps = '{}' and uncertainties = '{}'
+      and assessment = 'Listing details removed after provider retention review.'
+      and verdict = 'review' and draft_resume = 'Late user draft' and draft_cover_letter = 'Late user letter'),
+    'updates to an already-redacted agent result remain non-actionable and preserve user drafts');
+
+  insert into public.agent_runs (id, user_id, operation, status)
+  values (v_legacy_late_run, v_user, 'run-agent', 'running');
+  perform public.persist_agent_result(v_user, v_legacy_late_run, v_resume, 'completed', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb,
+    jsonb_build_array(jsonb_build_object(
+      'job', jsonb_build_object('id', v_job, 'fitScore', 88, 'recommendation', 'apply',
+        'reasons', jsonb_build_array('Late legacy provider-derived reason'), 'gaps', '[]'::jsonb, 'uncertainties', '[]'::jsonb),
+      'assessment', jsonb_build_object('assessment', 'Late legacy listing assessment', 'verdict', 'proceed'),
+      'draft', jsonb_build_object('resume', 'Late legacy user draft', 'cover_letter', 'Late legacy user letter')
+    )));
+  perform pg_temp.check_true(exists (select 1 from public.agent_run_jobs where run_id = v_legacy_late_run and job_id = v_job
+      and provider_listing_redacted_at is not null and fit_score = 0 and original_fit_score = 0
+      and eligibility_penalty = 0 and eligibility_penalties = '[]'::jsonb
+      and eligibility_assessment = '{}'::jsonb and recommendation = 'maybe' and reasons = '{}'
+      and assessment = 'Listing details removed after provider retention review.' and verdict = 'review'
+      and draft_resume = 'Late legacy user draft' and draft_cover_letter = 'Late legacy user letter'),
+    'late legacy agent payloads are sanitized while user drafts remain intact');
+  select count(*) into v_application_count from public.applications
+    where user_id = v_user and job_id = v_job;
+  perform pg_temp.check_true(v_application_count = 1 and exists (
+      select 1 from public.applications where id = v_application and status = 'approved'
+        and approved_at is not null and approved_resume_id = v_resume and approved_draft_version = 0
+        and draft_resume = 'User-reviewed résumé draft' and draft_cover_letter = 'User-reviewed cover letter'
+    ), 'late agent writes cannot create or alter application drafts or approvals');
 
   insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
       source_attribution, application_url, source_url, provider_expires_at)

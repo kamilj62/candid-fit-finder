@@ -29,6 +29,75 @@ alter table public.agent_run_jobs
   add constraint agent_run_jobs_eligibility_penalties_check check (jsonb_typeof(eligibility_penalties) = 'array' and jsonb_array_length(eligibility_penalties) <= 8 and octet_length(eligibility_penalties::text) <= 8192),
   add constraint agent_run_jobs_eligibility_assessment_check check (jsonb_typeof(eligibility_assessment) = 'object' and octet_length(eligibility_assessment::text) <= 16384);
 
+-- A redacted result may retain a user-created draft for historical review, but
+-- it must no longer advertise Apply. Migration 012's original constraint
+-- required Apply whenever a draft existed, so replace it while preserving the
+-- requirement that active, non-redacted drafts have a proceed assessment.
+alter table public.agent_run_jobs
+  drop constraint if exists agent_run_jobs_draft_consistency_check;
+
+-- The per-result marker is only a cached copy of trusted job state. Refuse to
+-- bless an orphaned or forged marker during migration rather than treating a
+-- client-controlled value as proof that a listing was redacted.
+do $$
+begin
+  if exists (
+    select 1
+    from public.agent_run_jobs as arj
+    join public.jobs as j on j.id = arj.job_id
+    where arj.provider_listing_redacted_at is not null
+      and (j.source <> 'Himalayas' or j.provider_redacted_at is null)
+  ) then
+    raise exception 'Agent result redaction marker has no matching redacted Himalayas job';
+  end if;
+end;
+$$;
+
+-- Normalize historical redacted records before enforcing the revised
+-- constraint. Keep user-owned draft text and references intact.
+update public.job_matches as jm set
+  fit_score = 0,
+  original_fit_score = 0,
+  eligibility_penalty = 0,
+  eligibility_penalties = '[]'::jsonb,
+  eligibility_assessment = '{}'::jsonb,
+  recommendation = 'maybe',
+  reasons = '{}',
+  gaps = '{}',
+  required_skills = '{}',
+  preferred_skills = '{}',
+  uncertainties = '{}'
+from public.jobs as j
+where j.id = jm.job_id and j.source = 'Himalayas' and j.provider_redacted_at is not null;
+
+update public.agent_run_jobs as arj set
+  fit_score = 0,
+  original_fit_score = 0,
+  eligibility_penalty = 0,
+  eligibility_penalties = '[]'::jsonb,
+  eligibility_assessment = '{}'::jsonb,
+  recommendation = 'maybe',
+  reasons = '{}',
+  gaps = '{}',
+  uncertainties = '{}',
+  provider_listing_redacted_at = j.provider_redacted_at,
+  assessment = case when arj.draft_resume is null then null
+    else 'Listing details removed after provider retention review.' end,
+  verdict = case when arj.draft_resume is null then null else 'review' end
+from public.jobs as j
+where j.id = arj.job_id and j.source = 'Himalayas'
+  and j.provider_redacted_at is not null;
+
+alter table public.agent_run_jobs add constraint agent_run_jobs_draft_consistency_check check (
+  draft_resume is null or (
+    recommendation in ('apply', 'maybe') and length(btrim(draft_resume)) > 0
+    and length(btrim(draft_cover_letter)) > 0 and assessment is not null and (
+      (provider_listing_redacted_at is null and recommendation = 'apply' and verdict = 'proceed')
+      or (provider_listing_redacted_at is not null and recommendation = 'maybe' and verdict = 'review')
+    )
+  )
+);
+
 comment on column public.job_matches.fit_score is 'Eligibility-adjusted overall fit score.';
 comment on column public.job_matches.original_fit_score is 'Original matching score before mandatory eligibility penalty.';
 comment on column public.job_matches.eligibility_penalties is 'Bounded explanation of provisional penalties for unresolved mandatory eligibility.';
@@ -111,7 +180,7 @@ begin
     update public.agent_run_jobs as arj set
       fit_score = 0, original_fit_score = 0, eligibility_penalty = 0,
       eligibility_penalties = '[]'::jsonb, eligibility_assessment = '{}'::jsonb,
-      recommendation = case when arj.draft_resume is null then 'skip' else 'apply' end,
+      recommendation = 'maybe',
       reasons = '{}', gaps = '{}', uncertainties = '{}',
       assessment = case when arj.draft_resume is null then null else 'Listing details removed after provider retention review.' end,
       verdict = case when arj.draft_resume is null then null else 'review' end,
@@ -144,6 +213,89 @@ end;
 $$;
 revoke all on function public.redact_himalayas_listing_content(text[], timestamptz) from public, anon, authenticated;
 grant execute on function public.redact_himalayas_listing_content(text[], timestamptz) to service_role;
+
+-- Preserve the score invariant for direct and upserted user match rows as well
+-- as the service RPC path. This trigger does not modify user-owned save state.
+create function public.guard_himalayas_job_match_content()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_job record;
+begin
+  if new.job_id is null then return new; end if;
+  select j.source, j.external_id, j.provider_redacted_at
+  into v_job from public.jobs as j where j.id = new.job_id;
+  if not found or v_job.source <> 'Himalayas' then return new; end if;
+  if v_job.provider_redacted_at is not null or exists (
+      select 1 from public.himalayas_listing_tombstones as t
+      where t.external_id_hash = encode(pg_catalog.sha256(convert_to(v_job.external_id, 'UTF8')), 'hex')
+    ) then
+    new.fit_score := 0;
+    new.original_fit_score := 0;
+    new.eligibility_penalty := 0;
+    new.eligibility_penalties := '[]'::jsonb;
+    new.eligibility_assessment := '{}'::jsonb;
+    new.recommendation := 'maybe';
+    new.reasons := '{}';
+    new.gaps := '{}';
+    new.required_skills := '{}';
+    new.preferred_skills := '{}';
+    new.uncertainties := '{}';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_himalayas_job_match_content() from public, anon, authenticated;
+create trigger guard_himalayas_job_match_content
+  before insert or update on public.job_matches
+  for each row execute function public.guard_himalayas_job_match_content();
+
+-- Existing and delayed agent writes pass through this trigger. Keep both legacy
+-- payloads and eligibility-aware payloads consistent with redacted job state.
+create or replace function public.guard_himalayas_agent_result_content()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_job record;
+  v_now timestamptz := clock_timestamp();
+begin
+  if new.job_id is null then return new; end if;
+
+  -- Never trust a marker supplied by a write payload. Recompute it from the
+  -- authoritative jobs row below before allowing the retained-draft exception.
+  new.provider_listing_redacted_at := null;
+
+  perform pg_catalog.pg_advisory_xact_lock(4417094, 12);
+  select j.source, j.external_id, j.provider_expires_at, j.provider_redacted_at
+  into v_job from public.jobs as j where j.id = new.job_id;
+  if not found or v_job.source <> 'Himalayas' then return new; end if;
+
+  if v_job.provider_redacted_at is null and (
+      v_job.provider_expires_at is null or v_job.provider_expires_at <= v_now or
+      exists (select 1 from public.himalayas_listing_tombstones as t
+        where t.external_id_hash = encode(pg_catalog.sha256(convert_to(v_job.external_id, 'UTF8')), 'hex'))
+    ) then
+    perform public.redact_himalayas_listing_content(array[v_job.external_id], v_now);
+    select j.provider_redacted_at into v_job from public.jobs as j where j.id = new.job_id;
+  end if;
+
+  if v_job.provider_redacted_at is not null then
+    new.fit_score := 0;
+    new.original_fit_score := 0;
+    new.eligibility_penalty := 0;
+    new.eligibility_penalties := '[]'::jsonb;
+    new.eligibility_assessment := '{}'::jsonb;
+    new.recommendation := 'maybe';
+    new.reasons := '{}';
+    new.gaps := '{}';
+    new.uncertainties := '{}';
+    new.assessment := case when new.draft_resume is null then null
+      else 'Listing details removed after provider retention review.' end;
+    new.verdict := case when new.draft_resume is null then null else 'review' end;
+    new.provider_listing_redacted_at := v_job.provider_redacted_at;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_himalayas_agent_result_content() from public, anon, authenticated;
 
 create or replace function public.record_job_search(p_user_id uuid, p_resume_id uuid, p_matches jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
