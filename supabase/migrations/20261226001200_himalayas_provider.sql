@@ -233,11 +233,11 @@ create trigger guard_himalayas_agent_result_content
 -- minutes; failure to install/schedule is a deployment blocker, not a reason to
 -- retain expired content indefinitely.
 create extension if not exists pg_cron with schema pg_catalog;
--- Supabase's pg_cron installation requires the migration/admin role to access
--- its schema and job table. Keep this grant limited to postgres; application
--- roles still cannot inspect or manage scheduled jobs.
+-- Supabase's pg_cron setup grants schema usage to postgres so it can manage
+-- its own schedule through cron.schedule/unschedule. Do not grant direct table
+-- writes; pg_cron intentionally owns cron.job and its functions enforce owner
+-- checks. API roles receive no schema usage.
 grant usage on schema cron to postgres;
-grant all privileges on all tables in schema cron to postgres;
 select cron.unschedule(jobid) from cron.job where jobname = 'candid-fit-finder-himalayas-retention';
 select cron.schedule('candid-fit-finder-himalayas-retention', '*/5 * * * *',
   $cron$select public.redact_himalayas_listing_content('{}'::text[], clock_timestamp());$cron$);

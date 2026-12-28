@@ -37,12 +37,18 @@ select pg_temp.check_true(exists (select 1 from cron.job
   'expired-listing redaction is scheduled every five minutes');
 select pg_temp.check_true(has_schema_privilege('postgres', 'cron', 'usage')
     and has_table_privilege('postgres', 'cron.job', 'select')
-    and has_table_privilege('postgres', 'cron.job', 'insert')
-    and has_table_privilege('postgres', 'cron.job', 'update')
-    and has_table_privilege('postgres', 'cron.job', 'delete')
+    and has_function_privilege('postgres', 'cron.schedule(text,text)', 'execute')
+    and has_function_privilege('postgres', 'cron.unschedule(bigint)', 'execute'),
+  'postgres can inspect and manage its schedule through pg_cron functions');
+select pg_temp.check_true(not has_table_privilege('postgres', 'cron.job', 'insert')
+    and not has_table_privilege('postgres', 'cron.job', 'update')
+    and not has_table_privilege('postgres', 'cron.job', 'delete'),
+  'postgres is not granted direct writes to pg_cron job metadata');
+select pg_temp.check_true(not has_schema_privilege('anon', 'cron', 'usage')
     and not has_schema_privilege('authenticated', 'cron', 'usage')
-    and not has_schema_privilege('anon', 'cron', 'usage'),
-  'only the database administration role receives the required pg_cron access');
+    and not has_schema_privilege('service_role', 'cron', 'usage')
+    and not has_schema_privilege('authenticator', 'cron', 'usage'),
+  'application and API connection roles cannot reach the cron schema through direct or inherited grants');
 select pg_temp.check_true(has_function_privilege('service_role', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
     and not has_function_privilege('authenticated', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute')
     and not has_function_privilege('anon', 'public.claim_job_provider_snapshot(uuid,text,text)', 'execute'),
@@ -63,6 +69,36 @@ select pg_temp.check_true(position('pg_advisory_xact_lock(4417094, 12)' in
 set local role anon;
 select pg_temp.expect_error('select * from public.job_provider_query_cache', '42501');
 select pg_temp.expect_error($q$select public.claim_job_provider_snapshot('00000000-0000-4000-8000-000000000001','himalayas',repeat('0',64))$q$, '42501');
+select pg_temp.expect_error('select * from cron.job', '42501');
+select pg_temp.expect_error('select * from cron.job_run_details', '42501');
+select pg_temp.expect_error($q$select cron.schedule('* * * * *', 'select 1')$q$, '42501');
+select pg_temp.expect_error('select cron.unschedule(1)', '42501');
+select pg_temp.expect_error($q$insert into cron.job (schedule, command) values ('* * * * *', 'select 1')$q$, '42501');
+select pg_temp.expect_error('update cron.job set active = false', '42501');
+select pg_temp.expect_error('delete from cron.job', '42501');
+select pg_temp.expect_error('delete from cron.job_run_details', '42501');
+reset role;
+
+set local role authenticated;
+select pg_temp.expect_error('select * from cron.job', '42501');
+select pg_temp.expect_error('select * from cron.job_run_details', '42501');
+select pg_temp.expect_error($q$select cron.schedule('* * * * *', 'select 1')$q$, '42501');
+select pg_temp.expect_error('select cron.unschedule(1)', '42501');
+select pg_temp.expect_error($q$insert into cron.job (schedule, command) values ('* * * * *', 'select 1')$q$, '42501');
+select pg_temp.expect_error('update cron.job set active = false', '42501');
+select pg_temp.expect_error('delete from cron.job', '42501');
+select pg_temp.expect_error('delete from cron.job_run_details', '42501');
+reset role;
+
+set local role service_role;
+select pg_temp.expect_error('select * from cron.job', '42501');
+select pg_temp.expect_error('select * from cron.job_run_details', '42501');
+select pg_temp.expect_error($q$select cron.schedule('* * * * *', 'select 1')$q$, '42501');
+select pg_temp.expect_error('select cron.unschedule(1)', '42501');
+select pg_temp.expect_error($q$insert into cron.job (schedule, command) values ('* * * * *', 'select 1')$q$, '42501');
+select pg_temp.expect_error('update cron.job set active = false', '42501');
+select pg_temp.expect_error('delete from cron.job', '42501');
+select pg_temp.expect_error('delete from cron.job_run_details', '42501');
 reset role;
 
 insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000012', 'himalayas-owner@example.test');
