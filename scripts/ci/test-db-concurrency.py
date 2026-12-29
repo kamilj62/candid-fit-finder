@@ -135,6 +135,18 @@ def marker_count(outputs: list[str], marker: str) -> int:
     return sum(output.count(marker) for output in outputs)
 
 
+def expected_usajobs_deadline_commit_rejection(output: str) -> bool:
+    """Require the deferred database check, not a test-generated failure."""
+    rpc_returned = output.find("CI_USAJOBS_RPC=returned")
+    deadline_error = output.find("23514: Closed or unverifiable USAJOBS announcements")
+    commit_attempted = output.find("CI_USAJOBS_COMMIT=attempted")
+    return (
+        output.count("ERROR:") == 1
+        and "FATAL:" not in output
+        and 0 <= rpc_returned < deadline_error < commit_attempted
+    )
+
+
 def main() -> int:
     fixture_sql = """
     insert into auth.users (id, email)
@@ -1091,7 +1103,7 @@ def main() -> int:
         code, output = psql(
             """
             with deadline as (
-              select to_char((clock_timestamp() + interval '5 seconds') at time zone 'UTC',
+              select to_char((clock_timestamp() + interval '8 seconds') at time zone 'UTC',
                 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as close_at
             )
             update public.jobs j set provider_expires_at = deadline.close_at::timestamptz,
@@ -1120,7 +1132,13 @@ def main() -> int:
           end loop;
           select provider_expires_at into deadline from public.jobs
             where id = current_setting('candid_ci.usajobs_job_id')::uuid for update;
-          raise notice 'CI_USAJOBS_LOCK=acquired';
+          -- The session-level advisory lock is a barrier proving that the
+          -- provider owns the canonical row lock before the application RPC
+          -- starts. It is explicitly released after the DO statement commits.
+          perform pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended(
+            current_setting('candid_ci.barrier_id'), 0));
+          raise notice 'CI_USAJOBS_PROVIDER_LOCK=acquired deadline=% wall=% transaction=% statement=%',
+            deadline, clock_timestamp(), transaction_timestamp(), statement_timestamp();
           perform pg_sleep(greatest(0, extract(epoch from (deadline + interval '0.05 seconds' - clock_timestamp()))));
           begin
             update public.jobs set provider_expires_at = clock_timestamp() - interval '1 millisecond'
@@ -1129,48 +1147,88 @@ def main() -> int:
           exception when check_violation then
             raise notice 'CI_USAJOBS_UPDATE=blocked';
           end;
+          raise notice 'CI_USAJOBS_PROVIDER_TRANSACTION=committing wall=% deadline=%', clock_timestamp(), deadline;
         end;
         $$;
+        select 'CI_USAJOBS_PROVIDER_LOCK=released=' || pg_catalog.pg_advisory_unlock(
+          pg_catalog.hashtextextended(current_setting('candid_ci.barrier_id'), 0))::text
+          || ' wall=' || clock_timestamp()::text;
         """,
         2: """
+        \\set VERBOSITY verbose
+        \\set ON_ERROR_STOP off
         set role authenticated;
         select set_config('request.jwt.claim.sub', :'owner_id', false);
         insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
         select set_config('candid_ci.barrier_id', :'barrier_id', false);
         select set_config('candid_ci.usajobs_job_id', :'usajobs_lifecycle_job_id', false);
         select set_config('candid_ci.resume_id', :'resume_id', false);
+        begin;
         do $$
         declare wait_until timestamptz := clock_timestamp() + interval '10 seconds';
+          deadline timestamptz; call_started timestamptz; call_returned timestamptz;
         begin
           while (select count(*) from public.ci_concurrency_barrier
             where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
             if clock_timestamp() >= wait_until then raise exception 'USAJOBS deadline race barrier timed out'; end if;
             perform pg_sleep(0.02);
           end loop;
-          perform pg_sleep(0.25);
-          begin
-            perform public.create_application(current_setting('candid_ci.usajobs_job_id')::uuid,
-              current_setting('candid_ci.resume_id')::uuid);
-            raise exception 'USAJOBS application creation unexpectedly succeeded after close';
-          exception when check_violation then
-            raise notice 'CI_USAJOBS_PREP=blocked';
-          end;
+          -- A failed try-lock proves the other session has already locked the
+          -- canonical job row and published its session-level barrier.
+          loop
+            exit when not pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended(
+              current_setting('candid_ci.barrier_id'), 0));
+            perform pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended(
+              current_setting('candid_ci.barrier_id'), 0));
+            if clock_timestamp() >= wait_until then raise exception 'USAJOBS provider-lock barrier timed out'; end if;
+            perform pg_sleep(0.01);
+          end loop;
+          raise notice 'CI_USAJOBS_PROVIDER_LOCK=observed-held wall=% transaction=% statement=%',
+            clock_timestamp(), transaction_timestamp(), statement_timestamp();
+          select provider_expires_at into deadline from public.jobs
+            where id = current_setting('candid_ci.usajobs_job_id')::uuid;
+          call_started := clock_timestamp();
+          raise notice 'CI_USAJOBS_APPLICATION_CALL=started deadline=% wall=% transaction=% statement=%',
+            deadline, call_started, transaction_timestamp(), statement_timestamp();
+          perform public.create_application(current_setting('candid_ci.usajobs_job_id')::uuid,
+            current_setting('candid_ci.resume_id')::uuid);
+          call_returned := clock_timestamp();
+          raise notice 'CI_USAJOBS_RPC=returned wall=% deadline=% wait_seconds=%', call_returned, deadline,
+            extract(epoch from (call_returned - call_started));
+          if call_started >= deadline or call_returned <= deadline then
+            raise exception 'USAJOBS application did not wait across its authoritative close deadline';
+          end if;
         end;
         $$;
+        commit;
+        \\echo CI_USAJOBS_COMMIT=attempted
+        select 'CI_USAJOBS_APPLICATION_COUNT=' || count(*)::text from public.applications
+          where user_id = current_setting('request.jwt.claim.sub')::uuid
+            and job_id = current_setting('candid_ci.usajobs_job_id')::uuid;
         """,
         }
         deadline_race_outputs = run_pair(deadline_race_sql, {
             "owner_id": OWNER_ID, "resume_id": RESUME_ID,
             "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID,
         }, USAJOBS_LIFECYCLE_BARRIER_ID)
-        if marker_count(deadline_race_outputs, "CI_USAJOBS_LOCK=acquired") != 1 or marker_count(
-            deadline_race_outputs, "CI_USAJOBS_UPDATE=blocked"
+        if marker_count(deadline_race_outputs, "CI_USAJOBS_PROVIDER_LOCK=acquired") != 1 or marker_count(
+            deadline_race_outputs, "CI_USAJOBS_PROVIDER_LOCK=observed-held"
         ) != 1 or marker_count(
-            deadline_race_outputs, "CI_USAJOBS_PREP=blocked"
-        ) != 1:
-            print("Concurrent USAJOBS provider update and application preparation did not both fail closed after the deadline.")
+            deadline_race_outputs, "CI_USAJOBS_UPDATE=blocked"
+        ) != 1 or marker_count(deadline_race_outputs, "CI_USAJOBS_PROVIDER_LOCK=released") != 1:
+            print("Concurrent USAJOBS provider update did not hold and release the canonical row lock as expected.")
             for result in deadline_race_outputs:
                 print(result[-2500:])
+            return 1
+        application_output = deadline_race_outputs[1]
+        if not expected_usajobs_deadline_commit_rejection(application_output):
+            print("USAJOBS application transaction did not fail through the deferred deadline check at commit.")
+            print("Expected create_application to return, then SQLSTATE 23514 at transaction commit.")
+            print(application_output[-4000:])
+            return 1
+        if "CI_USAJOBS_APPLICATION_COUNT=0" not in application_output:
+            print("USAJOBS deadline rejection did not leave the application transaction empty.")
+            print(application_output[-2500:])
             return 1
         code, output = psql(
             "select count(*) from public.applications where user_id = :'owner_id' and job_id = :'usajobs_lifecycle_job_id';",
@@ -1179,6 +1237,74 @@ def main() -> int:
         if code or output.strip() != "0":
             print("Concurrent USAJOBS deadline race persisted an application after expiry.")
             print(output[-2000:])
+            return code or 1
+
+        # Exercise the separate boundary where preparation succeeds before
+        # close, but the transaction remains open until after the deadline.
+        code, output = psql(
+            """
+            with deadline as (
+              select to_char((clock_timestamp() + interval '5 seconds') at time zone 'UTC',
+                'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as close_at
+            )
+            update public.jobs j set provider_expires_at = deadline.close_at::timestamptz,
+              provider_metadata = jsonb_build_object('applicationCloseDate', deadline.close_at)
+            from deadline where j.id = :'usajobs_lifecycle_job_id';
+            """,
+            {"usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID},
+        )
+        if code:
+            print("Could not prepare the USAJOBS prepare-before-close transaction case:")
+            print(output[-2500:])
+            return code
+        prepare_then_expire_sql = """
+        \\set VERBOSITY verbose
+        \\set ON_ERROR_STOP off
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.usajobs_job_id', :'usajobs_lifecycle_job_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        begin;
+        do $$
+        declare deadline timestamptz; app public.applications; prepared_at timestamptz;
+        begin
+          select provider_expires_at into deadline from public.jobs
+            where id = current_setting('candid_ci.usajobs_job_id')::uuid;
+          if clock_timestamp() >= deadline then raise exception 'USAJOBS fixture expired before preparation'; end if;
+          app := public.create_application(current_setting('candid_ci.usajobs_job_id')::uuid,
+            current_setting('candid_ci.resume_id')::uuid);
+          app := public.save_application_draft(app.id, app.revision,
+            current_setting('candid_ci.resume_id')::uuid, 'Synthetic pending résumé draft',
+            'Synthetic pending cover letter');
+          prepared_at := clock_timestamp();
+          if prepared_at >= deadline then raise exception 'USAJOBS preparation did not complete before close'; end if;
+          raise notice 'CI_USAJOBS_RPC=returned wall=% deadline=%', prepared_at, deadline;
+          raise notice 'CI_USAJOBS_PREPARED=before-close deadline=% wall=% transaction=% statement=%',
+            deadline, prepared_at, transaction_timestamp(), statement_timestamp();
+          perform pg_sleep(greatest(0, extract(epoch from (deadline + interval '0.05 seconds' - clock_timestamp()))));
+          raise notice 'CI_USAJOBS_PREPARED=after-close wall=%', clock_timestamp();
+        end;
+        $$;
+        commit;
+        \\echo CI_USAJOBS_COMMIT=attempted
+        \\echo CI_USAJOBS_PREPARE_COMMIT=finished
+        select 'CI_USAJOBS_PREPARE_APPLICATION_COUNT=' || count(*)::text from public.applications
+          where user_id = current_setting('request.jwt.claim.sub')::uuid
+            and job_id = current_setting('candid_ci.usajobs_job_id')::uuid;
+        """
+        code, output = psql(prepare_then_expire_sql, {
+            "owner_id": OWNER_ID, "resume_id": RESUME_ID,
+            "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID,
+        })
+        if (
+            code
+            or not expected_usajobs_deadline_commit_rejection(output)
+            or "CI_USAJOBS_PREPARED=before-close" not in output
+            or "CI_USAJOBS_PREPARED=after-close" not in output
+            or "CI_USAJOBS_PREPARE_APPLICATION_COUNT=0" not in output
+        ):
+            print("USAJOBS preparation created before close was not rejected when its transaction committed after close.")
+            print(output[-4000:])
             return code or 1
 
         expired_persistence_sql = """

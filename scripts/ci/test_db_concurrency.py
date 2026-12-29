@@ -21,6 +21,7 @@ else:
 parse_uuid_text = _harness["parse_uuid_text"]
 psql = _harness["psql"]
 run_pair = _harness["run_pair"]
+expected_usajobs_deadline_commit_rejection = _harness["expected_usajobs_deadline_commit_rejection"]
 owner_id = _harness["OWNER_ID"]
 quota_owner_id = _harness["QUOTA_OWNER_ID"]
 
@@ -93,6 +94,28 @@ class ConcurrencyUuidParsingTests(unittest.TestCase):
             ("2", "set role authenticated;"),
         ])
         self.assertCountEqual(results, ["set role service_role;", "set role authenticated;"])
+
+
+class UsajobsDeadlineCommitHarnessTests(unittest.TestCase):
+    def test_requires_rpc_return_and_deferred_deadline_error_at_commit(self) -> None:
+        output = """NOTICE: CI_USAJOBS_RPC=returned
+ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
+NOTICE: CI_USAJOBS_COMMIT=attempted
+"""
+        self.assertTrue(expected_usajobs_deadline_commit_rejection(output))
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output + "ERROR: 42601: unrelated failure\n"))
+
+    def test_rejects_test_generated_failure_without_database_deadline_error(self) -> None:
+        output = """ERROR: P0001: USAJOBS application creation unexpectedly succeeded after close
+NOTICE: CI_USAJOBS_COMMIT=attempted
+"""
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
+
+    def test_rejects_deadline_error_before_rpc_returns(self) -> None:
+        output = """ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
+NOTICE: CI_USAJOBS_COMMIT=attempted
+"""
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
 
 
 if __name__ == "__main__":
