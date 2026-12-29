@@ -28,21 +28,25 @@ security definer
 set search_path = ''
 as $$
 begin
-  if new.source is distinct from 'USAJOBS' then return new; end if;
-  if new.provider_closed_at is not null then return new; end if;
+  -- Run after INSERT/ON CONFLICT resolution. A BEFORE INSERT trigger sees an
+  -- incomplete legacy payload before PostgreSQL can preserve existing metadata
+  -- in the conflict UPDATE. The AFTER trigger validates the final canonical
+  -- row; raising still rolls the statement back atomically.
+  if new.source is distinct from 'USAJOBS' then return null; end if;
+  if new.provider_closed_at is not null then return null; end if;
   if not public.is_verifiable_usajobs_deadline(
     new.provider_metadata, new.provider_expires_at, clock_timestamp()
   ) then
     raise exception 'USAJOBS listing requires a verifiable, future application deadline'
       using errcode = '23514';
   end if;
-  return new;
+  return null;
 end;
 $$;
 revoke all on function public.require_verifiable_usajobs_deadline() from public, anon, authenticated, authenticator, service_role;
 
 create trigger jobs_usajobs_deadline_required
-before insert or update of source, provider_expires_at, provider_closed_at, provider_metadata on public.jobs
+after insert or update of source, provider_expires_at, provider_closed_at, provider_metadata on public.jobs
 for each row execute function public.require_verifiable_usajobs_deadline();
 
 -- Replaces migration 013's snapshot fence with strict deadline validation.

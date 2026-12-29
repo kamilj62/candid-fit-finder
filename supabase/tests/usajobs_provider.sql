@@ -54,7 +54,7 @@ select pg_temp.check_true(not has_function_privilege('anon', 'public.protect_clo
     and exists (select 1 from pg_trigger where tgrelid = 'public.agent_run_jobs'::regclass
       and tgname = 'agent_run_jobs_usajobs_deadline_required' and not tgisinternal)
     and exists (select 1 from pg_trigger where tgrelid = 'public.jobs'::regclass
-      and tgname = 'jobs_usajobs_deadline_required' and not tgisinternal),
+      and tgname = 'jobs_usajobs_deadline_required' and not tgisinternal and (tgtype & 2) = 0),
   'application, agent, and provider persistence deadline guards are installed and internal trigger functions are not directly executable');
 with internal_functions(oid) as (
   values ('public.protect_closed_usajobs_preparation()'::regprocedure::oid),
@@ -256,6 +256,25 @@ begin
   )));
   perform pg_temp.check_true((select provider_metadata->>'payPlan' = 'GS' from public.jobs where id = v_job_id),
     'older search-function payloads that omit provider metadata do not erase a stored federal record');
+  perform pg_temp.expect_error(format($q$select public.record_job_search(%L, null,
+    jsonb_build_array(jsonb_build_object('source','USAJOBS','externalId','synthetic-announcement-13',
+      'title','Synthetic Federal Engineer','company','Synthetic Agency','location','Los Angeles, California',
+      'description','Synthetic public listing','url','https://apply.example.test/federal/123456789',
+      'expiresAt',%L,'fitScore',61,'recommendation','maybe','reasons','[]'::jsonb,'gaps','[]'::jsonb,
+      'requiredSkills','[]'::jsonb,'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb)))$q$,
+    v_owner, to_char((v_expires + interval '1 day') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), '23514');
+  perform pg_temp.expect_error(format($q$select public.record_job_search(%L, null,
+    jsonb_build_array(jsonb_build_object('source','USAJOBS','externalId','synthetic-announcement-13',
+      'title','Synthetic Federal Engineer','company','Synthetic Agency','location','Los Angeles, California',
+      'description','Synthetic public listing','url','https://apply.example.test/federal/123456789',
+      'expiresAt',%L,'providerMetadata',jsonb_build_object('applicationCloseDate','not-a-date'),
+      'fitScore',61,'recommendation','maybe','reasons','[]'::jsonb,'gaps','[]'::jsonb,
+      'requiredSkills','[]'::jsonb,'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb)))$q$,
+    v_owner, to_char(v_expires at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), '23514');
+  perform pg_temp.check_true((select provider_metadata->>'payPlan' = 'GS'
+      and provider_expires_at = to_char(v_expires at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')::timestamptz
+    from public.jobs where id = v_job_id),
+    'rejected mismatched and malformed upserts leave the previously valid canonical record unchanged');
 
   insert into public.resumes (user_id, version, label, category, resume_text)
   values (v_owner, 1, 'Synthetic original', 'Software Engineer', 'Synthetic resume evidence') returning id into v_resume_id;
@@ -342,6 +361,17 @@ begin
   set constraints applications_usajobs_deadline_at_commit, agent_run_jobs_usajobs_deadline_at_commit immediate;
 
   perform pg_sleep(greatest(0, extract(epoch from (v_deadline_expires + interval '0.05 seconds' - clock_timestamp()))));
+  v_saved := public.record_job_search(v_owner, v_resume_id, jsonb_build_array(jsonb_build_object(
+    'source', 'USAJOBS', 'externalId', 'synthetic-short-deadline', 'title', 'Legacy Closed Role Update',
+    'company', 'Synthetic Agency', 'location', 'Washington, DC', 'description', 'Attempted legacy update',
+    'url', 'https://apply.example.test/deadline', 'expiresAt', v_deadline_text,
+    'fitScore', 71, 'recommendation', 'maybe', 'reasons', '[]'::jsonb, 'gaps', '[]'::jsonb,
+    'requiredSkills', '[]'::jsonb, 'preferredSkills', '[]'::jsonb, 'uncertainties', '[]'::jsonb
+  )));
+  perform pg_temp.check_true(jsonb_array_length(v_saved) = 0 and exists (
+      select 1 from public.jobs where id = v_deadline_job_id and provider_expires_at <= clock_timestamp()
+        and title = 'Synthetic Deadline Role' and provider_metadata->>'applicationCloseDate' = v_deadline_text
+    ), 'an expired existing listing cannot be reactivated by a legacy payload omitting metadata');
   perform pg_temp.expect_error(format($q$update public.applications set draft_resume = 'Late revision' where id = %L$q$,
     v_deadline_application_id), '23514');
   perform pg_temp.expect_error(format($q$update public.applications set status = 'approved',
@@ -388,6 +418,13 @@ begin
       'url','https://apply.example.test/missing','recommendation','skip','fitScore',0,
       'reasons','[]'::jsonb,'gaps','[]'::jsonb,'requiredSkills','[]'::jsonb,
       'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb)))$q$, v_owner), '23514');
+  perform pg_temp.expect_error(format($q$select public.record_job_search(%L, null,
+    jsonb_build_array(jsonb_build_object('source','USAJOBS','externalId','missing-authoritative-metadata',
+      'title','Synthetic','company','Synthetic','location','Remote','description','Synthetic',
+      'url','https://apply.example.test/missing-metadata','expiresAt',%L,
+      'recommendation','skip','fitScore',0,'reasons','[]'::jsonb,'gaps','[]'::jsonb,
+      'requiredSkills','[]'::jsonb,'preferredSkills','[]'::jsonb,'uncertainties','[]'::jsonb)))$q$,
+    v_owner, to_char(v_expires at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), '23514');
   perform pg_temp.expect_error(format($q$select public.record_job_search(%L, null,
     jsonb_build_array(jsonb_build_object('source','USAJOBS','externalId','deadline-mismatch',
       'title','Synthetic','company','Synthetic','location','Remote','description','Synthetic',
