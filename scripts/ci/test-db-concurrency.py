@@ -67,6 +67,7 @@ UUID_PSQL_VARIABLES = frozenset({
     "himalayas_job_id", "himalayas_agent_job_id", "himalayas_agent_run_id", "usajobs_lifecycle_job_id",
     "other_resume_id", "barrier_id",
 })
+PSQL_VARIABLE_REFERENCE = re.compile(r":'([a-z_][a-z0-9_]*)'")
 
 
 def parse_uuid_text(value: str, label: str) -> str:
@@ -80,6 +81,10 @@ def parse_uuid_text(value: str, label: str) -> str:
 
 
 def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
+    variables = variables or {}
+    missing = sorted(set(PSQL_VARIABLE_REFERENCE.findall(sql)) - set(variables))
+    if missing:
+        raise ValueError(f"SQL references psql variables without values: {', '.join(missing)}")
     command = [
         "docker",
         "exec",
@@ -101,7 +106,7 @@ def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
         "-d",
         "postgres",
     ]
-    for name, value in (variables or {}).items():
+    for name, value in variables.items():
         if not re.fullmatch(r"[a-z_][a-z0-9_]*", name) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError("Unsafe psql variable rejected.")
         if name in UUID_PSQL_VARIABLES:
@@ -144,6 +149,14 @@ def run_pair(sql: str | dict[int, str], variables: dict[str, str], barrier_id: s
 
 def marker_count(outputs: list[str], marker: str) -> int:
     return sum(output.count(marker) for output in outputs)
+
+
+def scenario_start(name: str) -> None:
+    print(f"START: {name}", flush=True)
+
+
+def scenario_pass(name: str) -> None:
+    print(f"PASS: {name}", flush=True)
 
 
 def expected_usajobs_deadline_commit_rejection(
@@ -340,6 +353,7 @@ def main() -> int:
         end;
         $$;
         """
+        scenario_start("résumé comparison, replacement, and default-selection races")
         compare_outputs = run_pair(
             resume_compare_sql,
             {"owner_id": OWNER_ID, "compare_resume_id": COMPARE_RESUME_ID, "compare_resume_v2_id": COMPARE_RESUME_V2_ID,
@@ -498,7 +512,9 @@ def main() -> int:
             print("Concurrent search persistence and default selection did not preserve one default résumé.")
             print(output[-2500:])
             return code or 1
+        scenario_pass("résumé comparison, replacement, and default-selection races")
 
+        scenario_start("agent quota reservation race")
         quota_sql = """
         set role service_role;
         select set_config('candid_ci.owner_id', :'quota_owner_id', false);
@@ -562,7 +578,9 @@ def main() -> int:
             print(f"Final active/minute/day={output.strip()!r}")
             return code or 1
         print("Agent quota final counters: active/minute/day=1/1/1; one reservation and one retry_after rejection.")
+        scenario_pass("agent quota reservation race")
 
+        scenario_start("duplicate authenticated application creation race")
         application_sql = """
         set role authenticated;
         select set_config('request.jwt.claim.sub', :'owner_id', false);
@@ -606,6 +624,7 @@ def main() -> int:
             for output in application_outputs:
                 print(output[-2000:])
             return 1
+        scenario_pass("duplicate authenticated application creation race")
 
         code, output = psql(
             "set role authenticated; select set_config('request.jwt.claim.sub', :'owner_id', false); select public.set_default_resume(:'library_resume_id'::uuid);",
@@ -616,6 +635,7 @@ def main() -> int:
             print(output[-3000:])
             return code
 
+        scenario_start("résumé version, reference, search, archival, and deletion races")
         resume_version_sql = """
         set role authenticated;
         select set_config('request.jwt.claim.sub', :'owner_id', false);
@@ -894,7 +914,9 @@ def main() -> int:
             print("Could not finalize the isolated résumé-library concurrency fixture:")
             print(output[-3000:])
             return code
+        scenario_pass("résumé version, reference, search, archival, and deletion races")
 
+        scenario_start("shared provider request-budget races")
         provider_sql = """
         set role service_role;
         select set_config('candid_ci.owner_id', :'owner_id', false);
@@ -1005,6 +1027,7 @@ def main() -> int:
                     print(result[-2000:])
                 return 1
 
+        scenario_pass("shared provider request-budget races")
         code, output = psql(
             """
             update public.job_provider_controls
@@ -1022,6 +1045,7 @@ def main() -> int:
             print(output[-4000:])
             return code
 
+        scenario_start("Jobicy shared refresh-lease race")
         jobicy_sql = """
         set role service_role;
         select set_config('candid_ci.owner_id', :'owner_id', false);
@@ -1060,7 +1084,9 @@ def main() -> int:
             for result in jobicy_outputs:
                 print(result[-2000:])
             return 1
+        scenario_pass("Jobicy shared refresh-lease race")
 
+        scenario_start("USAJOBS shared refresh-lease race")
         code, output = psql(
             """
             update public.job_provider_controls
@@ -1114,6 +1140,8 @@ def main() -> int:
                 print(result[-2000:])
             return 1
 
+        scenario_pass("USAJOBS shared refresh-lease race")
+        scenario_start("USAJOBS deadline and deferred-commit races")
         code, output = psql(
             """
             with deadline as (
@@ -1354,6 +1382,8 @@ def main() -> int:
                 print(result[-2000:])
             return 1
 
+        scenario_pass("USAJOBS deadline and deferred-commit races")
+        scenario_start("Himalayas search persistence and retention redaction race")
         himalayas_redaction_sql = """
         set role service_role;
         insert into public.ci_concurrency_barrier (barrier_id, worker)
@@ -1417,10 +1447,11 @@ def main() -> int:
         himalayas_outputs = run_pair(himalayas_redaction_sql, {
             "owner_id": OWNER_ID,
             "resume_id": RESUME_ID,
+            "himalayas_job_id": HIMALAYAS_JOB_ID,
             "himalayas_external_id": HIMALAYAS_EXTERNAL_ID,
-        "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
-        "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
-        "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
+            "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
+            "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
+            "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
         }, HIMALAYAS_REDACTION_BARRIER_ID)
         code, output = psql(
             """
@@ -1459,6 +1490,8 @@ def main() -> int:
             print(output[-2000:])
             return code or 1
 
+        scenario_pass("Himalayas search persistence and retention redaction race")
+        scenario_start("Himalayas agent persistence and retention redaction race")
         himalayas_agent_sql = """
         set role service_role;
         insert into public.ci_concurrency_barrier (barrier_id, worker)
@@ -1548,6 +1581,7 @@ def main() -> int:
                 print(result[-2000:])
             print(output[-2000:])
             return code or 1
+        scenario_pass("Himalayas agent persistence and retention redaction race")
 
         code, output = psql(
             """

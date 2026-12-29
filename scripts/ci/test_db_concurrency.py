@@ -40,6 +40,23 @@ class ConcurrencyUuidParsingTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertIn("compare_resume_v2_id=2b73798c-3ef1-4e39-83e1-4b2b35e44abe", command)
 
+    def test_rejects_missing_himalayas_job_id_before_postgres(self) -> None:
+        sql = "select set_config('candid_ci.himalayas_job_id', :'himalayas_job_id', false);"
+        with patch("subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "himalayas_job_id"):
+                psql(sql, {"owner_id": owner_id})
+            run.assert_not_called()
+
+    def test_substitutes_himalayas_job_id_when_supplied(self) -> None:
+        value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
+        completed = subprocess.CompletedProcess([], 0, "", None)
+        with patch("subprocess.run", return_value=completed) as run:
+            psql("select set_config('candid_ci.himalayas_job_id', :'himalayas_job_id', false);", {
+                "himalayas_job_id": value,
+            })
+        command = run.call_args.args[0]
+        self.assertIn(f"himalayas_job_id={value}", command)
+
     def test_accepts_single_uuid_from_postgres_single_column_output(self) -> None:
         value = "2b73798c-3ef1-4e39-83e1-4b2b35e44abe"
         self.assertEqual(parse_uuid_text(f"\n{value}\n", "resume id"), value)
@@ -102,6 +119,8 @@ class ConcurrencyUuidParsingTests(unittest.TestCase):
         self.assertEqual((code, output), (0, "ordered psql output"))
         self.assertIs(run.call_args.kwargs["stderr"], subprocess.STDOUT)
         self.assertNotIn("capture_output", run.call_args.kwargs)
+        self.assertEqual(run.call_args.kwargs["input"], "select 1")
+        self.assertNotIn("-c", run.call_args.args[0])
 
 
 class UsajobsDeadlineCommitHarnessTests(unittest.TestCase):
