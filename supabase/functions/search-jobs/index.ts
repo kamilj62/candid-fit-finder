@@ -1,4 +1,5 @@
 import { isRecord, isStringArray, isUuid, jsonResponse } from "../_shared/http.ts";
+import { isClosedUSAJobsListing } from "../_shared/provider-provenance.ts";
 import { protectedEndpoint, type ProviderBudgetContext } from "../_shared/protected-endpoint.ts";
 import {
   analyzeWorkplace, extractSkills, inferSeniority, inferTitles, matchesSearchMode,
@@ -416,11 +417,11 @@ function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord 
   };
 }
 
-function persistedJob<T extends { externalId: string; url: string | null; source?: string; expiresAt?: string | null }>(
+function persistedJob<T extends { externalId: string; url: string | null; source?: string; expiresAt?: string | null; providerMetadata?: Record<string, unknown> }>(
   job: T,
   match: { id: string; status: "discovered" | "saved" | "dismissed"; resumeId?: string | null; recommendedResumeId?: string | null; resumeOverrideId?: string | null } | undefined,
 ) {
-  if (job.source && isClosedUsaJobsRecord({ source: job.source, expiresAt: job.expiresAt })) return [];
+  if (job.source && isClosedUsaJobsRecord({ source: job.source, expiresAt: job.expiresAt, providerMetadata: job.providerMetadata })) return [];
   return match && match.status !== "dismissed" ? [{ ...job, ...match, url: job.url ?? undefined }] : [];
 }
 
@@ -521,7 +522,7 @@ function summarizeTitleSearches(
   });
 }
 
-function parsePersistedMatches(value: unknown, expectedRecords: Array<{ externalId: string; source: string; expiresAt?: string | null }>): Map<string, { id: string; status: "discovered" | "saved" | "dismissed"; resumeId?: string | null; recommendedResumeId?: string | null; resumeOverrideId?: string | null }> | null {
+function parsePersistedMatches(value: unknown, expectedRecords: Array<{ externalId: string; source: string; expiresAt?: string | null; providerMetadata?: Record<string, unknown> }>): Map<string, { id: string; status: "discovered" | "saved" | "dismissed"; resumeId?: string | null; recommendedResumeId?: string | null; resumeOverrideId?: string | null }> | null {
   if (!Array.isArray(value)) return null;
   const externalIdCounts = new Map<string, number>();
   for (const record of expectedRecords) externalIdCounts.set(record.externalId, (externalIdCounts.get(record.externalId) ?? 0) + 1);
@@ -541,9 +542,8 @@ function parsePersistedMatches(value: unknown, expectedRecords: Array<{ external
   return allowedMissing ? persisted : null;
 }
 
-function isClosedUsaJobsRecord(record: { source: string; expiresAt?: string | null }): boolean {
-  return record.source.toLowerCase() === "usajobs" && typeof record.expiresAt === "string" &&
-    Number.isFinite(Date.parse(record.expiresAt)) && Date.parse(record.expiresAt) <= Date.now();
+function isClosedUsaJobsRecord(record: { source: string; expiresAt?: string | null; providerMetadata?: Record<string, unknown> }): boolean {
+  return isClosedUSAJobsListing(record);
 }
 
 function persistenceKey(value: { externalId: string; source: string }): `${string}:${string}` {

@@ -45,6 +45,9 @@ USAJOBS_LEASE_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRY_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRED_EXTERNAL_ID = f"ci-usajobs-expired-{uuid.uuid4()}"
 USAJOBS_CACHE_KEY = uuid.uuid4().hex + uuid.uuid4().hex
+USAJOBS_LIFECYCLE_JOB_ID = str(uuid.uuid4())
+USAJOBS_LIFECYCLE_EXTERNAL_ID = f"ci-usajobs-lifecycle-{uuid.uuid4()}"
+USAJOBS_LIFECYCLE_BARRIER_ID = str(uuid.uuid4())
 RESUME_VERSION_BARRIER_ID = str(uuid.uuid4())
 DEFAULT_RESUME_BARRIER_ID = str(uuid.uuid4())
 ARCHIVE_DELETE_BARRIER_ID = str(uuid.uuid4())
@@ -60,7 +63,8 @@ UUID_PSQL_VARIABLES = frozenset({
     "owner_id", "resume_id", "series_id", "library_resume_id", "library_series_id",
     "reference_resume_id", "reference_series_id", "reference_job_id", "search_resume_id",
     "search_series_id", "compare_resume_id", "compare_resume_v2_id", "compare_series_id", "job_id",
-    "himalayas_job_id", "himalayas_agent_job_id", "himalayas_agent_run_id", "other_resume_id", "barrier_id",
+    "himalayas_job_id", "himalayas_agent_job_id", "himalayas_agent_run_id", "usajobs_lifecycle_job_id",
+    "other_resume_id", "barrier_id",
 })
 
 
@@ -106,13 +110,13 @@ def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
     return result.returncode, result.stdout + result.stderr
 
 
-def run_pair(sql: str, variables: dict[str, str], barrier_id: str) -> list[str]:
+def run_pair(sql: str | dict[int, str], variables: dict[str, str], barrier_id: str) -> list[str]:
     barrier_id = parse_uuid_text(barrier_id, "concurrency barrier id")
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         futures = [
             pool.submit(
                 psql,
-                sql,
+                sql[worker] if isinstance(sql, dict) else sql,
                 {**variables, "barrier_id": barrier_id, "worker": str(worker)},
             )
             for worker in (1, 2)
@@ -170,10 +174,29 @@ def main() -> int:
       clock_timestamp() + interval '1 day'
     );
 
+    with usa_deadline as (
+      select to_char((clock_timestamp() + interval '1 day') at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as close_at
+    )
+    insert into public.jobs (
+      id, source, external_id, title, company, location, description, url, workplace,
+      source_attribution, application_url, source_url, provider_expires_at, provider_metadata
+    ) select
+      :'usajobs_lifecycle_job_id', 'USAJOBS', :'usajobs_lifecycle_external_id', 'Synthetic deadline race',
+      'Synthetic Federal Agency', 'Remote', 'Synthetic race description', 'https://apply.example.test/lifecycle', 'remote',
+      'USAJOBS', 'https://apply.example.test/lifecycle', 'https://www.usajobs.gov/job/999999999',
+      close_at::timestamptz, jsonb_build_object('applicationCloseDate', close_at)
+    from usa_deadline;
+
     insert into public.job_matches (
       user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps
     ) values (
       :'owner_id', :'job_id', :'resume_id', 70, 'maybe', array['synthetic match'], array[]::text[]
+    );
+    insert into public.job_matches (
+      user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps
+    ) values (
+      :'owner_id', :'usajobs_lifecycle_job_id', :'resume_id', 70, 'maybe', array['synthetic deadline race'], array[]::text[]
     );
 
     insert into public.job_matches (user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps)
@@ -234,6 +257,8 @@ def main() -> int:
         "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID,
         "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID,
         "himalayas_agent_run_id": HIMALAYAS_AGENT_RUN_ID,
+        "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID,
+        "usajobs_lifecycle_external_id": USAJOBS_LIFECYCLE_EXTERNAL_ID,
     }
     code, output = psql(fixture_sql, variables)
     if code:
@@ -1034,6 +1059,99 @@ def main() -> int:
             for result in usajobs_outputs:
                 print(result[-2000:])
             return 1
+
+        code, output = psql(
+            """
+            with deadline as (
+              select to_char((clock_timestamp() + interval '5 seconds') at time zone 'UTC',
+                'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as close_at
+            )
+            update public.jobs j set provider_expires_at = deadline.close_at::timestamptz,
+              provider_metadata = jsonb_build_object('applicationCloseDate', deadline.close_at)
+            from deadline where j.id = :'usajobs_lifecycle_job_id';
+            """,
+            {"usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID},
+        )
+        if code:
+            print("Could not prepare the USAJOBS application deadline race:")
+            print(output[-2500:])
+            return code
+        deadline_race_sql = {
+        1: """
+        set role service_role;
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.usajobs_job_id', :'usajobs_lifecycle_job_id', false);
+        do $$
+        declare deadline timestamptz; wait_until timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= wait_until then raise exception 'USAJOBS deadline race barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          select provider_expires_at into deadline from public.jobs
+            where id = current_setting('candid_ci.usajobs_job_id')::uuid for update;
+          raise notice 'CI_USAJOBS_LOCK=acquired';
+          perform pg_sleep(greatest(0, extract(epoch from (deadline + interval '0.05 seconds' - clock_timestamp()))));
+          begin
+            update public.jobs set provider_expires_at = clock_timestamp() - interval '1 millisecond'
+              where id = current_setting('candid_ci.usajobs_job_id')::uuid;
+            raise exception 'USAJOBS invalid provider deadline update unexpectedly succeeded';
+          exception when check_violation then
+            raise notice 'CI_USAJOBS_UPDATE=blocked';
+          end;
+        end;
+        $$;
+        """,
+        2: """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker) values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.usajobs_job_id', :'usajobs_lifecycle_job_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        do $$
+        declare wait_until timestamptz := clock_timestamp() + interval '10 seconds';
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= wait_until then raise exception 'USAJOBS deadline race barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform pg_sleep(0.25);
+          begin
+            perform public.create_application(current_setting('candid_ci.usajobs_job_id')::uuid,
+              current_setting('candid_ci.resume_id')::uuid);
+            raise exception 'USAJOBS application creation unexpectedly succeeded after close';
+          exception when check_violation then
+            raise notice 'CI_USAJOBS_PREP=blocked';
+          end;
+        end;
+        $$;
+        """,
+        }
+        deadline_race_outputs = run_pair(deadline_race_sql, {
+            "owner_id": OWNER_ID, "resume_id": RESUME_ID,
+            "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID,
+        }, USAJOBS_LIFECYCLE_BARRIER_ID)
+        if marker_count(deadline_race_outputs, "CI_USAJOBS_LOCK=acquired") != 1 or marker_count(
+            deadline_race_outputs, "CI_USAJOBS_UPDATE=blocked"
+        ) != 1 or marker_count(
+            deadline_race_outputs, "CI_USAJOBS_PREP=blocked"
+        ) != 1:
+            print("Concurrent USAJOBS provider update and application preparation did not both fail closed after the deadline.")
+            for result in deadline_race_outputs:
+                print(result[-2500:])
+            return 1
+        code, output = psql(
+            "select count(*) from public.applications where user_id = :'owner_id' and job_id = :'usajobs_lifecycle_job_id';",
+            {"owner_id": OWNER_ID, "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID},
+        )
+        if code or output.strip() != "0":
+            print("Concurrent USAJOBS deadline race persisted an application after expiry.")
+            print(output[-2000:])
+            return code or 1
 
         expired_persistence_sql = """
         set role service_role;

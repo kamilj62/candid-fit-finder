@@ -20,6 +20,7 @@ else:
 
 parse_uuid_text = _harness["parse_uuid_text"]
 psql = _harness["psql"]
+run_pair = _harness["run_pair"]
 
 
 class ConcurrencyUuidParsingTests(unittest.TestCase):
@@ -64,6 +65,28 @@ class ConcurrencyUuidParsingTests(unittest.TestCase):
         self.assertIn(f"barrier_id={value}", command)
         self.assertIn("budget_window=minute", command)
         self.assertIn("provider=usajobs", command)
+
+    def test_concurrent_sessions_can_receive_distinct_role_scoped_sql(self) -> None:
+        observed: list[tuple[str, str]] = []
+
+        def fake_psql(sql: str, variables: dict[str, str]) -> tuple[int, str]:
+            observed.append((variables["worker"], sql))
+            return 0, sql
+
+        globals_dict = run_pair.__globals__
+        previous_psql = globals_dict["psql"]
+        globals_dict["psql"] = fake_psql
+        try:
+            results = run_pair({1: "set role service_role;", 2: "set role authenticated;"}, {},
+                               "2b73798c-3ef1-4e39-83e1-4b2b35e44abe")
+        finally:
+            globals_dict["psql"] = previous_psql
+
+        self.assertCountEqual(observed, [
+            ("1", "set role service_role;"),
+            ("2", "set role authenticated;"),
+        ])
+        self.assertCountEqual(results, ["set role service_role;", "set role authenticated;"])
 
 
 if __name__ == "__main__":

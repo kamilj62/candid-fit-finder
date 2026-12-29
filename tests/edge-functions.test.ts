@@ -368,6 +368,33 @@ describe("search-jobs", () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it("does not return a USAJOBS listing with an unverifiable deadline to search or agent callers", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("JOBICY_ENABLED", "false");
+    env.set("HIMALAYAS_ENABLED", "false");
+    env.set("USAJOBS_ENABLED", "true");
+    env.set("USAJOBS_API_KEY", "synthetic-server-key");
+    env.set("USAJOBS_USER_AGENT", "synthetic@example.test");
+    providerFetch.mockResolvedValue(Response.json({ SearchResult: {
+      SearchResultItems: [{ MatchedObjectId: 95501, MatchedObjectDescriptor: {
+        PositionTitle: "Software Engineer", OrganizationName: "Synthetic Agency",
+        PositionURI: "https://www.usajobs.gov/job/95501",
+        ApplyURI: ["https://www.usajobs.gov/job/95501/apply"],
+        UserArea: { Details: { JobSummary: "Synthetic summary only." } },
+      } }],
+      UserArea: { NumberOfPages: "1" },
+    } }));
+    const response = await post(searchJobs, {
+      resumeText: "Synthetic software developer résumé.", targetTitles: ["Software Engineer"], searchMode: "remote",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(allVisibleJobs(data)).toEqual([]);
+    expect(data.meta.totalFetched).toBe(0);
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+    expect(storedIds.size).toBe(0);
+  });
+
   it("keeps workplace-conflicted provider records out of remote recommendations and separates nearby eligibility", async () => {
     mockAdzunaCredentials();
     providerFetch.mockImplementation(async () => Response.json({ results: [{
@@ -1293,7 +1320,8 @@ describe("tailor-application", () => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("OPENAI_API_KEY", "fixture-openai");
     storedJobSource = source;
-    if (source === "Himalayas") storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    if (source === "Himalayas" || source === "USAJOBS") storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    if (source === "USAJOBS") storedJobMetadata = { provider: "usajobs", applicationCloseDate: storedJobExpiresAt };
     const jobId = "81639c92-e478-48b8-9db5-8c6492793031";
     const response = await post(tailorApplication, {
       ...tailorRequest, job: { ...tailorRequest.job, id: jobId, source: "Adzuna" },
@@ -1314,6 +1342,10 @@ describe("tailor-application", () => {
     env.set("OPENAI_API_KEY", "fixture-openai");
     storedJobSource = source;
     storedJobSourceUrl = sourceUrl;
+    if (source === "USAJOBS") {
+      storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
+      storedJobMetadata = { provider: "usajobs", applicationCloseDate: storedJobExpiresAt };
+    }
     const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "Adzuna" } });
     expect(response.status).toBe(200);
     expect((await response.json()).resume).toContain("Review your original experience for this role.");
@@ -1348,10 +1380,25 @@ describe("tailor-application", () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it.each(["missing", "malformed", "position-end-date-fallback", "mismatched-application-close-date"])("blocks USAJOBS application preparation when the deadline is %s", async (deadline) => {
+    storedJobSource = "USAJOBS";
+    storedJobExpiresAt = deadline === "missing" ? null : deadline === "malformed" ? "not-a-timestamp" : new Date(Date.now() + 86_400_000).toISOString();
+    if (deadline === "position-end-date-fallback") {
+      storedJobMetadata = { provider: "usajobs", positionEndDate: storedJobExpiresAt, expirationDateFallback: "position_end_date" };
+    } else if (deadline === "mismatched-application-close-date") {
+      storedJobMetadata = { provider: "usajobs", applicationCloseDate: new Date(Date.now() + 2 * 86_400_000).toISOString() };
+    }
+    const response = await post(tailorApplication, tailorRequest);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("deadline could not be verified");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("blocks local draft preparation after a confirmed USAJOBS eligibility conflict", async () => {
     storedJobSource = "USAJOBS";
+    storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
     storedJobDescription = "Applicants must be United States citizens.";
-    storedJobMetadata = { provider: "usajobs", whoMayApply: "United States Citizens" };
+    storedJobMetadata = { provider: "usajobs", whoMayApply: "United States Citizens", applicationCloseDate: storedJobExpiresAt };
     storedProfile = { eligibility: { federal: { citizenship: "permanent_resident" } } };
     const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "USAJOBS" } });
     expect(response.status).toBe(409);
@@ -1504,7 +1551,8 @@ describe("assess-fit", () => {
   it.each(["Himalayas", "USAJOBS"])("keeps persisted %s listing descriptions out of external AI providers", async (source) => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     storedJobSource = source;
-    if (source === "Himalayas") storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    if (source === "Himalayas" || source === "USAJOBS") storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    if (source === "USAJOBS") storedJobMetadata = { provider: "usajobs", applicationCloseDate: storedJobExpiresAt };
     const response = await post(assessFit, {
       ...request, jobId: "81639c92-e478-48b8-9db5-8c6492793031", source: "Adzuna",
     });
@@ -1554,6 +1602,24 @@ describe("assess-fit", () => {
     const response = await post(assessFit, request);
     expect(response.status).toBe(200);
     expect((await response.json()).assessment).toContain("announcement is closed");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "malformed", "position-end-date-fallback", "mismatched-application-close-date"])("keeps USAJOBS assessment in review and out of external AI when the deadline is %s", async (deadline) => {
+    env.set("ANTHROPIC_API_KEY", "synthetic-key-not-used");
+    storedJobSource = "USAJOBS";
+    storedJobExpiresAt = deadline === "missing" ? null : deadline === "malformed" ? "not-a-timestamp" : new Date(Date.now() + 86_400_000).toISOString();
+    if (deadline === "position-end-date-fallback") {
+      storedJobMetadata = { provider: "usajobs", positionEndDate: storedJobExpiresAt, expirationDateFallback: "position_end_date" };
+    } else if (deadline === "mismatched-application-close-date") {
+      storedJobMetadata = { provider: "usajobs", applicationCloseDate: new Date(Date.now() + 2 * 86_400_000).toISOString() };
+    }
+    const response = await post(assessFit, request);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      verdict: "review",
+      assessment: expect.stringContaining("deadline could not be verified"),
+    });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 

@@ -41,12 +41,33 @@ export function isClosedUSAJobsListing(input: {
   source?: string | null;
   expiresAt?: string | null;
   closedAt?: string | null;
+  providerMetadata?: Record<string, unknown>;
 }, now = Date.now()): boolean {
   if (input.source?.trim().toLowerCase() !== "usajobs") return false;
   if (input.closedAt) return true;
-  if (!input.expiresAt) return false;
-  const deadline = Date.parse(input.expiresAt);
-  return !Number.isFinite(deadline) || deadline <= now;
+  // A missing date is not proof that a federal announcement is still open.
+  if (!input.expiresAt) return true;
+  const deadline = authoritativeUSAJobsDeadline(input.expiresAt);
+  const applicationCloseDate = input.providerMetadata?.applicationCloseDate;
+  if (deadline === null || deadline <= now || typeof applicationCloseDate !== "string") return true;
+  const authoritativeDeadline = authoritativeUSAJobsDeadline(applicationCloseDate);
+  // Older rows may have used PositionEndDate as an expiry fallback. A future
+  // timestamp alone cannot distinguish that from a real application deadline.
+  return authoritativeDeadline === null || authoritativeDeadline <= now || authoritativeDeadline !== deadline;
+}
+
+function authoritativeUSAJobsDeadline(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})$/i);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1]!) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : null;
 }
 
 /** Himalayas content is usable only while the canonical persisted listing is verifiably active. */

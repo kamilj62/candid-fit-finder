@@ -12,14 +12,18 @@ import {
 } from "./types.ts";
 
 const API_URL = "https://data.usajobs.gov/api/search";
-const RESULTS_PER_PAGE = 100;
+// Migration 013's shared snapshot RPC accepts at most 100 records. Two pages
+// of 50 preserve useful pagination while staying within that contract.
+const RESULTS_PER_PAGE = 50;
 const MAX_PAGES_PER_QUERY = 2;
+const MAX_SNAPSHOT_RECORDS = RESULTS_PER_PAGE * MAX_PAGES_PER_QUERY;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_SOURCE_TEXT = 120_000;
 const MAX_DESCRIPTION = 30_000;
 const MAX_METADATA_BYTES = 8_000;
 const REQUEST_TIMEOUT_MS = 8_000;
-const CACHE_VERSION = 2;
+// A new query key prevents reuse of snapshots made by the former 100 x 2 plan.
+const CACHE_VERSION = 3;
 
 type CacheEnvelope = {
   allowed: boolean;
@@ -111,6 +115,7 @@ export class USAJobsProvider implements JobProvider {
 
     let records: NormalizedJobRecord[] = [];
     let failedAfterFirstPage = false;
+    let coverageIncomplete = false;
     try {
       let page = 1;
       let numberOfPages = 1;
@@ -157,10 +162,27 @@ export class USAJobsProvider implements JobProvider {
           return normalized && !isExpired(normalized, Date.now()) ? [normalized] : [];
         });
         records = dedupeRecords([...records, ...pageRecords]);
-        numberOfPages = parseBoundedInteger(record(searchResult.UserArea)?.NumberOfPages, 1, 10_000) ?? 1;
+        const reportedPages = parseBoundedInteger(record(searchResult.UserArea)?.NumberOfPages, 1, 10_000);
+        if (reportedPages === null) coverageIncomplete = true;
+        else {
+          numberOfPages = reportedPages;
+          if (reportedPages > MAX_PAGES_PER_QUERY) coverageIncomplete = true;
+        }
         page += 1;
       }
-      if (failedAfterFirstPage) this.partialQueries += 1;
+      const partialSnapshot = failedAfterFirstPage || coverageIncomplete;
+      if (partialSnapshot) this.partialQueries += 1;
+      if (records.length > MAX_SNAPSHOT_RECORDS) {
+        throw new JobProviderError(this.id, "invalid_response", 0, true);
+      }
+      if (partialSnapshot) {
+        // The shared cache contract stores records only, not query coverage
+        // metadata. Persisting a truncated page set would make a later cache
+        // hit look exhaustive. Return these records as explicitly partial for
+        // this request and release the lease without replacing the snapshot.
+        await release(budget, this.id, key, leaseId);
+        return applyGeographicEligibility(records, query);
+      }
       try {
         await budget.completeSnapshot(this.id, key, records, leaseId);
       } catch {
@@ -228,23 +250,39 @@ export function normalizeUSAJobsListing(itemValue: unknown, descriptorValue?: un
     return name || stationCoordinates ? [{ name: name || "Location not stated", ...(stationCoordinates ? { coordinates: stationCoordinates } : {}) }] : [];
   });
   const coordinates = dutyStations.find((station) => station.coordinates)?.coordinates;
-  // Applications close on ApplicationCloseDate; PositionEndDate is a fallback
-  // only when the application deadline is absent or malformed.
-  const applicationCloseDate = validDate(descriptor.ApplicationCloseDate);
-  const positionEndDate = validDate(descriptor.PositionEndDate);
-  const closeDate = applicationCloseDate ?? positionEndDate;
-  if (closeDate && Date.parse(closeDate) <= Date.now()) return null;
+  // Only ApplicationCloseDate proves when applications stop being accepted.
+  // PositionEndDate is retained as posting metadata, never used as a fallback.
+  const applicationCloseDate = validUSAJobsDeadline(descriptor.ApplicationCloseDate);
+  const positionEndDate = validUSAJobsDeadline(descriptor.PositionEndDate);
+  // A missing or malformed authoritative application deadline is not proof
+  // that an announcement remains open. An invalid close date cannot be
+  // replaced by an unrelated posting end date.
+  if (!applicationCloseDate || Date.parse(applicationCloseDate) <= Date.now()) return null;
 
   const remoteFlag = booleanValue(descriptor.RemoteIndicator) ?? booleanValue(record(descriptor.UserArea)?.RemoteIndicator);
   const teleworkRaw = descriptor.TeleworkEligible ?? details.TeleworkEligible ?? record(descriptor.UserArea)?.TeleworkEligible;
   const teleworkEligible = booleanValue(teleworkRaw) ?? (typeof teleworkRaw === "string" && /^(?:y|yes|true)$/i.test(teleworkRaw.trim()));
   const appointment = fieldNames(descriptor.PositionOfferingType, 12);
   const schedules = fieldNames(descriptor.PositionSchedule, 12);
+  const sectionValues = {
+    jobSummary: sectionText(details.JobSummary),
+    majorDuties: sectionText(details.MajorDuties),
+    education: sectionText(details.Education),
+    requirements: sectionText(details.Requirements),
+    qualifications: sectionText(details.Qualifications),
+    keyRequirements: sectionText(details.KeyRequirements, true),
+    evaluations: sectionText(details.Evaluations),
+    qualificationSummary: sectionText(details.QualificationSummary ?? descriptor.QualificationSummary),
+    otherInformation: sectionText(details.OtherInformation),
+    requiredDocuments: sectionText(details.RequiredDocuments),
+    howToApply: sectionText(details.HowToApply),
+    benefits: sectionText(details.Benefits),
+  };
+  const malformedSectionData = Object.values(sectionValues).some((value) => value.malformed);
   const explicitDescription = [
-    textField(details.JobSummary), textField(details.MajorDuties), textField(details.Education),
-    textField(details.Requirements), textField(details.Qualifications), textField(details.KeyRequirements),
-    textField(details.Evaluations), textField(details.QualificationSummary),
-    textField(descriptor.QualificationSummary),
+    sectionValues.jobSummary.text, sectionValues.majorDuties.text, sectionValues.education.text,
+    sectionValues.requirements.text, sectionValues.qualifications.text, sectionValues.keyRequirements.text,
+    sectionValues.evaluations.text, sectionValues.qualificationSummary.text,
   ].filter(Boolean);
   const whoMayApply = objectName(details.WhoMayApply ?? record(descriptor.UserArea)?.WhoMayApply ?? descriptor.WhoMayApply);
   const hiringPaths = uniqueStrings([
@@ -260,18 +298,17 @@ export function normalizeUSAJobsListing(itemValue: unknown, descriptorValue?: un
   const formatted = records(descriptor.PositionFormattedDescription, 20)
     .map((entry) => textField(entry.Content)).filter(Boolean);
   const descriptionSections = [
-    section("Job summary", textField(details.JobSummary) || textField(descriptor.QualificationSummary)),
-    section("Major duties", textField(details.MajorDuties)),
-    section("Education", textField(details.Education)),
-    section("Requirements", textField(details.Requirements)),
-    section("Qualifications", textField(details.Qualifications)),
-    section("Key requirements", textField(details.KeyRequirements)),
-    section("Qualifications and evaluation", textField(details.Evaluations)),
-    section("Additional qualifications", textField(details.QualificationSummary)),
-    section("Additional announcement information", textField(details.OtherInformation)),
-    section("Required documents", textField(details.RequiredDocuments)),
-    section("How to apply", textField(details.HowToApply)),
-    section("Benefits", textField(details.Benefits)),
+    section("Job summary", sectionValues.jobSummary.text || sectionValues.qualificationSummary.text),
+    section("Major duties", sectionValues.majorDuties.text),
+    section("Education", sectionValues.education.text),
+    section("Requirements", sectionValues.requirements.text),
+    section("Qualifications", sectionValues.qualifications.text),
+    section("Key requirements", sectionValues.keyRequirements.text),
+    section("Qualifications and evaluation", sectionValues.evaluations.text),
+    section("Additional announcement information", sectionValues.otherInformation.text),
+    section("Required documents", sectionValues.requiredDocuments.text),
+    section("How to apply", sectionValues.howToApply.text),
+    section("Benefits", sectionValues.benefits.text),
     section("Who may apply", whoMayApply),
     section("Hiring paths", hiringPaths.join("; ")),
     section("Security clearance", clearance || (clearanceRequired === true ? "Required; level not stated" : clearanceRequired === false ? "Not required" : "")),
@@ -285,8 +322,19 @@ export function normalizeUSAJobsListing(itemValue: unknown, descriptorValue?: un
   const truncated = rawDescription.length > MAX_SOURCE_TEXT || rawDescription.length > MAX_DESCRIPTION;
   const description = rawDescription.slice(0, Math.min(MAX_SOURCE_TEXT, MAX_DESCRIPTION));
   if (!description.trim()) return null;
-  const hasFullSections = [details.MajorDuties, details.Education, details.Requirements, details.Qualifications, details.KeyRequirements, details.Evaluations, details.JobSummary]
-    .some((value) => textField(value).length > 0);
+  const hasDuties = Boolean(sectionValues.majorDuties.text);
+  const hasQualificationSections = Boolean(sectionValues.education.text || sectionValues.requirements.text ||
+    sectionValues.qualifications.text || sectionValues.keyRequirements.text || sectionValues.evaluations.text ||
+    sectionValues.qualificationSummary.text);
+  const hasEligibilityContext = Boolean(whoMayApply || hiringPaths.length || clearanceRequired !== null || clearance);
+  const completenessAssessment = malformedSectionData ? "malformed_section_data"
+    : truncated ? "truncated"
+    : hasDuties && hasQualificationSections && hasEligibilityContext ? "substantive_complete"
+    : hasEligibilityContext && !hasDuties && !hasQualificationSections ? "eligibility_only"
+    : hasDuties && !hasQualificationSections ? "duties_without_qualifications"
+    : hasQualificationSections && !hasDuties ? "qualifications_without_duties"
+    : hasDuties && hasQualificationSections ? "substantive_sections_without_explicit_eligibility"
+    : explicitDescription.length ? "summary_only" : "no_relevant_sections";
   const descriptionRemote = /\bremote\s+(?:position|work|role)\b/i.test(description);
   const descriptionHybrid = /\bhybrid\b/i.test(description);
   const descriptionOnsite = /\b(?:on[ -]?site|in[ -]?office|office[ -]based)\b/i.test(description);
@@ -339,11 +387,12 @@ export function normalizeUSAJobsListing(itemValue: unknown, descriptorValue?: un
     remoteStateRestrictionDetected: hasExplicitRemoteStateScope(description),
     applicationCloseDate,
     positionEndDate,
-    expirationDateFallback: applicationCloseDate ? "application_close_date" : positionEndDate ? "position_end_date" : "none",
     salaryRanges,
     dutyStations,
     descriptionSectionsPresent: ["JobSummary", "MajorDuties", "Education", "Requirements", "Qualifications", "KeyRequirements", "Evaluations"]
-      .filter((key) => textField(details[key]).length > 0),
+      .filter((key) => sectionText(details[key], key === "KeyRequirements").text.length > 0),
+    descriptionCompletenessAssessment: completenessAssessment,
+    applicantEligibilityContextPresent: hasEligibilityContext,
   });
   const applyValues = Array.isArray(descriptor.ApplyURI) ? descriptor.ApplyURI : descriptor.ApplyURI ? [descriptor.ApplyURI] : [];
   const applicationUrl = applyValues.map(safeApplicationUrl).find((value): value is string => value !== null) ?? listingUrl;
@@ -359,12 +408,13 @@ export function normalizeUSAJobsListing(itemValue: unknown, descriptorValue?: un
     dutyStations,
     locationAreas: locationNames,
     description,
-    descriptionCompleteness: hasFullSections && !truncated ? "full" : explicitDescription.length ? "excerpt" : "unknown",
+    descriptionCompleteness: completenessAssessment === "substantive_complete" ? "full"
+      : malformedSectionData || !rawDescription.trim() ? "unknown" : "excerpt",
     descriptionTruncated: truncated,
     originalUrl: listingUrl,
     applicationUrl,
     publishedAt,
-    expiresAt: closeDate,
+    expiresAt: applicationCloseDate,
     salaryMin,
     salaryMax,
     salaryCurrency: salaryMin !== null || salaryMax !== null ? "USD" : null,
@@ -429,6 +479,21 @@ function boundedMetadata(value: Record<string, unknown>): Record<string, unknown
 }
 function metadataBytes(value: Record<string, unknown>): number { return new TextEncoder().encode(JSON.stringify(value)).byteLength; }
 function section(title: string, value: string): string { return value ? `${title}:\n${value}` : ""; }
+function sectionText(value: unknown, allowArray = false): { text: string; malformed: boolean } {
+  if (value === undefined || value === null || value === "") return { text: "", malformed: false };
+  if (typeof value === "string") return { text: textField(value), malformed: false };
+  if (!allowArray || !Array.isArray(value)) return { text: "", malformed: true };
+  let malformed = false;
+  const text = value.slice(0, 100).flatMap((entry) => {
+    if (typeof entry === "string") return [textField(entry)].filter(Boolean);
+    const item = record(entry);
+    const candidate = item?.Content ?? item?.Text ?? item?.Description ?? item?.Name ?? item?.Value;
+    if (typeof candidate !== "string") { malformed = true; return []; }
+    return [textField(candidate)].filter(Boolean);
+  }).join("\n");
+  if (value.length > 100) malformed = true;
+  return { text, malformed };
+}
 function textField(value: unknown): string {
   return typeof value === "string" ? htmlToPlainText(value.slice(0, MAX_SOURCE_TEXT)).slice(0, MAX_SOURCE_TEXT) : "";
 }
@@ -458,6 +523,26 @@ function booleanValue(value: unknown): boolean | null {
 function validDate(value: unknown): string | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const timestamp = typeof value === "number" ? value : Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+}
+/** Parse only an unambiguous USAJOBS deadline. Date-only and zone-less values
+ * have no provider timezone and are treated as unverifiable rather than
+ * allowing an arbitrary runtime timezone to keep a closed listing active. */
+function validUSAJobsDeadline(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (!input) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(input)) return null;
+  const match = input.match(/^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/i);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12) return null;
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (day < 1 || day > monthDays[month - 1]!) return null;
+  const timestamp = Date.parse(input);
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }
 function minNumber(values: unknown[]): number | null {
@@ -528,9 +613,12 @@ function safeHttpsUrl(value: unknown): string | null {
   } catch { return null; }
 }
 function isExpired(record: NormalizedJobRecord, now: number): boolean {
-  if (!record.expiresAt) return false;
-  const deadline = Date.parse(record.expiresAt);
-  return !Number.isFinite(deadline) || deadline <= now;
+  if (!record.expiresAt) return true;
+  const normalizedDeadline = validUSAJobsDeadline(record.expiresAt);
+  if (!normalizedDeadline) return true;
+  const authoritativeDeadline = validUSAJobsDeadline(record.providerMetadata?.applicationCloseDate);
+  return !authoritativeDeadline || Date.parse(authoritativeDeadline) !== Date.parse(normalizedDeadline) ||
+    Date.parse(normalizedDeadline) <= now;
 }
 function dedupeRecords(recordsToDedupe: NormalizedJobRecord[]): NormalizedJobRecord[] {
   return [...new Map(recordsToDedupe.map((record) => [record.providerJobId, record])).values()];

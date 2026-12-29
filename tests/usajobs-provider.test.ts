@@ -42,6 +42,14 @@ function payload(records: unknown[] = [listing], pageCount = "1") {
   return { SearchResult: { SearchResultCount: records.length, SearchResultCountAll: records.length, SearchResultItems: records,
     UserArea: { NumberOfPages: pageCount } } };
 }
+function listingWithId(id: number) {
+  return { ...listing, MatchedObjectId: id, MatchedObjectDescriptor: {
+    ...listing.MatchedObjectDescriptor,
+    PositionID: `SYNTHETIC-${id}`,
+    PositionURI: `https://www.usajobs.gov/GetJob/ViewDetails/${id}`,
+    ApplyURI: [`https://www.usajobs.gov/GetJob/ViewDetails/${id}?PostingChannelID=RESTAPI`],
+  } };
+}
 function budget(overrides: Partial<ProviderBudget> = {}, claim: unknown = {
   allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000013", records: [],
 }) {
@@ -100,7 +108,7 @@ describe("USAJOBS provider adapter", () => {
       ApplicationCloseDate: new Date(Date.now() - 86400000).toISOString() } })).toBeNull();
   });
 
-  it("uses the application close date as the deadline and keeps the posting end date separately", () => {
+  it("uses only ApplicationCloseDate as the deadline and keeps PositionEndDate separately", () => {
     const descriptor = listing.MatchedObjectDescriptor;
     const normalized = normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
       ...descriptor,
@@ -111,13 +119,65 @@ describe("USAJOBS provider adapter", () => {
     expect(normalized?.providerMetadata).toMatchObject({
       applicationCloseDate: "2027-02-01T00:00:00.000Z",
       positionEndDate: "2027-01-10T00:00:00.000Z",
-      expirationDateFallback: "application_close_date",
     });
-    const fallback = normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+    const malformedClose = normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
       ...descriptor, ApplicationCloseDate: "not-a-date", PositionEndDate: "2027-02-01T00:00:00Z",
     } });
-    expect(fallback?.expiresAt).toBe("2027-02-01T00:00:00.000Z");
-    expect(fallback?.providerMetadata?.expirationDateFallback).toBe("position_end_date");
+    expect(malformedClose).toBeNull();
+  });
+
+  it("rejects missing, malformed, impossible-calendar, date-only, and zone-less application deadlines", () => {
+    const descriptor = listing.MatchedObjectDescriptor;
+    expect(normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: undefined, PositionEndDate: undefined,
+    } })).toBeNull();
+    expect(normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: "not-a-date", PositionEndDate: "also-not-a-date",
+    } })).toBeNull();
+    expect(normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: "2027-02-30T23:59:00Z", PositionEndDate: undefined,
+    } })).toBeNull();
+    expect(normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: "2027-02-01", PositionEndDate: undefined,
+    } })).toBeNull();
+    expect(normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: "2027-02-01T00:00:00", PositionEndDate: undefined,
+    } })).toBeNull();
+    const fallbackDate = future();
+    const malformedClose = normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: "not-a-date", PositionEndDate: fallbackDate,
+    } });
+    expect(malformedClose).toBeNull();
+    const expired = normalizeUSAJobsListing({ ...listing, MatchedObjectDescriptor: {
+      ...descriptor, ApplicationCloseDate: new Date(Date.now() - 60_000).toISOString(), PositionEndDate: future(),
+    } });
+    expect(expired).toBeNull();
+  });
+
+  it("classifies summary-only, duties-only, qualification-only, eligibility-only, complete and malformed descriptions conservatively", () => {
+    const base = listing.MatchedObjectDescriptor;
+    const normalizeDetails = (details: Record<string, unknown>) => normalizeUSAJobsListing({
+      ...listing, MatchedObjectDescriptor: { ...base, QualificationSummary: undefined, UserArea: { Details: details } },
+    });
+    const summary = normalizeDetails({ JobSummary: "A concise role summary." });
+    expect(summary).toMatchObject({ descriptionCompleteness: "excerpt", providerMetadata: { descriptionCompletenessAssessment: "summary_only" } });
+    const duties = normalizeDetails({ JobSummary: "Summary.", MajorDuties: "Perform engineering duties.", WhoMayApply: { Name: "Public" } });
+    expect(duties).toMatchObject({ descriptionCompleteness: "excerpt", providerMetadata: { descriptionCompletenessAssessment: "duties_without_qualifications" } });
+    const qualifications = normalizeDetails({ Education: "A degree is required.", HiringPaths: [{ Name: "Public" }] });
+    expect(qualifications).toMatchObject({ descriptionCompleteness: "excerpt", providerMetadata: { descriptionCompletenessAssessment: "qualifications_without_duties" } });
+    const eligibilityOnly = normalizeDetails({ WhoMayApply: { Name: "United States Citizens" }, HiringPaths: [{ Name: "Public" }] });
+    expect(eligibilityOnly).toMatchObject({ descriptionCompleteness: "excerpt", providerMetadata: { descriptionCompletenessAssessment: "eligibility_only" } });
+    const complete = normalizeDetails({
+      MajorDuties: "Design and support systems.", Education: "A degree or equivalent experience.",
+      KeyRequirements: ["Citizenship requirements are in the announcement."],
+      WhoMayApply: { Name: "United States Citizens" }, HiringPaths: [{ Name: "Public" }],
+    });
+    expect(complete).toMatchObject({ descriptionCompleteness: "full", providerMetadata: {
+      descriptionCompletenessAssessment: "substantive_complete", applicantEligibilityContextPresent: true,
+    } });
+    expect(complete?.description).toContain("Key requirements:\nCitizenship requirements are in the announcement.");
+    const malformed = normalizeDetails({ MajorDuties: "Duties are present.", Education: { unexpected: true } });
+    expect(malformed).toMatchObject({ descriptionCompleteness: "unknown", providerMetadata: { descriptionCompletenessAssessment: "malformed_section_data" } });
   });
 
   it("preserves each duty station and does not combine incompatible salary periods", () => {
@@ -160,6 +220,31 @@ describe("USAJOBS provider adapter", () => {
       const result = await new USAJobsProvider("key", "integration@example.test", fetcher).search(query(), cached);
       expect(result.map((record) => record.providerJobId)).toEqual(["90001"]);
     }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("filters legacy cached records without verifiable deadlines on every cache read", async () => {
+    const cachedWithoutDeadline = { ...normalizeUSAJobsListing(listing)!, expiresAt: null };
+    const cachedWithDateOnlyDeadline = { ...normalizeUSAJobsListing(listing)!, expiresAt: "2027-02-01" };
+    const cachedWithPositionEndFallback = { ...normalizeUSAJobsListing(listing)!,
+      providerMetadata: { ...normalizeUSAJobsListing(listing)!.providerMetadata,
+        applicationCloseDate: undefined, expirationDateFallback: "position_end_date" } };
+    const fetcher = vi.fn<typeof fetch>();
+    for (const action of ["fresh", "stale"] as const) {
+      const cached = budget({}, { allowed: true, action, records: [cachedWithoutDeadline, cachedWithDateOnlyDeadline, cachedWithPositionEndFallback] });
+      const result = await new USAJobsProvider("key", "integration@example.test", fetcher).search(query(), cached);
+      expect(result).toEqual([]);
+      expect(fetcher).not.toHaveBeenCalled();
+    }
+  });
+
+  it("requires persisted applicationCloseDate to match the cache expiry", async () => {
+    const normalized = normalizeUSAJobsListing(listing)!;
+    const cachedWithMismatchedCloseDate = { ...normalized,
+      providerMetadata: { ...normalized.providerMetadata, applicationCloseDate: new Date(Date.now() + 2 * 86_400_000).toISOString() } };
+    const fetcher = vi.fn<typeof fetch>();
+    const cached = budget({}, { allowed: true, action: "fresh", records: [cachedWithMismatchedCloseDate] });
+    await expect(new USAJobsProvider("key", "integration@example.test", fetcher).search(query(), cached)).resolves.toEqual([]);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -245,6 +330,46 @@ describe("USAJOBS provider adapter", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(quota.reserve).toHaveBeenCalledTimes(2);
     expect(new URL(String(fetcher.mock.calls[1]?.[0])).searchParams.get("Page")).toBe("2");
+  });
+
+  it("keeps two realistic full pages under the 100-record RPC limit, deduplicates across pages, and marks 150 upstream results partial", async () => {
+    const firstPage = Array.from({ length: 50 }, (_, index) => listingWithId(91000 + index));
+    const secondPage = [
+      ...Array.from({ length: 5 }, (_, index) => listingWithId(91045 + index)),
+      ...Array.from({ length: 45 }, (_, index) => listingWithId(91050 + index)),
+    ];
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ SearchResult: { ...payload(firstPage, "3").SearchResult, SearchResultCountAll: 150 } }))
+      .mockResolvedValueOnce(Response.json({ SearchResult: { ...payload(secondPage, "3").SearchResult, SearchResultCountAll: 150 } }));
+    const quota = budget();
+    const provider = new USAJobsProvider("key", "integration@example.test", fetcher);
+    const result = await provider.search(query(), quota);
+    expect(result).toHaveLength(95);
+    expect(result.slice(0, 2).map((item) => item.providerJobId)).toEqual(["91000", "91001"]);
+    expect(result.slice(-2).map((item) => item.providerJobId)).toEqual(["91093", "91094"]);
+    expect(new Set(result.map((item) => item.providerJobId)).size).toBe(95);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(quota.reserve).toHaveBeenCalledTimes(2);
+    expect(new URL(String(fetcher.mock.calls[0]?.[0])).searchParams.get("ResultsPerPage")).toBe("50");
+    expect(new URL(String(fetcher.mock.calls[1]?.[0])).searchParams.get("ResultsPerPage")).toBe("50");
+    // The cache stores records but no coverage marker. Do not cache a partial
+    // first-100 snapshot as if it represented the full upstream result set.
+    expect(quota.completeSnapshot).not.toHaveBeenCalled();
+    expect(quota.releaseSnapshot).toHaveBeenCalledOnce();
+    expect(provider.diagnostics()).toMatchObject({ providerRequests: 2, partialQueries: 1 });
+  });
+
+  it("does not cache a first page as exhaustive when pagination metadata is missing", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ SearchResult: {
+      SearchResultItems: [listing], UserArea: {},
+    } }));
+    const quota = budget();
+    const provider = new USAJobsProvider("key", "integration@example.test", fetcher);
+    const result = await provider.search(query(), quota);
+    expect(result).toHaveLength(1);
+    expect(quota.completeSnapshot).not.toHaveBeenCalled();
+    expect(quota.releaseSnapshot).toHaveBeenCalledOnce();
+    expect(provider.diagnostics()).toMatchObject({ providerRequests: 1, partialQueries: 1 });
   });
 
   it("reuses cached snapshots without an external request or budget reservation", async () => {
