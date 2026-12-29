@@ -256,6 +256,15 @@ def main() -> int:
       clock_timestamp() + interval '1 day'
     );
 
+    -- Agent result persistence references the user's existing match row.
+    -- Seed the same prerequisite that search-jobs establishes in production.
+    insert into public.job_matches (
+      user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps
+    ) values (
+      :'owner_id', :'himalayas_agent_job_id', :'resume_id', 72, 'maybe',
+      array['synthetic agent concurrency fixture'], array[]::text[]
+    );
+
     insert into public.agent_runs (id, user_id, operation, status)
     values (:'himalayas_agent_run_id', :'owner_id', 'run-agent', 'running');
 
@@ -1492,6 +1501,15 @@ def main() -> int:
 
         scenario_pass("Himalayas search persistence and retention redaction race")
         scenario_start("Himalayas agent persistence and retention redaction race")
+        code, output = psql(
+            "select count(*) from public.job_matches where user_id = :'owner_id' and job_id = :'himalayas_agent_job_id';",
+            {"owner_id": OWNER_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID},
+        )
+        if code or output.strip() != "1":
+            print("Synthetic Himalayas agent fixture is missing its owner-bound job match prerequisite.")
+            print(output[-2000:])
+            return code or 1
+
         himalayas_agent_sql = """
         set role service_role;
         insert into public.ci_concurrency_barrier (barrier_id, worker)
