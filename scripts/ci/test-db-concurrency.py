@@ -107,8 +107,19 @@ def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
         if name in UUID_PSQL_VARIABLES:
             value = parse_uuid_text(value, f"psql variable {name}")
         command.extend(["-v", f"{name}={value}"])
-    result = subprocess.run(command, input=sql, text=True, capture_output=True, check=False, timeout=20)
-    return result.returncode, result.stdout + result.stderr
+    # PostgreSQL sends NOTICE/ERROR diagnostics to stderr and psql commands
+    # such as \\echo to stdout. Capture both onto one pipe so their temporal
+    # ordering remains usable by the concurrency assertions.
+    result = subprocess.run(
+        command,
+        input=sql,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+        timeout=20,
+    )
+    return result.returncode, result.stdout or ""
 
 
 def run_pair(sql: str | dict[int, str], variables: dict[str, str], barrier_id: str) -> list[str]:
@@ -135,15 +146,18 @@ def marker_count(outputs: list[str], marker: str) -> int:
     return sum(output.count(marker) for output in outputs)
 
 
-def expected_usajobs_deadline_commit_rejection(output: str) -> bool:
+def expected_usajobs_deadline_commit_rejection(
+    output: str, persisted_count_marker: str = "CI_USAJOBS_APPLICATION_COUNT=0"
+) -> bool:
     """Require the deferred database check, not a test-generated failure."""
     rpc_returned = output.find("CI_USAJOBS_RPC=returned")
     deadline_error = output.find("23514: Closed or unverifiable USAJOBS announcements")
     commit_attempted = output.find("CI_USAJOBS_COMMIT=attempted")
+    zero_persisted = output.find(persisted_count_marker)
     return (
         output.count("ERROR:") == 1
         and "FATAL:" not in output
-        and 0 <= rpc_returned < deadline_error < commit_attempted
+        and 0 <= rpc_returned < deadline_error < commit_attempted < zero_persisted
     )
 
 
@@ -1226,10 +1240,6 @@ def main() -> int:
             print("Expected create_application to return, then SQLSTATE 23514 at transaction commit.")
             print(application_output[-4000:])
             return 1
-        if "CI_USAJOBS_APPLICATION_COUNT=0" not in application_output:
-            print("USAJOBS deadline rejection did not leave the application transaction empty.")
-            print(application_output[-2500:])
-            return 1
         code, output = psql(
             "select count(*) from public.applications where user_id = :'owner_id' and job_id = :'usajobs_lifecycle_job_id';",
             {"owner_id": OWNER_ID, "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID},
@@ -1298,10 +1308,11 @@ def main() -> int:
         })
         if (
             code
-            or not expected_usajobs_deadline_commit_rejection(output)
+            or not expected_usajobs_deadline_commit_rejection(
+                output, "CI_USAJOBS_PREPARE_APPLICATION_COUNT=0"
+            )
             or "CI_USAJOBS_PREPARED=before-close" not in output
             or "CI_USAJOBS_PREPARED=after-close" not in output
-            or "CI_USAJOBS_PREPARE_APPLICATION_COUNT=0" not in output
         ):
             print("USAJOBS preparation created before close was not rejected when its transaction committed after close.")
             print(output[-4000:])

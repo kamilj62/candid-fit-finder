@@ -95,25 +95,64 @@ class ConcurrencyUuidParsingTests(unittest.TestCase):
         ])
         self.assertCountEqual(results, ["set role service_role;", "set role authenticated;"])
 
+    def test_psql_merges_stdout_and_stderr_without_reordering(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, "ordered psql output", None)
+        with patch("subprocess.run", return_value=completed) as run:
+            code, output = psql("select 1")
+        self.assertEqual((code, output), (0, "ordered psql output"))
+        self.assertIs(run.call_args.kwargs["stderr"], subprocess.STDOUT)
+        self.assertNotIn("capture_output", run.call_args.kwargs)
+
 
 class UsajobsDeadlineCommitHarnessTests(unittest.TestCase):
     def test_requires_rpc_return_and_deferred_deadline_error_at_commit(self) -> None:
-        output = """NOTICE: CI_USAJOBS_RPC=returned
+        output = """NOTICE: CI_USAJOBS_APPLICATION_CALL=started deadline=2026-12-29 07:33:44.383+00 wall=2026-12-29 07:33:36.457401+00 transaction=2026-12-29 07:33:36.442+00 statement=2026-12-29 07:33:36.455+00
+NOTICE: CI_USAJOBS_RPC=returned wall=2026-12-29 07:33:44.439466+00 deadline=2026-12-29 07:33:44.383+00 wait_seconds=7.982065
 ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
-NOTICE: CI_USAJOBS_COMMIT=attempted
+CONTEXT: PL/pgSQL function public.protect_closed_usajobs_preparation() line 22 at RAISE
+LOCATION: exec_stmt_raise, pl_exec.c:3891
+CI_USAJOBS_COMMIT=attempted
+CI_USAJOBS_APPLICATION_COUNT=0
 """
         self.assertTrue(expected_usajobs_deadline_commit_rejection(output))
-        self.assertFalse(expected_usajobs_deadline_commit_rejection(output + "ERROR: 42601: unrelated failure\n"))
 
-    def test_rejects_test_generated_failure_without_database_deadline_error(self) -> None:
-        output = """ERROR: P0001: USAJOBS application creation unexpectedly succeeded after close
-NOTICE: CI_USAJOBS_COMMIT=attempted
+    def test_rejects_unexpected_sqlstate(self) -> None:
+        output = """NOTICE: CI_USAJOBS_RPC=returned
+ERROR: 23505: unrelated constraint failure
+CI_USAJOBS_COMMIT=attempted
+CI_USAJOBS_APPLICATION_COUNT=0
 """
         self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
 
-    def test_rejects_deadline_error_before_rpc_returns(self) -> None:
+    def test_rejects_additional_unexpected_sql_error(self) -> None:
+        output = """NOTICE: CI_USAJOBS_RPC=returned
+ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
+ERROR: 42601: unrelated syntax error
+CI_USAJOBS_COMMIT=attempted
+CI_USAJOBS_APPLICATION_COUNT=0
+"""
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
+
+    def test_rejects_missing_commit_marker(self) -> None:
+        output = """NOTICE: CI_USAJOBS_RPC=returned
+ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
+CI_USAJOBS_APPLICATION_COUNT=0
+"""
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
+
+    def test_rejects_nonzero_persisted_application_count(self) -> None:
+        output = """NOTICE: CI_USAJOBS_RPC=returned
+ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
+CI_USAJOBS_COMMIT=attempted
+CI_USAJOBS_APPLICATION_COUNT=1
+"""
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
+
+    def test_rejects_incorrect_operation_ordering(self) -> None:
         output = """ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
-NOTICE: CI_USAJOBS_COMMIT=attempted
+NOTICE: CI_USAJOBS_RPC=returned
+CI_USAJOBS_COMMIT=attempted
+CI_USAJOBS_APPLICATION_COUNT=0
 """
         self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
 
