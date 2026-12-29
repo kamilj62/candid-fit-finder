@@ -16,6 +16,7 @@ if not re.fullmatch(r"ci[0-9]+a[0-9]+", PROJECT_ID):
 
 CONTAINER = f"supabase_db_{PROJECT_ID}"
 OWNER_ID = str(uuid.uuid4())
+QUOTA_OWNER_ID = str(uuid.uuid4())
 RESUME_ID = str(uuid.uuid4())
 SERIES_ID = str(uuid.uuid4())
 LIBRARY_RESUME_ID = str(uuid.uuid4())
@@ -60,7 +61,7 @@ HIMALAYAS_AGENT_EXTERNAL_ID = f"ci-himalayas-agent-{uuid.uuid4()}"
 HIMALAYAS_AGENT_JOB_ID = str(uuid.uuid4())
 HIMALAYAS_AGENT_RUN_ID = str(uuid.uuid4())
 UUID_PSQL_VARIABLES = frozenset({
-    "owner_id", "resume_id", "series_id", "library_resume_id", "library_series_id",
+    "owner_id", "quota_owner_id", "resume_id", "series_id", "library_resume_id", "library_series_id",
     "reference_resume_id", "reference_series_id", "reference_job_id", "search_resume_id",
     "search_series_id", "compare_resume_id", "compare_resume_v2_id", "compare_series_id", "job_id",
     "himalayas_job_id", "himalayas_agent_job_id", "himalayas_agent_run_id", "usajobs_lifecycle_job_id",
@@ -138,6 +139,9 @@ def main() -> int:
     fixture_sql = """
     insert into auth.users (id, email)
     values (:'owner_id', 'ci-concurrency@example.test');
+
+    insert into auth.users (id, email)
+    values (:'quota_owner_id', 'ci-quota-concurrency@example.test');
 
     insert into public.resumes (id, user_id, series_id, version, label, category, resume_text)
     values (:'resume_id', :'owner_id', :'series_id', 1, 'CI original', 'Custom', 'Synthetic test résumé');
@@ -235,6 +239,7 @@ def main() -> int:
     """
     variables = {
         "owner_id": OWNER_ID,
+        "quota_owner_id": QUOTA_OWNER_ID,
         "resume_id": RESUME_ID,
         "series_id": SERIES_ID,
         "library_resume_id": LIBRARY_RESUME_ID,
@@ -470,7 +475,7 @@ def main() -> int:
 
         quota_sql = """
         set role service_role;
-        select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.owner_id', :'quota_owner_id', false);
         insert into public.ci_concurrency_barrier (barrier_id, worker)
         values (:'barrier_id', :'worker');
         select set_config('candid_ci.barrier_id', :'barrier_id', false);
@@ -493,21 +498,44 @@ def main() -> int:
           if reservation ? 'run_id' then
             raise notice 'CI_QUOTA=reserved';
           elsif reservation ? 'retry_after' then
-            raise notice 'CI_QUOTA=blocked';
+            raise notice 'CI_QUOTA=blocked retry_after=%', reservation->>'retry_after';
           else
-            raise exception 'Unexpected quota response';
+            raise exception 'Unexpected quota response: %', reservation;
           end if;
         end;
         $$;
         """
-        quota_outputs = run_pair(quota_sql, {"owner_id": OWNER_ID}, QUOTA_BARRIER_ID)
+        code, output = psql(
+            "select count(*) filter (where status = 'running' and created_at > clock_timestamp() - interval '5 minutes'), "
+            "count(*) filter (where created_at > clock_timestamp() - interval '1 minute'), "
+            "count(*) from public.agent_runs where user_id = :'quota_owner_id' and operation = 'run-agent';",
+            {"quota_owner_id": QUOTA_OWNER_ID},
+        )
+        if code or output.strip() != "0|0|0":
+            print("Agent quota fixture did not start isolated: expected no active, minute, or daily reservations.")
+            print(f"Fixture: role=service_role per_minute=1 per_day=10 initial_active/minute/day={output.strip()!r}")
+            return code or 1
+        print("Agent quota fixture: role=service_role limits=1/minute,10/day initial_active/minute/day=0/0/0.")
+        quota_outputs = run_pair(quota_sql, {"quota_owner_id": QUOTA_OWNER_ID}, QUOTA_BARRIER_ID)
         if marker_count(quota_outputs, "CI_QUOTA=reserved") != 1 or marker_count(
             quota_outputs, "CI_QUOTA=blocked"
         ) != 1:
             print("Concurrent quota calls did not yield exactly one reservation and one rejection.")
+            print("Expected response: one run_id and one retry_after; rejection is not treated as success twice.")
             for output in quota_outputs:
                 print(output[-2000:])
             return 1
+        code, output = psql(
+            "select count(*) filter (where status = 'running' and created_at > clock_timestamp() - interval '5 minutes'), "
+            "count(*) filter (where created_at > clock_timestamp() - interval '1 minute'), "
+            "count(*) from public.agent_runs where user_id = :'quota_owner_id' and operation = 'run-agent';",
+            {"quota_owner_id": QUOTA_OWNER_ID},
+        )
+        if code or output.strip() != "1|1|1":
+            print("Agent quota counters did not finish at the expected one reservation.")
+            print(f"Final active/minute/day={output.strip()!r}")
+            return code or 1
+        print("Agent quota final counters: active/minute/day=1/1/1; one reservation and one retry_after rejection.")
 
         application_sql = """
         set role authenticated;
@@ -1413,8 +1441,8 @@ def main() -> int:
         return 0
     finally:
         psql(
-            "delete from public.himalayas_listing_tombstones where external_id_hash in (encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'), encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id = :'owner_id'; delete from public.jobs where id in (:'job_id', :'himalayas_job_id', :'himalayas_agent_job_id') or external_id in (:'himalayas_external_id', :'himalayas_agent_external_id'); delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
-            {"owner_id": OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID, "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
+            "delete from public.himalayas_listing_tombstones where external_id_hash in (encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'), encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id in (:'owner_id', :'quota_owner_id'); delete from public.jobs where id in (:'job_id', :'himalayas_job_id', :'himalayas_agent_job_id') or external_id in (:'himalayas_external_id', :'himalayas_agent_external_id'); delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
+            {"owner_id": OWNER_ID, "quota_owner_id": QUOTA_OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID, "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},
         )
 
 

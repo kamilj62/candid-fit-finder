@@ -21,9 +21,15 @@ else:
 parse_uuid_text = _harness["parse_uuid_text"]
 psql = _harness["psql"]
 run_pair = _harness["run_pair"]
+owner_id = _harness["OWNER_ID"]
+quota_owner_id = _harness["QUOTA_OWNER_ID"]
 
 
 class ConcurrencyUuidParsingTests(unittest.TestCase):
+    def test_agent_quota_race_has_an_isolated_synthetic_owner(self) -> None:
+        self.assertNotEqual(owner_id, quota_owner_id)
+        self.assertEqual(parse_uuid_text(quota_owner_id, "quota owner id"), quota_owner_id)
+
     def test_accepts_valid_psql_variable_names_with_digits(self) -> None:
         completed = subprocess.CompletedProcess([], 0, "", "")
         with patch("subprocess.run", return_value=completed) as run:
