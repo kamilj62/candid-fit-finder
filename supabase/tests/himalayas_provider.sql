@@ -125,6 +125,15 @@ select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_himal
     and not has_function_privilege('authenticator', 'public.guard_himalayas_agent_result_content()', 'execute')
     and not has_function_privilege('service_role', 'public.guard_himalayas_agent_result_content()', 'execute'),
   'agent-result retention trigger has no effective EXECUTE grants to API or backend roles');
+select pg_temp.check_true(exists (
+    select 1 from pg_catalog.pg_trigger as t
+    where t.tgrelid = 'public.jobs'::regclass and t.tgname = 'jobs_clear_himalayas_provider_metadata'
+      and not t.tgisinternal
+  ) and not has_function_privilege('anon', 'public.clear_himalayas_provider_metadata()', 'execute')
+    and not has_function_privilege('authenticated', 'public.clear_himalayas_provider_metadata()', 'execute')
+    and not has_function_privilege('authenticator', 'public.clear_himalayas_provider_metadata()', 'execute')
+    and not has_function_privilege('service_role', 'public.clear_himalayas_provider_metadata()', 'execute'),
+  'Himalayas metadata is constrained by a non-callable database trigger');
 select pg_temp.check_true(not has_function_privilege('anon', 'public.snapshot_himalayas_application_history()', 'execute')
     and not has_function_privilege('authenticated', 'public.snapshot_himalayas_application_history()', 'execute')
     and not has_function_privilege('authenticator', 'public.snapshot_himalayas_application_history()', 'execute')
@@ -323,10 +332,16 @@ begin
   insert into public.resumes (user_id, version, label, category, resume_text)
   values (v_user, 1, 'Synthetic original', 'Software Engineer', 'Synthetic candidate evidence') returning id into v_resume;
   insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
-      source_attribution, application_url, source_url, provider_expires_at)
+      source_attribution, application_url, source_url, provider_expires_at, provider_metadata)
   values ('Himalayas', 'synthetic-closed', 'Software Engineer', 'Example', 'Remote', 'Synthetic listing',
       'https://apply.example.test/role', 'remote', 'Himalayas', 'https://apply.example.test/role',
-      'https://himalayas.app/companies/example/jobs/synthetic-closed', v_checked + interval '1 day') returning id into v_job;
+      'https://himalayas.app/companies/example/jobs/synthetic-closed', v_checked + interval '1 day',
+      jsonb_build_object('descriptionCopy', 'synthetic restricted content')) returning id into v_job;
+  perform pg_temp.check_true((select provider_metadata = '{}'::jsonb from public.jobs where id = v_job),
+    'new Himalayas listing metadata is discarded even when an alternate writer supplies it');
+  update public.jobs set provider_metadata = jsonb_build_object('lateCopy', 'delayed synthetic content') where id = v_job;
+  perform pg_temp.check_true((select provider_metadata = '{}'::jsonb from public.jobs where id = v_job),
+    'an active Himalayas listing cannot acquire generic metadata through a later update');
   update public.jobs set updated_at = v_checked - interval '1 second' where id = v_job;
   insert into public.job_matches (user_id, job_id, resume_id, status, fit_score, recommendation, reasons, gaps)
   values (v_user, v_job, v_resume, 'saved', 70, 'maybe', '{}', '{}');
@@ -457,6 +472,9 @@ begin
         and title = 'Listing details removed' and external_id like 'redacted-%'
         from public.jobs where id = v_job),
     'confirmed closure redacts provider listing content and URLs but keeps the job row');
+  update public.jobs set provider_metadata = jsonb_build_object('lateCopy', 'post-redaction synthetic content') where id = v_job;
+  perform pg_temp.check_true((select provider_metadata = '{}'::jsonb from public.jobs where id = v_job),
+    'a delayed write cannot restore Himalayas metadata after closure redaction');
   perform pg_temp.check_true(exists (select 1 from public.himalayas_listing_tombstones
       where external_id_hash = encode(pg_catalog.sha256(convert_to('synthetic-closed', 'UTF8')), 'hex'))
       and not exists (select 1 from public.himalayas_listing_tombstones where external_id_hash = 'synthetic-closed'),
@@ -583,10 +601,11 @@ begin
     ), 'late agent writes cannot create or alter application drafts or approvals');
 
   insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
-      source_attribution, application_url, source_url, provider_expires_at)
+      source_attribution, application_url, source_url, provider_expires_at, provider_metadata)
   values ('Himalayas', 'synthetic-expired', 'Expired Engineer', 'Example', 'Remote', 'expired provider content',
       'https://apply.example.test/expired', 'remote', 'Himalayas', 'https://apply.example.test/expired',
-      'https://himalayas.app/companies/example/jobs/synthetic-expired', v_checked - interval '1 second')
+      'https://himalayas.app/companies/example/jobs/synthetic-expired', v_checked - interval '1 second',
+      jsonb_build_object('descriptionCopy', 'expired synthetic content'))
     returning id into v_expired_job;
   update public.job_provider_query_cache set records = jsonb_build_array(
     pg_temp.normalized_himalayas_record('synthetic-expired', 'Expired Engineer', 'expired synthetic provider content',
@@ -594,10 +613,24 @@ begin
   where provider = 'himalayas' and cache_key = repeat('b', 64);
   perform public.redact_himalayas_listing_content('{}'::text[], v_checked);
   perform pg_temp.check_true((select provider_redacted_at is not null and description = '' and title = 'Listing details removed'
-      from public.jobs where id = v_expired_job)
+        and provider_metadata = '{}'::jsonb from public.jobs where id = v_expired_job)
       and not exists (select 1 from public.job_provider_query_cache as c, lateral jsonb_array_elements(c.records) as item(value)
         where c.provider = 'himalayas' and item.value->>'providerJobId' = 'synthetic-expired'),
     'expiry sweep redacts persisted job content and prunes expired entries from all shared snapshots');
+  update public.jobs set provider_metadata = jsonb_build_object('lateCopy', 'post-expiry synthetic content')
+    where id = v_expired_job;
+  perform pg_temp.check_true((select provider_metadata = '{}'::jsonb from public.jobs where id = v_expired_job),
+    'a delayed write cannot restore Himalayas metadata after expiry redaction');
+  insert into public.jobs (source, external_id, title, company, location, description, url, workplace,
+      provider_metadata)
+    values ('Jobicy', 'synthetic-unaffected-provider', 'Synthetic role', 'Example', 'Remote', 'Synthetic description',
+      'https://jobs.example.test/jobicy', 'remote', jsonb_build_object('providerSpecific', 'preserve-me'));
+  perform pg_temp.check_true((select provider_metadata = jsonb_build_object('providerSpecific', 'preserve-me')
+      from public.jobs where source = 'Jobicy' and external_id = 'synthetic-unaffected-provider'),
+    'the Himalayas metadata retention rule leaves other providers metadata intact');
+  perform pg_temp.check_true(not exists (select 1 from public.jobs
+      where lower(btrim(source)) = 'himalayas' and provider_metadata is distinct from '{}'::jsonb),
+    'every Himalayas row has empty generic metadata after migration cleanup and lifecycle writes');
 end;
 $$;
 
