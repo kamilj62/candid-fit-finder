@@ -52,6 +52,18 @@ select pg_temp.check_true(has_function_privilege('service_role', 'public.begin_a
 select pg_temp.check_true(has_function_privilege('service_role', 'public.account_deletion_verified(uuid)', 'execute')
     and not has_function_privilege('authenticated', 'public.account_deletion_verified(uuid)', 'execute'),
   'deletion verification is server-only');
+select pg_temp.check_true(not has_table_privilege('authenticated', 'public.resumes', 'insert')
+    and has_function_privilege('authenticated', 'public.create_resume_version(text,text,text,uuid,text,text)', 'execute')
+    and has_function_privilege('authenticated', 'public.create_application(uuid,uuid)', 'execute')
+    and has_table_privilege('authenticated', 'public.candidate_profiles', 'insert')
+    and has_table_privilege('authenticated', 'public.candidate_profiles', 'update'),
+  'lifecycle checks use authorized write RPCs and table grants while direct résumé inserts remain unavailable');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000091';
+select pg_temp.expect_error($q$insert into public.resumes (user_id, version, label, category, resume_text)
+  values ('00000000-0000-4000-8000-000000000091', 1, 'Direct insert attempt', 'Custom', 'Unauthorized write')$q$, '42501');
+reset role;
 
 select public.begin_account_deletion('00000000-0000-4000-8000-000000000091');
 select pg_temp.check_true(public.account_deletion_pending('00000000-0000-4000-8000-000000000091'),
@@ -63,8 +75,7 @@ select pg_temp.check_true(not has_function_privilege('authenticated', 'public.ac
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000091';
 select pg_temp.check_true(not public.account_writes_allowed(), 'pending deletion disables new résumé storage uploads');
-select pg_temp.expect_error($q$insert into public.resumes (user_id, version, label, category, resume_text)
-  values ('00000000-0000-4000-8000-000000000091', 1, 'Late résumé', 'Custom', 'Late write')$q$, '55000');
+select pg_temp.expect_error($q$select public.create_resume_version('Late résumé', 'Custom', 'Late write')$q$, '55000');
 select pg_temp.expect_error($q$update public.candidate_profiles set full_name = 'Late edit'
   where user_id = '00000000-0000-4000-8000-000000000091'$q$, '55000');
 reset role;
@@ -92,10 +103,9 @@ select pg_temp.expect_error($q$insert into public.candidate_profiles (user_id, f
   values ('00000000-0000-4000-8000-000000000091', 'Forged owner')$q$, '42501');
 update public.candidate_profiles set full_name = 'Cross-user edit attempt'
 where user_id = '00000000-0000-4000-8000-000000000091';
-insert into public.resumes (user_id, version, label, category, resume_text)
-values ('00000000-0000-4000-8000-000000000092', 2, 'Unaffected résumé', 'Custom', 'Unaffected synthetic body');
+select public.create_resume_version('Unaffected résumé', 'Custom', 'Unaffected synthetic body');
 select pg_temp.check_true(exists (select 1 from public.resumes
-  where user_id = '00000000-0000-4000-8000-000000000092' and label = 'Unaffected résumé'),
+  where user_id = '00000000-0000-4000-8000-000000000092' and label = 'Unaffected résumé' and version = 1),
   'another account data is not touched by the owner barrier');
 reset role;
 select pg_temp.check_true((select full_name = 'Synthetic lifecycle owner' from public.candidate_profiles
