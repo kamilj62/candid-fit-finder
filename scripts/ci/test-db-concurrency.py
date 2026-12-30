@@ -6,7 +6,9 @@ from __future__ import annotations
 import concurrent.futures
 import os
 import re
+import select
 import subprocess
+import time
 import uuid
 
 
@@ -149,6 +151,90 @@ def run_pair(sql: str | dict[int, str], variables: dict[str, str], barrier_id: s
 
 def marker_count(outputs: list[str], marker: str) -> int:
     return sum(output.count(marker) for output in outputs)
+
+
+def run_account_deletion_race(owner_id: str, resume_id: str) -> tuple[int, str, str]:
+    """Establish an Auth-row write lock before the deletion barrier races."""
+    owner_id = parse_uuid_text(owner_id, "account owner id")
+    resume_id = parse_uuid_text(resume_id, "account résumé id")
+    variables = {"owner_id": owner_id, "resume_id": resume_id}
+    command = [
+        "docker", "exec", "-i", "--user", "postgres", "--env",
+        "PGOPTIONS=-c statement_timeout=15000", CONTAINER, "psql", "-X", "-q",
+        "-A", "-t", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres",
+    ]
+    for name, value in variables.items():
+        command.extend(["-v", f"{name}={value}"])
+
+    first_sql = """
+    begin;
+    select 1 from auth.users where id = :'owner_id'::uuid for key share;
+    select 'CI_ACCOUNT_DELETE_LOCK_HELD';
+    select pg_sleep(0.3);
+    update public.resumes set resume_text = resume_text || ' completed-before-barrier'
+      where id = :'resume_id'::uuid;
+    commit;
+    """
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, bufsize=1,
+    )
+    if process.stdin is None or process.stdout is None:
+        process.kill()
+        raise RuntimeError("Could not open synthetic PostgreSQL concurrency session")
+    process.stdin.write(first_sql)
+    process.stdin.close()
+    first_output: list[str] = []
+    deadline = time.monotonic() + 8
+    locked = False
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
+        if not ready:
+            break
+        line = process.stdout.readline()
+        if not line:
+            break
+        first_output.append(line)
+        if "CI_ACCOUNT_DELETE_LOCK_HELD" in line:
+            locked = True
+            break
+    if not locked:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+        raise RuntimeError("First synthetic database session did not confirm its Auth row lock")
+
+    second_sql = """
+    select set_config('candid_ci.owner_id', :'owner_id', false);
+    select set_config('candid_ci.resume_id', :'resume_id', false);
+    begin;
+    set local role service_role;
+    do $$
+    declare rejected boolean := false;
+    begin
+      perform public.begin_account_deletion(current_setting('candid_ci.owner_id')::uuid);
+      begin
+        update public.resumes set resume_text = 'late unauthorized write'
+          where id = current_setting('candid_ci.resume_id')::uuid;
+      exception when sqlstate '55000' then rejected := true;
+      end;
+      if not rejected then raise exception 'Account write passed the deletion barrier'; end if;
+      raise notice 'CI_ACCOUNT_DELETE_WRITE=rejected-after-barrier';
+    end;
+    $$;
+    commit;
+    """
+    second_code, second_output = psql(second_sql, variables)
+    try:
+        process.wait(timeout=10)
+        remaining = process.stdout.read()
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+        remaining = process.stdout.read()
+        return 1, "".join(first_output) + remaining, second_output
+    first_code = process.returncode if process.returncode is not None else 1
+    return (first_code if second_code == 0 else second_code), "".join(first_output) + remaining, second_output
 
 
 def scenario_start(name: str) -> None:
@@ -1600,6 +1686,28 @@ def main() -> int:
             print(output[-2000:])
             return code or 1
         scenario_pass("Himalayas agent persistence and retention redaction race")
+
+        scenario_start("account deletion barrier waits for an in-flight user write")
+        account_code, account_first, account_second = run_account_deletion_race(OWNER_ID, RESUME_ID)
+        if (
+            account_code
+            or "CI_ACCOUNT_DELETE_LOCK_HELD" not in account_first
+            or "CI_ACCOUNT_DELETE_WRITE=rejected-after-barrier" not in account_second
+            or "ERROR:" in account_first + account_second
+        ):
+            print("Account deletion did not serialize with an in-flight user write.")
+            print(account_first[-2500:])
+            print(account_second[-2500:])
+            return account_code or 1
+        code, output = psql(
+            "select count(*) from public.account_deletion_locks where user_id = :'owner_id';",
+            {"owner_id": OWNER_ID},
+        )
+        if code or output.strip() != "1":
+            print("Account deletion barrier was not persisted after the in-flight write completed.")
+            print(output[-2000:])
+            return code or 1
+        scenario_pass("account deletion barrier waits for an in-flight user write")
 
         code, output = psql(
             """

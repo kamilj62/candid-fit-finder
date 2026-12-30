@@ -4,6 +4,7 @@ import { Bookmark, BriefcaseBusiness, FileText, Sparkles, Search, ClipboardCheck
 import { Button } from "@/components/ui/button";
 import JobResultsList from "@/components/JobResultsList";
 import { useAccount, useAgentResults, useApplications, useMatches, useProfile, useRefreshWorkspace, useResumes } from "./data";
+import { AccountDataControls } from "./account-data-controls";
 import { EmptyState, LoadState, PageHeading, Panel } from "./presentation";
 import { JobActions } from "./job-actions";
 import { supabase } from "@/integrations/supabase/client";
@@ -42,7 +43,8 @@ export function Dashboard() {
       {!profile.isPending && !resumes.isPending && !profile.error && !resumes.error && (profile.data === null || resumes.data?.length === 0) && <Panel title="Build your profile from a résumé"><p className="text-sm text-muted-foreground">Upload an original résumé to prepare a profile draft. You can edit every suggestion and confirm it before anything is saved.</p><div className="flex flex-wrap gap-2"><Button asChild size="sm"><Link to="/onboarding"><FileText className="size-4" />Start with a résumé</Link></Button><Button asChild variant="outline" size="sm"><Link to="/profile">Enter profile manually</Link></Button></div></Panel>}
       <Panel title="Recommended opportunities">
         <LoadState loading={matches.isPending} error={matches.error} />
-        {matches.data?.length ? <JobResultsList jobs={matches.data.slice(0, 4)} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} actions={(job) => <JobActions job={job} />} />
+        {matches.data?.length ? <JobResultsList jobs={matches.data.slice(0, 4)} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} actions={(job) => <JobActions job={job} />}
+          compensationPreference={{ minimum: profile.data?.minimum_salary ?? null, maximum: profile.data?.maximum_salary ?? null, currency: profile.data?.salary_currency ?? null }} />
           : matches.data && <EmptyState link="/agent" action="Find opportunities with AI">Your recommendations will appear here after your first job search.</EmptyState>}
         {matches.data && matches.data.length > 4 && <Button asChild variant="outline" size="sm"><Link to="/saved">View saved jobs</Link></Button>}
       </Panel>
@@ -112,7 +114,9 @@ export function AgentWorkspace() {
           <span className="text-xs text-muted-foreground">Your applications are never submitted automatically.</span>
         </div>
         <LoadState loading={agentResults.isPending || applications.isPending} error={agentResults.error || applications.error} />
-        {agentResults.data && applications.data && <AgentHistory results={agentResults.data} applications={applications.data} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} onTransferred={refresh} onRefresh={() => agentResults.refetch()} />}
+        {agentResults.data && applications.data && <AgentHistory results={agentResults.data} applications={applications.data} resumeOptions={resumes.data ?? []}
+          compensationPreference={{ minimum: profile.data?.minimum_salary ?? null, maximum: profile.data?.maximum_salary ?? null, currency: profile.data?.salary_currency ?? null }}
+          onResumeSelection={selectResume} onTransferred={refresh} onRefresh={() => agentResults.refetch()} />}
       </section>
     </>
   );
@@ -129,6 +133,7 @@ export function SavedJobs() {
   const [scope, setScope] = useState<"saved" | "dismissed">("saved");
   const matches = useMatches(scope);
   const resumes = useResumes();
+  const profile = useProfile();
   const refresh = useRefreshWorkspace();
   const { toast } = useToast();
   async function selectResume(job: import("@/components/JobCard").Job, resumeId: string | null) {
@@ -146,7 +151,8 @@ export function SavedJobs() {
         <Button variant={scope === "dismissed" ? "default" : "outline"} onClick={() => setScope("dismissed")}>Dismissed</Button>
       </div>
       <LoadState loading={matches.isPending} error={matches.error} />
-      {matches.data?.length ? <JobResultsList jobs={matches.data} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} actions={(job) => <JobActions job={job} />} />
+      {matches.data?.length ? <JobResultsList jobs={matches.data} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} actions={(job) => <JobActions job={job} />}
+        compensationPreference={{ minimum: profile.data?.minimum_salary ?? null, maximum: profile.data?.maximum_salary ?? null, currency: profile.data?.salary_currency ?? null }} />
         : matches.data && <EmptyState link="/find" action="Find Jobs">No {scope} jobs yet.</EmptyState>}
     </>
   );
@@ -161,6 +167,7 @@ export function Settings() {
         <p className="break-words text-sm">{user.email}</p>
         <p className="text-sm text-muted-foreground">Sign out from the workspace header when you are finished on this device.</p>
         <Button asChild variant="outline" size="sm"><Link to="/profile">Edit search preferences</Link></Button>
+        <div className="mt-6 border-t border-border pt-5"><AccountDataControls email={user.email ?? ""} userId={user.id} /></div>
       </Panel>
     </>
   );

@@ -1,0 +1,120 @@
+\set ON_ERROR_STOP on
+begin;
+select '1..1' as tap;
+
+create function pg_temp.check_true(p_result boolean, p_description text) returns void
+language plpgsql as $$
+begin
+  if p_result is not true then raise exception 'Failed: %', p_description; end if;
+end;
+$$;
+
+create function pg_temp.expect_error(p_statement text, p_code text) returns void
+language plpgsql as $$
+begin
+  begin
+    execute p_statement;
+  exception when others then
+    if sqlstate = p_code then return; end if;
+    raise;
+  end;
+  raise exception 'Expected SQLSTATE %: %', p_code, p_statement;
+end;
+$$;
+
+insert into auth.users (id, email) values
+  ('00000000-0000-4000-8000-000000000091', 'lifecycle-owner@example.test'),
+  ('00000000-0000-4000-8000-000000000092', 'lifecycle-other@example.test');
+insert into public.candidate_profiles (user_id, full_name) values
+  ('00000000-0000-4000-8000-000000000091', 'Synthetic lifecycle owner'),
+  ('00000000-0000-4000-8000-000000000092', 'Synthetic unaffected user');
+insert into public.resumes (id, user_id, label, category, resume_text) values
+  ('00000000-0000-4000-8000-000000000093', '00000000-0000-4000-8000-000000000091', 'Synthetic résumé', 'Custom', 'Synthetic résumé body'),
+  ('00000000-0000-4000-8000-000000000094', '00000000-0000-4000-8000-000000000092', 'Other résumé', 'Custom', 'Other synthetic résumé body');
+insert into public.jobs (id, source, external_id, title, company, location, description, url, workplace)
+values ('00000000-0000-4000-8000-000000000096', 'CI', 'account-lifecycle-synthetic', 'Synthetic role',
+  'Synthetic employer', 'Remote', 'Synthetic test job', 'https://example.test/lifecycle', 'remote');
+insert into public.job_matches (user_id, job_id, resume_id, fit_score, recommendation, reasons, gaps)
+values ('00000000-0000-4000-8000-000000000091', '00000000-0000-4000-8000-000000000096',
+  '00000000-0000-4000-8000-000000000093', 70, 'maybe', array['synthetic'], array[]::text[]);
+insert into public.agent_runs (id, user_id, operation, status) values
+  ('00000000-0000-4000-8000-000000000095', '00000000-0000-4000-8000-000000000091', 'search-jobs', 'running');
+
+select pg_temp.check_true(has_table_privilege('anon', 'public.account_deletion_locks', 'select') is false
+    and has_table_privilege('authenticated', 'public.account_deletion_locks', 'select') is false
+    and has_table_privilege('service_role', 'public.account_deletion_locks', 'select') is false
+    and (select relrowsecurity from pg_class where oid = 'public.account_deletion_locks'::regclass),
+  'deletion barrier table is inaccessible to API and service roles');
+select pg_temp.check_true(has_function_privilege('service_role', 'public.begin_account_deletion(uuid)', 'execute')
+    and not has_function_privilege('authenticated', 'public.begin_account_deletion(uuid)', 'execute')
+    and not has_function_privilege('anon', 'public.begin_account_deletion(uuid)', 'execute'),
+  'only trusted server administration can begin deletion');
+select pg_temp.check_true(has_function_privilege('service_role', 'public.account_deletion_verified(uuid)', 'execute')
+    and not has_function_privilege('authenticated', 'public.account_deletion_verified(uuid)', 'execute'),
+  'deletion verification is server-only');
+
+select public.begin_account_deletion('00000000-0000-4000-8000-000000000091');
+select pg_temp.check_true(public.account_deletion_pending('00000000-0000-4000-8000-000000000091'),
+  'server barrier is durable and visible to its private status check');
+select pg_temp.check_true(not has_function_privilege('authenticated', 'public.account_deletion_pending(uuid)', 'execute')
+    and not has_function_privilege('anon', 'public.account_deletion_pending(uuid)', 'execute'),
+  'deletion status RPC is not exposed to clients');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000091';
+select pg_temp.check_true(not public.account_writes_allowed(), 'pending deletion disables new résumé storage uploads');
+select pg_temp.expect_error($q$insert into public.resumes (user_id, label, category, resume_text)
+  values ('00000000-0000-4000-8000-000000000091', 'Late résumé', 'Custom', 'Late write')$q$, '55000');
+select pg_temp.expect_error($q$update public.candidate_profiles set full_name = 'Late edit'
+  where user_id = '00000000-0000-4000-8000-000000000091'$q$, '55000');
+reset role;
+
+-- An already running run can close its status, but cannot add result content.
+update public.agent_runs set status = 'completed', completed_at = clock_timestamp()
+where id = '00000000-0000-4000-8000-000000000095';
+select pg_temp.expect_error($q$insert into public.agent_runs (user_id, operation)
+  values ('00000000-0000-4000-8000-000000000091', 'search-jobs')$q$, '55000');
+select pg_temp.expect_error($q$insert into public.agent_run_results
+  (run_id, user_id, resume_id, status, request, usage, events)
+  values ('00000000-0000-4000-8000-000000000095', '00000000-0000-4000-8000-000000000091',
+    '00000000-0000-4000-8000-000000000093', 'completed', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb)$q$, '55000');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000091';
+select pg_temp.expect_error($q$select public.create_application(
+  '00000000-0000-4000-8000-000000000096', '00000000-0000-4000-8000-000000000093')$q$, '55000');
+reset role;
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000092';
+select pg_temp.check_true(public.account_writes_allowed(), 'another account remains writable during deletion');
+select pg_temp.expect_error($q$insert into public.candidate_profiles (user_id, full_name)
+  values ('00000000-0000-4000-8000-000000000091', 'Forged owner')$q$, '42501');
+update public.candidate_profiles set full_name = 'Cross-user edit attempt'
+where user_id = '00000000-0000-4000-8000-000000000091';
+insert into public.resumes (user_id, label, category, resume_text)
+values ('00000000-0000-4000-8000-000000000092', 'Unaffected résumé', 'Custom', 'Unaffected synthetic body');
+select pg_temp.check_true(exists (select 1 from public.resumes
+  where user_id = '00000000-0000-4000-8000-000000000092' and label = 'Unaffected résumé'),
+  'another account data is not touched by the owner barrier');
+reset role;
+select pg_temp.check_true((select full_name = 'Synthetic lifecycle owner' from public.candidate_profiles
+  where user_id = '00000000-0000-4000-8000-000000000091'),
+  'RLS prevents another account from changing the deleting owner profile');
+
+select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_account_data_write()', 'execute')
+    and not has_function_privilege('authenticated', 'public.guard_account_data_write()', 'execute')
+    and (select bool_and((t.tgtype & 3) = 3 and not t.tgisinternal)
+      from pg_trigger t where t.tgname = 'account_data_write_guard'
+        and t.tgrelid in ('public.candidate_profiles'::regclass, 'public.resumes'::regclass,
+          'public.job_matches'::regclass, 'public.applications'::regclass,
+          'public.application_events'::regclass, 'public.agent_runs'::regclass,
+          'public.agent_run_results'::regclass, 'public.agent_run_jobs'::regclass,
+          'public.job_match_resume_scores'::regclass)),
+  'private user tables use non-callable insert/update lifecycle guards');
+select pg_temp.check_true(position('account_writes_allowed()' in pg_get_expr(polwithcheck, polrelid)) > 0
+    from pg_policy where polrelid = 'storage.objects'::regclass and polname = 'resume_file_insert',
+  'private résumé upload policy checks the account deletion barrier');
+
+select 'ok 1 - account export/deletion ownership barriers, agent drain, Storage guard, and unaffected accounts' as tap;
+rollback;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import runpy
+import io
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -21,6 +22,7 @@ else:
 parse_uuid_text = _harness["parse_uuid_text"]
 psql = _harness["psql"]
 run_pair = _harness["run_pair"]
+run_account_deletion_race = _harness["run_account_deletion_race"]
 expected_usajobs_deadline_commit_rejection = _harness["expected_usajobs_deadline_commit_rejection"]
 owner_id = _harness["OWNER_ID"]
 quota_owner_id = _harness["QUOTA_OWNER_ID"]
@@ -142,6 +144,60 @@ CI_USAJOBS_COMMIT=attempted
 CI_USAJOBS_APPLICATION_COUNT=0
 """
         self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
+
+
+class AccountDeletionConcurrencyHarnessTests(unittest.TestCase):
+    def test_second_session_starts_after_first_confirms_row_lock(self) -> None:
+        class FakeProcess:
+            def __init__(self) -> None:
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO("CI_ACCOUNT_DELETE_LOCK_HELD\nfirst committed\n")
+                self.returncode = 0
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+        process = FakeProcess()
+        with patch("subprocess.Popen", return_value=process), \
+                patch("select.select", return_value=([process.stdout], [], [])), \
+                patch("time.monotonic", return_value=0), \
+                patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                    [], 0, "NOTICE: CI_ACCOUNT_DELETE_WRITE=rejected-after-barrier", ""
+                )) as run:
+            code, first, second = run_account_deletion_race(
+                "2b73798c-3ef1-4e39-83e1-4b2b35e44abe",
+                "2b73798c-3ef1-4e39-83e1-4b2b35e44abf",
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("CI_ACCOUNT_DELETE_LOCK_HELD", first)
+        self.assertIn("rejected-after-barrier", second)
+        self.assertIn("public.begin_account_deletion", run.call_args.kwargs["input"])
+
+    def test_missing_lock_marker_fails_closed(self) -> None:
+        class FakeProcess:
+            def __init__(self) -> None:
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO("synthetic psql error\n")
+                self.returncode = 3
+
+            def kill(self) -> None:
+                raise AssertionError("Exited process should not be killed")
+
+            def poll(self) -> int | None:
+                return self.returncode
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self.returncode
+
+        process = FakeProcess()
+        with patch("subprocess.Popen", return_value=process), \
+                patch("select.select", return_value=([process.stdout], [], [])), \
+                patch("time.monotonic", return_value=0):
+            with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+                run_account_deletion_race(
+                    "2b73798c-3ef1-4e39-83e1-4b2b35e44abe",
+                    "2b73798c-3ef1-4e39-83e1-4b2b35e44abf",
+                )
 
     def test_rejects_additional_unexpected_sql_error(self) -> None:
         output = """NOTICE: CI_USAJOBS_RPC=returned
