@@ -179,6 +179,8 @@ function ImportRecordDisclosure({ item, category, onChange }: {
 }
 
 export default function ResumeOnboardingPage() {
+  const zeroCostBetaMode = import.meta.env.VITE_ZERO_COST_BETA_MODE === "true" ||
+    (import.meta.env.PROD && import.meta.env.VITE_ZERO_COST_BETA_MODE !== "false");
   const user = useAccount();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -226,6 +228,7 @@ export default function ResumeOnboardingPage() {
   const requestedResumeId = useRef<string | null>(searchParams.get("resumeId"));
   const autoSelectedResume = useRef(false);
   const localOllamaEnabled = import.meta.env.DEV && configuredResumeAIProvider === "ollama";
+  const aiSuggestionsAvailable = localOllamaEnabled || !zeroCostBetaMode;
 
   useEffect(() => () => {
     extractionController.current?.abort();
@@ -349,6 +352,10 @@ export default function ResumeOnboardingPage() {
 
   async function createProposal(forceReanalysis = false) {
     if (parseInFlight.current || !resumeText.trim() || !sendConsent || (extractionWarning && !acknowledged)) return;
+    if (!aiSuggestionsAvailable) {
+      setError("Optional AI profile suggestions are turned off in zero-cost beta mode. Continue with manual profile entry; your uploaded résumé remains available.");
+      return;
+    }
     const sourceText = resumeText;
     parseInFlight.current = true;
     const controller = new AbortController();
@@ -399,7 +406,14 @@ export default function ResumeOnboardingPage() {
         }
       } else if (!fromCache) {
         const result = await supabase.functions.invoke("parse-resume", { body: { resumeText: sourceText, consent: sendConsent }, signal: controller.signal });
-        if (result.error) throw new Error(await invokeMessage(result.error, "Profile extraction failed. You can continue manually."));
+        if (result.error) {
+          const context = isRecord(result.error) && result.error.context instanceof Response ? result.error.context : null;
+          const payload: unknown = context ? await context.clone().json().catch(() => null) : null;
+          if (isRecord(payload) && payload.code === "zero_cost_mode") {
+            throw new Error("Optional AI profile suggestions are turned off in zero-cost beta mode. Continue with manual profile entry; your uploaded résumé remains available.");
+          }
+          throw new Error(await invokeMessage(result.error, "Profile extraction failed. You can continue manually."));
+        }
         data = result.data;
       }
       if (!isRecord(data) || !("proposal" in data)) throw new Error("The résumé parser returned an invalid response.");
@@ -676,8 +690,8 @@ export default function ResumeOnboardingPage() {
             <p className="mt-2 text-xs text-muted-foreground">Scanned PDFs do not include selectable text and cannot be OCR’d here. Enter verified text if extraction is incomplete.</p>
           </div>}
           {extractionWarning && <div role="alert" className="mt-3 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><p>{extractionWarning}</p><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-primary" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />I compared the text with the original and corrected missing details.</label></div>}
-          <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><p className="text-sm font-medium">Optional AI profile suggestions</p>{configuredResumeAIProvider === "ollama" ? <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is processed by Ollama running locally on this device. It is not sent to an AI provider over the internet. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to processing this résumé text with Ollama running locally on this device.</label></> : <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is sent by our authenticated server to Anthropic for AI processing. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to sending this résumé text to Anthropic to prepare profile suggestions.</label></>}</div>
-          <div className="mt-4 flex flex-wrap gap-2"><Button type="button" disabled={!resumeText.trim() || !sendConsent || extracting || parsing || Boolean(extractionWarning && !acknowledged)} onClick={() => { void createProposal(); }}>{parsing ? <><LoaderCircle className="mr-2 size-4 animate-spin" />Preparing profile…</> : <><Sparkles className="mr-2 size-4" />Extract profile details</>}</Button><Button type="button" variant="outline" onClick={() => navigate("/profile")}>Continue with manual profile</Button><Button type="button" variant="ghost" onClick={() => navigate("/")}>Skip for now</Button></div>
+          <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><p className="text-sm font-medium">Optional AI profile suggestions</p>{!aiSuggestionsAvailable ? <p className="text-xs leading-5 text-muted-foreground">AI profile suggestions are turned off in zero-cost private-beta mode. PDF, DOCX, and TXT text extraction still runs on this device. Review the extracted text and complete your profile manually; nothing is blocked.</p> : configuredResumeAIProvider === "ollama" ? <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is processed by Ollama running locally on this device. It is not sent to an AI provider over the internet. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to processing this résumé text with Ollama running locally on this device.</label></> : <><p className="text-xs leading-5 text-muted-foreground">If you choose “Extract profile details,” résumé text is sent by our authenticated server to Anthropic for AI processing. You can decline and continue with manual profile entry.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 accent-primary" checked={sendConsent} onChange={(event) => setSendConsent(event.target.checked)} />I consent to sending this résumé text to Anthropic to prepare profile suggestions.</label></>}</div>
+          <div className="mt-4 flex flex-wrap gap-2">{aiSuggestionsAvailable && <Button type="button" disabled={!resumeText.trim() || !sendConsent || extracting || parsing || Boolean(extractionWarning && !acknowledged)} onClick={() => { void createProposal(); }}>{parsing ? <><LoaderCircle className="mr-2 size-4 animate-spin" />Preparing profile…</> : <><Sparkles className="mr-2 size-4" />Extract profile details</>}</Button>}<Button type="button" variant="outline" onClick={() => navigate("/profile")}>Continue with manual profile</Button><Button type="button" variant="ghost" onClick={() => navigate("/")}>Skip for now</Button></div>
           {parsing && <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm"><p className="text-muted-foreground">{parsingMessage}{localOllamaEnabled && parsingMessage.includes("Analyzing") ? " Local AI may take several minutes." : ""} Elapsed: {String(Math.floor(parsingElapsedMs / 60_000)).padStart(2, "0")}:{String(Math.floor(parsingElapsedMs / 1_000) % 60).padStart(2, "0")}.</p><Button type="button" variant="outline" onClick={cancelProposal}>Cancel analysis</Button></div>}
         </Panel>
       </div>

@@ -2,6 +2,7 @@ import { AIProviderError, createAIProvider, createConcurrencyGuard, resolveAIPro
 import { isRecord, jsonResponse } from "../_shared/http.ts";
 import { parseResumeProfile, ResumeParseError } from "../_shared/resume-parser.ts";
 import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
+import { isZeroCostMode, ZERO_COST_AI_MESSAGE } from "../_shared/cost-mode.ts";
 
 const concurrency = createConcurrencyGuard(1, "anthropic");
 const envNames = ["AI_PROVIDER", "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_NUM_CTX", "AI_REQUEST_TIMEOUT_MS", "AI_MAX_OUTPUT_TOKENS", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"];
@@ -12,9 +13,13 @@ Deno.serve(protectedEndpoint("parse-resume", async (body, context) => {
   if (typeof body.resumeText !== "string" || !body.resumeText.trim()) return jsonResponse({ error: "Résumé text is required" }, 400);
   if (body.resumeText.length > 20_000) return jsonResponse({ error: "Résumé text exceeds the 20,000-character limit" }, 413);
 
+  if (isZeroCostMode({ CFF_ZERO_COST_MODE: Deno.env.get("CFF_ZERO_COST_MODE") })) {
+    return jsonResponse({ code: "zero_cost_mode", error: ZERO_COST_AI_MESSAGE }, 503);
+  }
+
   let config;
   try {
-    const env = Object.fromEntries(envNames.map((name) => [name, Deno.env.get(name)]));
+    const env = Object.fromEntries([...envNames, "CFF_ZERO_COST_MODE"].map((name) => [name, Deno.env.get(name)]));
     config = resolveAIProviderConfig(env);
   } catch {
     console.error("AI provider configuration invalid: parse-resume");

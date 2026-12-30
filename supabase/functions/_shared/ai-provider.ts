@@ -1,3 +1,5 @@
+import { isZeroCostMode } from "./cost-mode.ts";
+
 export type AIProviderKind = "ollama" | "anthropic";
 
 export type AIProviderConfig =
@@ -15,6 +17,7 @@ export type AIProviderConfig =
     model: string;
     timeoutMs: number;
     outputTokens: number;
+    zeroCostMode: boolean;
   };
 
 export type StructuredAIRequest = {
@@ -29,7 +32,7 @@ export type AIProvider = {
   generateStructured(request: StructuredAIRequest, signal?: AbortSignal): Promise<string>;
 };
 
-export type AIProviderErrorCode = "configuration" | "unavailable" | "timeout" | "cancelled" | "http" | "malformed" | "truncated" | "busy";
+export type AIProviderErrorCode = "configuration" | "unavailable" | "timeout" | "cancelled" | "http" | "malformed" | "truncated" | "busy" | "zero_cost_mode";
 
 export class AIProviderError extends Error {
   constructor(readonly code: AIProviderErrorCode, readonly provider: AIProviderKind, readonly status?: number) {
@@ -90,6 +93,7 @@ export function resolveAIProviderConfig(
       model,
       timeoutMs: boundedInteger(env, "AI_REQUEST_TIMEOUT_MS", 18_000, 1_000, 120_000),
       outputTokens: boundedInteger(env, "AI_MAX_OUTPUT_TOKENS", 2_200, 256, 3_000),
+      zeroCostMode: isZeroCostMode(env),
     };
   }
   throw new Error("AI_PROVIDER must explicitly select ollama or anthropic");
@@ -107,6 +111,9 @@ export function createAIProvider(config: AIProviderConfig, fetcher: typeof fetch
   return {
     kind: config.kind,
     async generateStructured(request, callerSignal) {
+      if (config.kind === "anthropic" && config.zeroCostMode) {
+        throw new AIProviderError("zero_cost_mode", config.kind);
+      }
       const timeoutSignal = AbortSignal.timeout(config.timeoutMs);
       const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
       try {

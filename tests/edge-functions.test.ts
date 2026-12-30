@@ -58,6 +58,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   env.clear();
+  env.set("CFF_ZERO_COST_MODE", "false");
   env.set("SUPABASE_URL", "https://db.example.test");
   env.set("SUPABASE_ANON_KEY", "fixture-public-key");
   env.set("SUPABASE_SERVICE_ROLE_KEY", "fixture-server-key");
@@ -200,12 +201,12 @@ describe("search-jobs", () => {
   it("compares up to five active owned résumés after one provider retrieval and persists the selected per-job result", async () => {
     mockAdzunaCredentials();
     storedActiveResumes = [
-      { id: "81639c92-e478-48b8-9db5-8c6492793031", label: "General", category: "Software Engineer", version: 1, is_default: true, resume_text: "Python React SQL general software development." },
+      { id: "81639c92-e478-48b8-9db5-8c6492793031", label: "General", category: "Software Engineer", version: 1, is_default: true, resume_text: "Bachelor of Science in Computer Science. Python React SQL general software development." },
       { id: "81639c92-e478-48b8-9db5-8c6492793032", label: "Machine Learning", category: "AI/ML Engineer", version: 2, is_default: false, resume_text: "Python PyTorch machine learning model evaluation computer vision." },
     ];
     providerFetch.mockImplementation(async () => Response.json({ results: [{
       ...sampleListing, title: "Machine Learning Software Engineer",
-      description: "Required: Python and PyTorch. Build machine learning model evaluation tools. Preferred: SQL.",
+      description: "A bachelor's degree in computer science is required. Required: Python and PyTorch. Build machine learning model evaluation tools. Preferred: SQL.",
     }] }));
     const response = await post(searchJobs, {
       resumeSelectionMode: "automatic", resumeId: storedActiveResumes[0].id,
@@ -219,6 +220,11 @@ describe("search-jobs", () => {
     expect(job.resumeScores).toHaveLength(2);
     expect(job.resumeScores.map((score: { resumeId: string }) => score.resumeId).sort()).toEqual(storedActiveResumes.map((item) => item.id).sort());
     expect(job.fitScore).toBe(Math.max(...job.resumeScores.map((score: { fitScore: number }) => score.fitScore)));
+    expect(job.scoringBreakdown).toMatchObject({ finalAdjustedScore: job.fitScore, recommendation: job.recommendation });
+    expect(job.scoringBreakdown.evidence.strongest.length).toBeGreaterThan(0);
+    expect(job.eligibilityAssessment.checks.some((check: { evidence: string[] }) => check.evidence.length > 0)).toBe(true);
+    expect(job.resumeScores.every((score: { scoringBreakdown?: { finalAdjustedScore?: number } }) => score.scoringBreakdown?.finalAdjustedScore === score.fitScore)).toBe(true);
+    expect(job.resumeScores.every((score: { scoringBreakdown?: { evidence?: { strongest?: unknown[] } } }) => (score.scoringBreakdown?.evidence?.strongest?.length ?? 0) > 0)).toBe(true);
     expect(job.resumeId).toBe(job.recommendedResumeId);
     expect(providerFetch).toHaveBeenCalledTimes(1);
     const resumeRequest = fetchMock.mock.calls.find(([input]) => new URL(String(input)).pathname === "/rest/v1/resumes");
@@ -229,6 +235,11 @@ describe("search-jobs", () => {
     expect(persistedBody.p_selection_mode).toBe("automatic");
     expect(persistedBody.p_matches[0].resumeScores).toHaveLength(2);
     expect(persistedBody.p_matches[0]).not.toHaveProperty("candidateSkillEvidence");
+    expect(persistedBody.p_matches[0].scoringBreakdown.evidence.strongest).toEqual([]);
+    expect(persistedBody.p_matches[0].eligibilityAssessment.checks.every((check: { evidence: string[] }) => check.evidence.length === 0)).toBe(true);
+    expect(persistedBody.p_matches[0].resumeScores.every((score: { scoringBreakdown: { evidence: { strongest: unknown[] } } }) => score.scoringBreakdown.evidence.strongest.length === 0)).toBe(true);
+    expect(persistedBody.p_matches[0].resumeScores.every((score: { eligibilityAssessment?: { checks: Array<{ evidence: string[] }> } }) =>
+      !score.eligibilityAssessment || score.eligibilityAssessment.checks.every((check) => check.evidence.length === 0))).toBe(true);
   });
 
   it("rejects automatic comparison when the owner has no active résumé versions", async () => {
@@ -279,6 +290,50 @@ describe("search-jobs", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("disabled") });
     expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps derived Himalayas compensation response-only and sends no listing metadata for persistence", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("HIMALAYAS_ENABLED", "true");
+    himalayasSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000098", records: [] };
+    const expiry = Math.floor(Date.now() / 1000) + 86_400;
+    providerFetch.mockResolvedValueOnce(Response.json({ jobs: [{
+      guid: "https://himalayas.app/companies/synthetic/jobs/synthetic-metadata-retention",
+      applicationLink: "https://apply.example.test/himalayas/synthetic",
+      title: "Platform Engineer",
+      companyName: "Synthetic Employer",
+      description: "Build and maintain reliable platform services. Base salary is USD 90,000–110,000 per year.",
+      expiryDate: expiry,
+      pubDate: expiry - 86_400,
+      minSalary: null,
+      maxSalary: null,
+      currency: null,
+      categories: ["Engineering"],
+    }] }));
+
+    const response = await post(searchJobs, {
+      resumeText: "Platform engineer with service reliability experience.",
+      targetTitles: ["Platform Engineer"],
+      searchMode: "remote",
+    });
+
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    const completed = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/complete_job_provider_snapshot"));
+    const completedBody = JSON.parse(String(completed?.[1]?.body));
+    expect(completedBody.p_provider).toBe("himalayas");
+    expect(completedBody.p_records[0]).not.toHaveProperty("providerMetadata");
+    const persisted = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/record_job_search") ||
+      String(input).endsWith("/record_job_search_with_resume_selection"));
+    const persistedBody = JSON.parse(String(persisted?.[1]?.body));
+    expect(persistedBody.p_matches[0].providerMetadata).toEqual({});
+    const returnedJob = [
+      ...(result.jobs ?? []), ...(result.recommendedJobs ?? []),
+      ...(result.reviewRequiredJobs ?? []), ...(result.notRecommendedJobs ?? []),
+    ].find((job: { externalId?: string }) => job.externalId === "https://himalayas.app/companies/synthetic/jobs/synthetic-metadata-retention");
+    expect(returnedJob?.compensationDetails.items[0]).toMatchObject({
+      minimum: 90_000, maximum: 110_000, source: "description",
+    });
   });
 
   it("uses USAJOBS only after server configuration, searches remote and nearby independently, and keeps credentials private", async () => {
@@ -1316,6 +1371,19 @@ function expectGroundedDraft(data: { resume: string; cover_letter: string }) {
 }
 
 describe("tailor-application", () => {
+  it("uses deterministic résumé-grounded drafting in zero-cost mode even with paid credentials and a client AI request", async () => {
+    env.set("CFF_ZERO_COST_MODE", "true");
+    env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
+    env.set("OPENAI_API_KEY", "configured-but-not-used");
+    const response = await post(tailorApplication, { ...tailorRequest, useAI: true, provider: "anthropic" });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.generation_mode).toBe("deterministic_assisted");
+    expect(data.resume).toContain("Review your original experience for this role.");
+    expect(data.cover_letter).toContain("Sincerely,");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it.each(["Himalayas", "USAJOBS"])("does not forward persisted %s listing content to external AI providers", async (source) => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");
     env.set("OPENAI_API_KEY", "fixture-openai");
@@ -1547,6 +1615,32 @@ describe("tailor-application", () => {
 
 describe("assess-fit", () => {
   const request = { resume: tailorRequest.resume, jobDescription: "Backend Engineer", jobId: "81639c92-e478-48b8-9db5-8c6492793031" };
+
+  it("returns a deterministic assisted assessment and ignores client inference overrides in zero-cost mode", async () => {
+    env.set("CFF_ZERO_COST_MODE", "true");
+    env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
+    storedJobMatch = { fit_score: 82, original_fit_score: 82, recommendation: "apply" };
+    const response = await post(assessFit, { ...request, useAI: true, provider: "anthropic" });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.assessmentMode).toBe("deterministic_assisted");
+    expect(data.verdict).toBe("proceed");
+    expect(data.assessment).toContain("existing deterministic match is Apply");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps unresolved mandatory requirements in Review even when the saved match says Apply", async () => {
+    env.set("CFF_ZERO_COST_MODE", "true");
+    env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
+    storedJobDescription = "A bachelor's degree in Computer Science is required.";
+    storedJobMatch = { fit_score: 90, original_fit_score: 90, recommendation: "apply" };
+    const response = await post(assessFit, { ...request, useAI: true });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.verdict).toBe("review");
+    expect(data.eligibilityAssessment.status).toBe("unknown");
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
 
   it.each(["Himalayas", "USAJOBS"])("keeps persisted %s listing descriptions out of external AI providers", async (source) => {
     env.set("ANTHROPIC_API_KEY", "fixture-anthropic");

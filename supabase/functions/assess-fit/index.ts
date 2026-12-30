@@ -6,6 +6,7 @@ import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { applyEligibilityAdjustedScore } from "../search-jobs/policy.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 import { isClosedUSAJobsListing, isInactiveHimalayasListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
+import { isZeroCostMode } from "../_shared/cost-mode.ts";
 
 const SYSTEM_PROMPT = `You are an AI assistant representing a job candidate. You speak in FIRST PERSON as the candidate.
 
@@ -136,6 +137,27 @@ Deno.serve(protectedEndpoint("assess-fit", async (body, context) => {
       return jsonResponse({
         assessment: `This ${provenance.provider === "unresolved" ? "listing with unresolved source provenance" : provenance.provider} content was not sent to an external AI provider. Use the local estimated-fit reasons and unresolved requirements for review.`,
         verdict: "review",
+        ...eligibilityOutput,
+        ...scoreOutput,
+      });
+    }
+
+    if (isZeroCostMode({ CFF_ZERO_COST_MODE: Deno.env.get("CFF_ZERO_COST_MODE") })) {
+      const recommendation = persistedMatch?.recommendation;
+      const unresolved = eligibility.unresolved.slice(0, 6);
+      const verdict = eligibility.status === "unknown" || !recommendation || recommendation === "maybe"
+        ? "review" as const
+        : recommendation === "skip" ? "reject" as const : "proceed" as const;
+      const summary = verdict === "proceed"
+        ? "The existing deterministic match is Apply and no mandatory eligibility issue is unresolved. This is a potential match, not a hiring prediction; review the qualifications and evidence before preparing anything."
+        : verdict === "reject"
+          ? "The existing deterministic match is Skip because overall relevance is low. No confirmed mandatory incompatibility was found; this is a fit recommendation, not a statement that you are ineligible."
+          : "The deterministic assessment needs your review before preparation. Missing or unclear evidence is not treated as proof that you lack a qualification.";
+      const followUp = unresolved.length ? ` Unverified mandatory items: ${unresolved.join("; ")}.` : "";
+      return jsonResponse({
+        assessment: `${summary}${followUp} Optional AI assessment is disabled in zero-cost beta mode.`,
+        verdict,
+        assessmentMode: "deterministic_assisted",
         ...eligibilityOutput,
         ...scoreOutput,
       });

@@ -32,6 +32,24 @@ function setup(now = 1_000_000) {
 }
 
 describe("development-only authenticated local inference route", () => {
+  it("blocks paid local-middleware inference by default before provider contact", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input).includes("/auth/v1/user")) return Response.json({ id: userId, role: "authenticated", is_anonymous: false });
+      throw new Error("Paid provider must not be contacted");
+    });
+    const handler = createLocalResumeHandler({
+      config: resolveAIProviderConfig({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "configured-but-not-used" }),
+      supabaseUrl: "https://project.example.test", publicKey: "synthetic-public-key", fetcher,
+    });
+    const response = await handler(new Request("http://127.0.0.1:8080/__local-ai/parse-resume", {
+      method: "POST", headers: { authorization: "Bearer user-token", origin: "http://127.0.0.1:8080", "content-type": "application/json" },
+      body: JSON.stringify({ consent: true, resumeText }),
+    }));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "zero_cost_mode" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("uses a six-minute total deadline for inference and its corrective retry", () => {
     expect(LOCAL_RESUME_TOTAL_DEADLINE_MS).toBe(360_000);
   });

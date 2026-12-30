@@ -73,3 +73,14 @@ it("renders tailored drafts and generates the selected Word and PDF downloads", 
   expect(wordBlob.size).toBeGreaterThan(0);
   expect(new TextDecoder().decode(pdfBuffer.slice(0, 5))).toBe("%PDF-");
 });
+
+it("explains deterministic assisted drafts without framing them as failed AI output", async () => {
+  invoke.mockResolvedValueOnce({
+    data: { resume: "Review your original experience.", cover_letter: "Dear Hiring Team,", generation_mode: "deterministic_assisted" },
+    error: null,
+  });
+  render(<TailoredApplication job={{ title: "Coordinator", company: "Example", location: "Remote", fitScore: 70, reasons: [], gaps: [], recommendation: "maybe" }} resume="Taylor Example" />);
+  fireEvent.click(screen.getByRole("button", { name: "Tailor Resume & Cover Letter" }));
+  expect(await screen.findByRole("note")).toHaveTextContent("deterministic template");
+  expect(screen.getByRole("note")).toHaveTextContent("does not add qualifications or accomplishments");
+});

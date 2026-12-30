@@ -24,6 +24,7 @@ interface Props {
 interface TailoredApplicationResponse {
   resume: string;
   cover_letter: string;
+  generation_mode?: "deterministic_assisted" | "ai_assisted";
 }
 
 const TailoredApplication = ({ job, resume, resumeId }: Props) => {
@@ -66,6 +67,7 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
       setData({
         resume: res.resume,
         cover_letter: res.cover_letter,
+        ...(res.generation_mode === "deterministic_assisted" || res.generation_mode === "ai_assisted" ? { generation_mode: res.generation_mode } : {}),
       });
     } catch (err: unknown) {
       toast({
@@ -253,6 +255,7 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
 
   return (
     <div className="space-y-3">
+      {data.generation_mode === "deterministic_assisted" && <p role="note" className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm leading-5 text-muted-foreground">This draft uses a deterministic template and text already in the selected résumé. It does not add qualifications or accomplishments. Review and edit every line before approval.</p>}
       <div className="border border-border rounded-md bg-secondary/30 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border">
           <span className="flex items-center gap-1.5 font-mono text-xs font-medium text-primary uppercase tracking-wider">

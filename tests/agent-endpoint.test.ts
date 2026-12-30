@@ -436,6 +436,22 @@ describe("Authenticated agent endpoint", () => {
     expect(data.jobs).toHaveLength(2);
   });
 
+  it("returns score evidence to the authenticated run without persisting résumé excerpts in agent history", async () => {
+    const evidence = { qualification: "API development", source: "resume", evidence: "Built authenticated API routes for a project.", specificity: "exact" };
+    mockAgentExecution({ jobs: [{ ...makeAgentJob(0), scoringBreakdown: { rawScore: 80, evidence: { strongest: [evidence] } }, resumeScores: [
+      { resumeId, resumeLabel: "Résumé", fitScore: 80, originalFitScore: 80, eligibilityPenalty: 0, recommendation: "apply", scoringBreakdown: { rawScore: 80, evidence: { strongest: [evidence] } } },
+    ] }] });
+
+    const response = await post(request);
+    const data = await response.json();
+    const saved = JSON.parse(String(callsTo("/rest/v1/rpc/persist_agent_result")[0]?.[1]?.body));
+
+    expect(data.jobs[0].job.scoringBreakdown.evidence.strongest).toEqual([evidence]);
+    expect(data.jobs[0].job.resumeScores[0].scoringBreakdown.evidence.strongest).toEqual([evidence]);
+    expect(saved.p_jobs[0].job.scoringBreakdown.evidence.strongest).toEqual([]);
+    expect(saved.p_jobs[0].job.resumeScores[0].scoringBreakdown.evidence.strongest).toEqual([]);
+  });
+
   it("does not let run-agent bypass an authenticated profile eligibility conflict", async () => {
     storedProfile = {
       education: [], employment: [], certifications: [], projects: [], technical_skills: [],
@@ -478,6 +494,7 @@ describe("Authenticated agent endpoint", () => {
     expect(persisted.p_jobs[0].job.eligibilityPenalties).toEqual([
       { requirement: "Applicants must currently be enrolled in a doctoral program.", points: 25 },
     ]);
+    expect(persisted.p_jobs[0].job.eligibilityAssessment.checks.every((check: { evidence: string[] }) => check.evidence.length === 0)).toBe(true);
     expect(persisted.p_jobs[0].draft).toBeUndefined();
   });
 
@@ -495,6 +512,21 @@ describe("Authenticated agent endpoint", () => {
     expect(saved.p_jobs).toHaveLength(1);
     expect(callsTo("/rest/v1/rpc/persist_agent_result"))
       .toHaveLength(1);
+  });
+
+  it("keeps résumé-derived eligibility excerpts in the live agent response but out of history", async () => {
+    storedResume = "Bachelor of Science in Computer Science. Python and backend development.";
+    searchJobsPayload = {
+      jobs: [{ ...makeAgentJob(0), description: "A bachelor's degree in computer science is required." }],
+      meta: { failedQueries: 0 },
+    };
+    const response = await post(request);
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    const liveAssessment = data.jobs[0].eligibilityAssessment;
+    expect(liveAssessment.checks.some((check: { evidence: string[] }) => check.evidence.length > 0)).toBe(true);
+    const persisted = JSON.parse(String(callsTo("/rest/v1/rpc/persist_agent_result")[0]?.[1]?.body));
+    expect(persisted.p_jobs[0].job.eligibilityAssessment.checks.every((check: { evidence: string[] }) => check.evidence.length === 0)).toBe(true);
   });
 
   it("persists failed searches and returns their failure status", async () => {
@@ -681,6 +713,18 @@ function mockAgentExecution(options: {
 }
 
 describe("Complete agent execution", () => {
+  it("runs in server-selected zero-cost assisted mode and ignores client inference overrides", async () => {
+    env.set("CFF_ZERO_COST_MODE", "true");
+    mockAgentExecution({ count: 1 });
+    const response = await post({ ...request, useAI: true, provider: "anthropic" });
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.assistanceMode).toBe("zero_cost_assisted");
+    expect(data.state.status).toBe("awaiting_approval");
+    expect(data.jobs[0].draft.cover_letter).toContain("Dear Hiring Team");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("api.anthropic.com") || String(url).includes("api.openai.com"))).toHaveLength(0);
+  });
+
   it("enforces production budgets despite client overrides", async () => {
     mockAgentExecution({ count: 20 });
 

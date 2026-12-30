@@ -11,6 +11,7 @@ import { PRODUCTION_AGENT_BUDGET } from "./budget.ts";
 import type { AgentRequest } from "./types.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
+import { isZeroCostMode } from "../_shared/cost-mode.ts";
 
 function parseRequest(body: unknown): AgentRequest | null {
   if (!isRecord(body)) return null;
@@ -76,6 +77,10 @@ function parseRequest(body: unknown): AgentRequest | null {
 
 Deno.serve(
   protectedEndpoint("run-agent", async (body, context) => {
+    // run-agent contains no model client. Its assessment and drafting tools are
+    // separate protected endpoints that enforce the same server setting.
+    const assistanceMode = isZeroCostMode({ CFF_ZERO_COST_MODE: Deno.env.get("CFF_ZERO_COST_MODE") })
+      ? "zero_cost_assisted" as const : "external_ai_allowed" as const;
     const request = parseRequest(body);
 
     if (!request) {
@@ -136,7 +141,9 @@ Deno.serve(
         p_request: effectiveRequest,
         p_usage: result.state.usage,
         p_events: result.state.events,
-        p_jobs: result.jobs,
+        // Keep evidence excerpts in the authenticated response for this run,
+        // but do not copy private résumé text snippets into historical JSON.
+        p_jobs: result.jobs.map((item) => ({ ...item, job: withoutPrivateScoreEvidence(item.job) })),
       },
     );
 
@@ -154,9 +161,40 @@ Deno.serve(
     }
 
     if (result.state.status === "failed") {
-      return jsonResponse({ ...result, quota: context.quota }, 502);
+      return jsonResponse({ ...result, assistanceMode, quota: context.quota }, 502);
     }
 
-    return jsonResponse({ ...result, quota: context.quota });
+    return jsonResponse({ ...result, assistanceMode, quota: context.quota });
   }),
 );
+
+function withoutPrivateScoreEvidence<T extends object>(job: T): T {
+  const safe = { ...job } as T & Record<string, unknown>;
+  const record: Record<string, unknown> = safe;
+  delete record.candidateSkillEvidence;
+  delete record.candidateCapabilityEvidence;
+  delete record.qualificationEvidenceAssessments;
+  delete record.candidateEvidenceCompleteness;
+  record.scoringBreakdown = withoutEvidenceExcerpts(record.scoringBreakdown);
+  record.eligibilityAssessment = withoutEligibilityEvidence(record.eligibilityAssessment);
+  if (Array.isArray(record.resumeScores)) {
+    record.resumeScores = record.resumeScores.map((score) => isRecord(score)
+      ? {
+        ...score,
+        scoringBreakdown: withoutEvidenceExcerpts(score.scoringBreakdown),
+        eligibilityAssessment: withoutEligibilityEvidence(score.eligibilityAssessment),
+      }
+      : score);
+  }
+  return safe;
+}
+
+function withoutEligibilityEvidence(value: unknown): unknown {
+  if (!isRecord(value) || !Array.isArray(value.checks)) return value;
+  return { ...value, checks: value.checks.map((check) => isRecord(check) ? { ...check, evidence: [] } : check) };
+}
+
+function withoutEvidenceExcerpts(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.evidence)) return value;
+  return { ...value, evidence: { ...value.evidence, strongest: [] } };
+}

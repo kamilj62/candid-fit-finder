@@ -181,7 +181,9 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
       }
       setDraftResume(data.resume);
       setDraftLetter(data.cover_letter);
-      toast({ title: "Draft generated", description: "Verify every detail before saving and approving." });
+      toast({ title: "Draft generated", description: data.generation_mode === "deterministic_assisted"
+        ? "A plain template uses only your selected résumé text. Verify every detail before saving and approving."
+        : "Verify every detail before saving and approving." });
     } catch (error) {
       toast({ variant: "destructive", title: "Could not generate draft", description: await invokeMessage(error, "Try again.") });
     } finally {

@@ -19,6 +19,22 @@ describe("AI provider configuration and structured requests", () => {
     expect(() => resolveAIProviderConfig({ AI_PROVIDER: "anthropic" })).toThrow();
   });
 
+  it("fails closed for paid provider adapters unless the server explicitly opts out of zero-cost mode", async () => {
+    const deniedFetch = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ content: [{ type: "text", text: "should not run" }] }));
+    const defaultConfig = resolveAIProviderConfig({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "configured-secret" });
+    expect(defaultConfig).toMatchObject({ zeroCostMode: true });
+    const denied = createAIProvider(defaultConfig, deniedFetch);
+    await expect(denied.generateStructured({ system: "", userPrompt: "", schema: {}, temperature: 0 })).rejects.toMatchObject({ code: "zero_cost_mode" });
+    expect(deniedFetch).not.toHaveBeenCalled();
+
+    const allowedFetch = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ content: [{ type: "text", text: "allowed test fixture" }] }));
+    const explicitlyEnabled = createAIProvider(resolveAIProviderConfig({
+      CFF_ZERO_COST_MODE: "false", AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "configured-secret",
+    }), allowedFetch);
+    await explicitlyEnabled.generateStructured({ system: "", userPrompt: "", schema: {}, temperature: 0 });
+    expect(allowedFetch).toHaveBeenCalledOnce();
+  });
+
   it("sends the strict schema, zero temperature, and bounded context to Ollama", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ message: { content: "{}" } }));
     const provider = createAIProvider(resolveAIProviderConfig({}, { defaultProvider: "ollama" }), fetcher);

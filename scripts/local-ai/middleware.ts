@@ -1,6 +1,7 @@
 import { AIProviderError, createAIProvider, createConcurrencyGuard, type AIProviderConfig } from "../../supabase/functions/_shared/ai-provider.ts";
 import { isRecord, isUuid, jsonResponse } from "../../supabase/functions/_shared/http.ts";
 import { parseResumeProfile, ResumeParseError } from "../../supabase/functions/_shared/resume-parser.ts";
+import { ZERO_COST_AI_MESSAGE } from "../../supabase/functions/_shared/cost-mode.ts";
 
 const MAX_BODY_BYTES = 96 * 1024;
 export const LOCAL_RESUME_TOTAL_DEADLINE_MS = 360_000;
@@ -59,6 +60,10 @@ export function createLocalResumeHandler(options: LocalResumeMiddlewareOptions) 
     try { user = await auth.json(); } catch { return jsonResponse({ error: "Sign-in verification is temporarily unavailable" }, 503); }
     if (!isRecord(user) || !isUuid(user.id) || user.role !== "authenticated" || user.is_anonymous === true) {
       return jsonResponse({ error: "Sign in required" }, 401);
+    }
+
+    if (options.config.kind === "anthropic" && options.config.zeroCostMode) {
+      return jsonResponse({ code: "zero_cost_mode", error: ZERO_COST_AI_MESSAGE }, 503);
     }
 
     const timestamp = now();

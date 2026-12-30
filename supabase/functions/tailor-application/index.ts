@@ -5,6 +5,7 @@ import { protectedEndpoint } from "../_shared/protected-endpoint.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 import { isClosedUSAJobsListing, isInactiveHimalayasListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
+import { isZeroCostMode } from "../_shared/cost-mode.ts";
 
 const tailorInstructions = `${candidateFactsOnly}
 Select up to five of the numbered résumé lines that best support this role.
@@ -69,19 +70,23 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
     },
   });
 
-  const anthropicKey = Deno.env.get("ANTHROPIC_API_KEY");
-  const openAIKey = Deno.env.get("OPENAI_API_KEY");
+  const zeroCostMode = isZeroCostMode({ CFF_ZERO_COST_MODE: Deno.env.get("CFF_ZERO_COST_MODE") });
+  const anthropicKey = zeroCostMode ? undefined : Deno.env.get("ANTHROPIC_API_KEY");
+  const openAIKey = zeroCostMode ? undefined : Deno.env.get("OPENAI_API_KEY");
   let excerpts: string[] | null = null;
   // Missing/unverifiable provenance uses the local deterministic template.
   const blockedFromExternalAI = !persistedJob || resolveExternalAIProvenance(persistedJob).blocked;
-  if (!blockedFromExternalAI && anthropicKey && sourceLines.size) {
+  if (!zeroCostMode && !blockedFromExternalAI && anthropicKey && sourceLines.size) {
     excerpts = readSelection(await callAnthropic(anthropicKey, input), sourceLines);
   }
-  if (!blockedFromExternalAI && !excerpts && openAIKey && sourceLines.size) {
+  if (!zeroCostMode && !blockedFromExternalAI && !excerpts && openAIKey && sourceLines.size) {
     excerpts = readSelection(await callOpenAI(openAIKey, input), sourceLines);
   }
 
-  return jsonResponse(buildDraft(resume, title, employer, excerpts ?? []));
+  return jsonResponse({
+    ...buildDraft(resume, title, employer, excerpts ?? []),
+    generation_mode: zeroCostMode || !excerpts?.length ? "deterministic_assisted" : "ai_assisted",
+  });
 }));
 
 function singleLine(value: unknown): string {
