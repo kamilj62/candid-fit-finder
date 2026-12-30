@@ -65,7 +65,9 @@ export default function FindJobs() {
       setExcludedJobs(data.excludedJobs ?? []);
       if (!data.jobs.length) {
         const totalFetched = isRecord(meta) && typeof meta.totalFetched === "number" ? meta.totalFetched : 0;
-        setEmptyMessage(totalFetched === 0
+        setEmptyMessage(isRecord(meta) && meta.noNearbyProviderEnabled === true && typeof meta.message === "string"
+          ? meta.message
+          : totalFetched === 0
           ? "Adzuna returned no listings for these titles and search settings."
           : "No suitable matches were found in the primary recommendations. Review-required and not-recommended listings remain available below when the posting evidence is incomplete or incompatible.");
       }
@@ -107,8 +109,10 @@ export default function FindJobs() {
       {partialMessage && <p role="status" className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{partialMessage}</p>}
       {jobs?.length ? (
         <JobResultsList jobs={jobs} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume}
+          compensationPreference={{ minimum: profile.data?.minimum_salary ?? null, maximum: profile.data?.maximum_salary ?? null, currency: profile.data?.salary_currency ?? null }}
           actions={(job) => <JobActions job={job} onChange={(status) => update(job.id, status)} />} />
-      ) : jobs && notRecommendedJobs.length > 0 ? <JobResultsList jobs={[]} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume} />
+      ) : jobs && notRecommendedJobs.length > 0 ? <JobResultsList jobs={[]} notRecommendedJobs={notRecommendedJobs} resume={query?.resumeText} resumeId={query?.resumeId} resumeOptions={resumes.data ?? []} onResumeSelection={selectResume}
+        compensationPreference={{ minimum: profile.data?.minimum_salary ?? null, maximum: profile.data?.maximum_salary ?? null, currency: profile.data?.salary_currency ?? null }} />
         : jobs && <div className="mt-5"><EmptyState>{emptyMessage}</EmptyState></div>}
       {excludedJobs.length > 0 && <details className="mt-6 rounded-xl border border-slate-200 bg-white px-4 py-3">
         <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-slate-800">

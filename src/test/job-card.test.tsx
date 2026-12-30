@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import JobCard, { type Job } from "@/components/JobCard";
 import type { Tables } from "@/integrations/supabase/types";
+import { extractSkills, scoreFit, type ScoreBreakdown } from "../../supabase/functions/search-jobs/fit";
 
 const job: Job = {
   title: "Example Software Engineer",
@@ -15,19 +16,85 @@ const job: Job = {
 };
 
 describe("JobCard recommendation labels", () => {
+  it("shows the sanitized eligibility explanation in expanded details", () => {
+    render(<JobCard job={{ ...job, eligibilityAssessment: { status: "unknown", checks: [{ kind: "degree", status: "unknown",
+      requirement: "Bachelor's degree in Engineering or a related discipline", evidence: [], reasonCode: "ambiguous_related_discipline",
+      explanation: "The open related-discipline wording needs review." }], conflicts: [], unresolved: ["Degree" ] } }} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByText("The open related-discipline wording needs review.")).toBeInTheDocument();
+  });
+
   it("uses the apply-first label and estimated fit wording", () => {
     render(<JobCard job={job} rank={1} />);
-    expect(screen.getByText("Apply first")).toBeInTheDocument();
+    expect(screen.getByText("Apply")).toBeInTheDocument();
     expect(screen.getByText("Estimated fit · Good Fit")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /Estimated fit 76 out of 100/ })).toBeInTheDocument();
   });
 
   it("labels incomplete and low-score recommendations distinctly", () => {
     const { rerender } = render(<JobCard job={{ ...job, fitScore: 57, recommendation: "maybe" }} rank={1} />);
-    expect(screen.getByText("Review fit")).toBeInTheDocument();
+    expect(screen.getAllByText("Review").length).toBeGreaterThan(0);
 
     rerender(<JobCard job={{ ...job, fitScore: 18, recommendation: "skip" }} rank={1} />);
-    expect(screen.getByText("Not recommended")).toBeInTheDocument();
+    expect(screen.getAllByText("Skip").length).toBeGreaterThan(0);
+  });
+
+  it("shows a compact expandable score explanation with cap, source evidence, and recommendation", () => {
+    const resume = "Python; evaluated machine learning models using held-out data and reported AUC.";
+    const scoringBreakdown = scoreFit({
+      title: "Machine Learning Engineer",
+      description: "Minimum requirements: Python, API development, and machine learning model evaluation.",
+      resume, resumeSkills: extractSkills(resume), targets: ["Machine Learning Engineer"], seniority: "entry",
+      workplace: "remote", nearby: false,
+    }).scoringBreakdown;
+    render(<JobCard job={{ ...job, fitScore: 55, recommendation: "maybe", scoringBreakdown }} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    fireEvent.click(screen.getByText("How this score was calculated"));
+
+    expect(screen.getByText(/Raw overall matching points/)).toBeInTheDocument();
+    expect(screen.getByText(/Cap · 55\/100/)).toBeInTheDocument();
+    expect(screen.getByText("Final adjusted score · 55/100 · Review")).toBeInTheDocument();
+    expect(screen.getAllByText(/evaluated machine learning models using held-out data/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/heuristic, not a hiring probability/)).toBeInTheDocument();
+  });
+
+  it("does not invent score components for legacy saved results", () => {
+    render(<JobCard job={job} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText(/Detailed score components were not stored for this saved result/)).toBeInTheDocument();
+  });
+
+  it("ignores malformed and oversized legacy breakdowns and bounds résumé comparison records", () => {
+    const valid = scoreFit({ title: "Software Engineer", description: "Build product features.", resume: "Python", resumeSkills: ["python"], targets: ["Software Engineer"], seniority: null, workplace: "unknown", nearby: false }).scoringBreakdown;
+    const strongestEvidence: ScoreBreakdown["evidence"]["strongest"][number] = { qualification: "Python", source: "resume", evidence: "Implemented a Python service", specificity: "exact" };
+    const oversized = { ...valid, evidence: { ...valid.evidence, strongest: Array.from({ length: 9 }, () => strongestEvidence) } };
+    render(<JobCard job={{ ...job, resumeSelectionMode: "automatic", resumeId: "resume-0", recommendedResumeId: "resume-0", scoringBreakdown: oversized, resumeScores: Array.from({ length: 8 }, (_, index) => ({
+      resumeId: `resume-${index}`, resumeLabel: `Test résumé ${index}`, resumeCategory: "General", isDefault: index === 0,
+      fitScore: 50, originalFitScore: 50, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "maybe",
+      reasons: [], gaps: [], uncertainties: [], scoringBreakdown: { ...valid, rawScore: 9999 },
+    })) }} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText(/Detailed score components were not stored for this saved result/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Compare résumé scores"));
+    expect(screen.queryAllByText("Score details")).toHaveLength(0);
+    expect(screen.getByText(/Test résumé 4/)).toBeInTheDocument();
+    expect(screen.queryByText(/Test résumé 5/)).not.toBeInTheDocument();
+  });
+
+  it("treats malformed persisted eligibility details as unassessed instead of rendering unbounded data", () => {
+    const malformed = { status: "eligible", checks: "not-an-array", conflicts: [], unresolved: [] };
+    render(<JobCard job={{ ...job, eligibilityAssessment: malformed as unknown as Job["eligibilityAssessment"] }} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText(/Mandatory eligibility was not recorded for this saved result/)).toBeInTheDocument();
+  });
+
+  it("accepts a valid breakdown with the no-requirement fallback", () => {
+    const scoringBreakdown = scoreFit({ title: "Software Engineer", description: "Build product features.", resume: "Python", resumeSkills: ["python"], targets: ["Software Engineer"], seniority: null, workplace: "unknown", nearby: false }).scoringBreakdown;
+    expect(scoringBreakdown.components.mandatoryCoverage.maximum).toBe(14);
+    render(<JobCard job={{ ...job, recommendation: scoringBreakdown.recommendation, scoringBreakdown }} rank={1} />);
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    fireEvent.click(screen.getByText("How this score was calculated"));
+    expect(screen.getByText(/Final adjusted score/)).toBeInTheDocument();
   });
 
   it("does not offer draft preparation or résumé overrides for a Skip result", () => {
@@ -158,7 +225,7 @@ describe("JobCard recommendation labels", () => {
   it("shows Himalayas attribution and keeps the provider applicationLink byte-for-byte", () => {
     const applicationLink = "https://jobs.example.test/role?source=himalayas&token=%2f";
     const sourceLink = "https://himalayas.app/companies/example/jobs/role";
-    render(<JobCard job={{ ...job, source: "Himalayas", sourceAttribution: "Himalayas", sourceUrl: sourceLink, applicationUrl: applicationLink }} rank={1} />);
+    render(<JobCard job={{ ...job, source: "Himalayas", sourceAttribution: "Himalayas", sourceUrl: sourceLink, applicationUrl: applicationLink, expiresAt: "2099-01-01T00:00:00Z" }} rank={1} />);
     expect(screen.getByRole("link", { name: "Source · Himalayas" })).toHaveAttribute("href", sourceLink);
     fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
     expect(screen.getByRole("link", { name: "Apply via Himalayas" })).toHaveAttribute("href", applicationLink);
@@ -177,11 +244,62 @@ describe("JobCard recommendation labels", () => {
       providerMetadata: { provider: "usajobs", remoteStateRestrictions: ["California", "Oregon"] },
     }} rank={1} />);
     expect(screen.getByText(/Nearest verified duty station · Los Angeles, CA · 8.4 mi straight-line distance · not a commute estimate/)).toBeInTheDocument();
-    expect(screen.getByText("$80,000 - $110,000 / Per Year; $50 - $70 / Per Hour")).toBeInTheDocument();
+    expect(screen.getByText("$80,000 - $110,000 · Per Year; $50 - $70 · Per Hour")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
     expect(screen.getByText(/All announced duty stations/)).toBeInTheDocument();
     expect(screen.getByText("Los Angeles, CA; Washington, DC")).toBeInTheDocument();
     expect(screen.getByText("Candidate Fit Finder is not affiliated with or endorsed by OPM.")).toBeInTheDocument();
     expect(screen.getByText("Remote work restricted to · California, Oregon")).toBeInTheDocument();
+  });
+
+  it("shows description provenance, avoids assuming USD, and compares preferences without affecting fit", () => {
+    render(<JobCard job={{ ...job, salaryMin: null, salaryMax: null, recommendation: "maybe", fitScore: 62,
+      compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, notes: [], items: [
+        { minimum: 70_000, maximum: 90_000, currency: null, period: "annual", type: "base", source: "description" },
+      ] } }} rank={1} compensationPreference={{ minimum: 80_000, maximum: 120_000, currency: "USD" }} />);
+    expect(screen.getByText(/70,000–90,000 · currency not specified · per year · extracted from description/)).toBeInTheDocument();
+    expect(screen.getByText(/Compensation · cannot compare reliably/)).toBeInTheDocument();
+    expect(screen.getByText("Review")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    fireEvent.click(screen.getByText("Additional score, résumé, and listing details"));
+    expect(screen.getByRole("region", { name: "Compensation details" })).toBeInTheDocument();
+  });
+
+  it("does not render malformed compensation metadata as a salary claim", () => {
+    render(<JobCard job={{ ...job, providerMetadata: { compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, items: Array(100).fill({}) } } }} rank={1} />);
+    expect(screen.getByText("N/A")).toBeInTheDocument();
+  });
+
+  it("hides expired Himalayas listing evidence and preparation details", () => {
+    render(<JobCard job={{ ...job, title: "Expired synthetic role", company: "Synthetic employer", source: "Himalayas", sourceAttribution: "Himalayas",
+      providerMetadata: { provider: "himalayas", provider_redacted_at: "2026-01-01T00:00:00Z", compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, notes: [], items: [] } },
+      description: "PRIVATE OLD LISTING EXCERPT", reasons: ["PRIVATE MATCHING EXCERPT"], scoringBreakdown: undefined }} rank={1} />);
+    expect(screen.getByText("Listing expired or closed")).toBeInTheDocument();
+    expect(screen.queryByText("Expired synthetic role")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Listing expired or closed/ }));
+    expect(screen.getByText("Historical matching record")).toBeInTheDocument();
+    expect(screen.queryByText("PRIVATE OLD LISTING EXCERPT")).not.toBeInTheDocument();
+    expect(screen.queryByText("PRIVATE MATCHING EXCERPT")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compensation details")).not.toBeInTheDocument();
+    expect(screen.getByText(/application preparation are unavailable/)).toBeInTheDocument();
+  });
+
+  it("keeps the displayed decision and application-preparation prompt consistent with mandatory eligibility", () => {
+    const assessment: NonNullable<Job["eligibilityAssessment"]> = {
+      status: "unknown", conflicts: [], unresolved: ["Current doctoral enrollment"],
+      checks: [{ kind: "doctoral_enrollment", status: "unknown", requirement: "Current doctoral enrollment", evidence: [], reasonCode: "missing_candidate_evidence" }],
+    };
+    const { rerender } = render(<JobCard job={{ ...job, recommendation: "apply", fitScore: 88, eligibilityAssessment: assessment }} rank={1} resume="Synthetic résumé content" />);
+    expect(screen.getByText("Review")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Example Software Engineer/ }));
+    expect(screen.getByText(/Manual draft preparation only · verify the unresolved listing and candidate evidence first/)).toBeInTheDocument();
+    expect(screen.queryByText(/automatically prepare/i)).not.toBeInTheDocument();
+
+    rerender(<JobCard job={{ ...job, recommendation: "apply", fitScore: 88, eligibilityAssessment: { ...assessment, status: "incompatible", unresolved: [], conflicts: ["Required degree is absent"], checks: [{ ...assessment.checks[0], status: "incompatible" }] } }} rank={1} resume="Synthetic résumé content" />);
+    expect(screen.getAllByText("Skip").length).toBeGreaterThan(0);
+    expect(screen.getByRole("img", { name: /Estimated fit 88 out of 100/ }).querySelector("[data-fit-progress]")).toHaveAttribute("stroke", "#be123c");
+    expect(screen.getByText(/Draft preparation is unavailable for a Skip recommendation/)).toBeInTheDocument();
+    expect(screen.queryByText(/Manual draft preparation only/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Choose any active résumé for preparation")).not.toBeInTheDocument();
   });
 });

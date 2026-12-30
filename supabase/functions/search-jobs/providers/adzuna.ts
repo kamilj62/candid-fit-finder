@@ -116,9 +116,27 @@ export function normalizeAdzunaListing(value: unknown): NormalizedJobRecord | nu
     publishedAt: Number.isFinite(created) ? new Date(created).toISOString() : null,
     salaryMin: numeric(value.salary_min),
     salaryMax: numeric(value.salary_max),
+    salaryCurrency: validCurrency(value.salary_currency_code),
+    salaryPeriod: validPeriod(value.salary_period ?? value.salary_frequency),
+    providerMetadata: typeof value.salary_is_predicted === "boolean" ? { salaryIsPredicted: value.salary_is_predicted } : undefined,
     category: isRecord(value.category) ? stringField(value.category.label, 200) || null : null,
     workplace: workplaceFor(title, location, rawDescription),
   };
+}
+
+function validCurrency(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z]{3}$/.test(value.trim()) ? value.trim().toUpperCase() : null;
+}
+
+function validPeriod(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (/^(?:year|yearly|annual|annually|pa)$/.test(normalized)) return "annual";
+  if (/^(?:month|monthly)$/.test(normalized)) return "monthly";
+  if (/^(?:week|weekly)$/.test(normalized)) return "weekly";
+  if (/^(?:day|daily)$/.test(normalized)) return "daily";
+  if (/^(?:hour|hourly)$/.test(normalized)) return "hourly";
+  return null;
 }
 
 function decodeDescription(value: string): string {

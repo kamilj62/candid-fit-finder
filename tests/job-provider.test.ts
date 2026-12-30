@@ -28,6 +28,11 @@ describe("job provider foundation", () => {
     expect(normalizeAdzunaListing({ ...listing, redirect_url: "javascript:alert(1)" })?.applicationUrl).toBeNull();
   });
 
+  it("preserves Adzuna currency, period, and predicted-estimate provenance when supplied", () => {
+    expect(normalizeAdzunaListing({ ...listing, salary_min: 70_000, salary_max: 90_000, salary_currency_code: "EUR", salary_period: "yearly", salary_is_predicted: true }))
+      .toMatchObject({ salaryMin: 70_000, salaryMax: 90_000, salaryCurrency: "EUR", salaryPeriod: "annual", providerMetadata: { salaryIsPredicted: true } });
+  });
+
   it("reserves the shared budget before making provider requests", async () => {
     const budget: ProviderBudget = {
       reserve: vi.fn(async () => ({ allowed: false, reason: "permission_required", retryAfterSeconds: 0 })),

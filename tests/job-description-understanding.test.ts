@@ -6,7 +6,7 @@ import { applySearchRankingPolicy, type SearchPolicyListing } from "../supabase/
 import { htmlToPlainText } from "../supabase/functions/search-jobs/providers/jobicy";
 
 const candidate = {
-  resume: "Python, React, JavaScript, SQL. Built independent AI projects and applications with APIs, automated tests, evaluation, and cloud deployment. One year of professional software engineering experience.",
+  resume: "Python, React, JavaScript, SQL. Built independent AI projects and applications with APIs, automated tests, evaluation, and cloud deployment. Published versioned REST endpoints with request validation. One year of professional software engineering experience.",
   resumeSkills: extractSkills("Python, React, JavaScript, SQL. Built independent AI projects and applications with APIs, automated tests, evaluation, and cloud deployment."),
   targets: ["Software Engineer", "Machine Learning Engineer", "Python Developer"],
   seniority: "entry" as const,
@@ -90,7 +90,7 @@ describe("section-aware requirement understanding (synthetic development cases)"
   });
 
   it("treats role technologies as context and recognizes project, agent, evaluation, testing, deployment, and delivery evidence", () => {
-    const result = applySearchRankingPolicy([listing("synthetic-intern", "Essentials to Succeed:\nProgramming fundamentals, independent projects, applied AI, APIs and testing.\nBonus Points:\nAgent development and evaluation.\nTechnologies You'll Touch:\nTypeScript, Node.js, Postgres, Kafka, Kubernetes, GitLab, Datadog, Claude Code and MCP.")], candidate);
+    const result = applySearchRankingPolicy([listing("synthetic-intern", "Essentials to Succeed:\nProgramming fundamentals, independent projects, applied AI, API development and testing.\nBonus Points:\nAgent development and evaluation.\nTechnologies You'll Touch:\nTypeScript, Node.js, Postgres, Kafka, Kubernetes, GitLab, Datadog, Claude Code and MCP.")], candidate);
     expect(result.primary).toHaveLength(1);
     expect(result.primary[0].technologyContext).toEqual(expect.arrayContaining(["typescript", "node.js", "postgres", "kubernetes"]));
     expect(result.primary[0].gaps.join(" ")).not.toContain("kubernetes");

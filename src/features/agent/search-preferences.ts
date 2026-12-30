@@ -88,3 +88,14 @@ export function saveSearchPreferences(userId: string, preferences: SearchPrefere
     // Search preferences are a convenience; storage failures must not block search.
   }
 }
+
+/** Remove only the specified account's browser-local search preferences. */
+export function clearSearchPreferences(userId: string): boolean {
+  if (typeof window === "undefined" || !userId) return false;
+  try {
+    window.localStorage.removeItem(storageKey(userId));
+    return true;
+  } catch {
+    return false;
+  }
+}

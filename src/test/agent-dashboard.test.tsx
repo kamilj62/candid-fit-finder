@@ -88,6 +88,7 @@ const result: AgentResult = {
       location: "Los Angeles",
       description: "Python required",
       description_completeness: "excerpt",
+      provider_metadata: {},
       source_attribution: "Adzuna",
       application_url: "https://example.test/job",
       source_url: "https://example.test/job",
@@ -190,6 +191,20 @@ it("shows historical per-job résumé comparisons and keeps the saved draft boun
   expect(screen.getByText(/Draft prepared with the résumé version selected for this job/)).toBeInTheDocument();
 });
 
+it("safely renders legacy or malformed per-résumé score JSON without inventing breakdowns", () => {
+  const malformed: AgentResult = {
+    ...result,
+    jobs: [{ ...result.jobs[0], resume_scores: [
+      { resumeId: resume.id, resumeLabel: "Engineering · v1", fitScore: 88, originalFitScore: 88, recommendation: "apply" },
+      { resumeId: "bad", resumeLabel: "x".repeat(5000), fitScore: 900, scoringBreakdown: { rawScore: 999999 } },
+    ] }],
+  };
+  render(<MemoryRouter><AgentHistory results={[malformed]} applications={[]} resumeOptions={[resume]} onResumeSelection={vi.fn()} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText(/Résumé comparison/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("999999");
+  expect(document.body.textContent).not.toContain("x".repeat(200));
+});
+
 it("uses the server retry-after value when the quota is reached", async () => {
   const response = new Response(JSON.stringify({
     error: "An agent run is already active or your account quota is reached. Try again later.",
@@ -252,6 +267,54 @@ it("labels legacy agent scores as stored when eligibility evidence was not persi
   fireEvent.click(screen.getByText("Score and eligibility details"));
   expect(screen.getByText("Mandatory eligibility · not assessed")).toBeInTheDocument();
   expect(screen.queryByText("Original matching score · 88/100")).not.toBeInTheDocument();
+});
+
+it("shows a stored Apply result as Skip when mandatory eligibility is incompatible", () => {
+  const incompatible = {
+    ...result,
+    jobs: [{
+      ...result.jobs[0],
+      eligibility_assessment: {
+        status: "incompatible", conflicts: ["Required degree is absent"], unresolved: [],
+        checks: [{ kind: "degree", status: "incompatible", requirement: "Required degree", evidence: [], reasonCode: "confirmed_incompatibility" }],
+      },
+      resume_scores: [{ resumeId: resume.id, resumeLabel: "Synthetic résumé", resumeCategory: "Engineering", fitScore: 88,
+        originalFitScore: 88, eligibilityPenalty: 0, eligibilityPenalties: [], recommendation: "apply", reasons: [], gaps: [], uncertainties: [] }],
+    }],
+  };
+  render(<MemoryRouter><AgentHistory results={[incompatible]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText(/Matching explanation · 88\/100 · Skip/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Score and eligibility details"));
+  expect(screen.getByText("Recommendation · Skip")).toBeInTheDocument();
+  expect(screen.queryByText("Recommendation · Apply")).not.toBeInTheDocument();
+  expect(screen.queryByText(/automatically prepare/i)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy draft to Applications" })).toBeInTheDocument();
+});
+
+it("recomputes live Himalayas compensation from the current listing without persisting it in provider metadata", () => {
+  const himalayasResult: AgentResult = {
+    ...result,
+    jobs: [{ ...result.jobs[0], listing: { ...result.jobs[0].listing!, source: "Himalayas", description: "Base salary is USD 105,000–125,000 annually.",
+      salary_min: null, salary_max: null, salary_currency: null, salary_period: null, provider_expires_at: "2099-01-01T00:00:00Z", provider_metadata: {} } }],
+  };
+  render(<MemoryRouter><AgentHistory results={[himalayasResult]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  fireEvent.click(screen.getByText(/Matching explanation · 88\/100 · Apply/));
+  expect(screen.getByText(/\$105,000–\$125,000 · per year · extracted from description/)).toBeInTheDocument();
+});
+
+it("hides listing-based matching details after a Himalayas listing is redacted", () => {
+  const redactedResult: AgentResult = {
+    ...result,
+    jobs: [{ ...result.jobs[0], reasons: ["PRIVATE historical matching reason"], gaps: ["PRIVATE historical gap"], uncertainties: ["PRIVATE historical uncertainty"],
+      listing: { ...result.jobs[0].listing!, source: "Himalayas", provider_redacted_at: "2026-01-01T00:00:00Z", provider_closed_at: null,
+        provider_expires_at: "2026-12-01T00:00:00Z", description: "PRIVATE old provider description", provider_metadata: {} } }],
+  };
+  render(<MemoryRouter><AgentHistory results={[redactedResult]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText("Historical matching explanation")).toBeInTheDocument();
+  expect(screen.queryByText("PRIVATE historical matching reason")).not.toBeInTheDocument();
+  expect(screen.queryByText("PRIVATE historical gap")).not.toBeInTheDocument();
+  expect(screen.queryByText("PRIVATE old provider description")).not.toBeInTheDocument();
+  expect(screen.queryByText("Overall fit · 88/100")).not.toBeInTheDocument();
 });
 
 it("renders job and AI generated text as text rather than executable markup", () => {

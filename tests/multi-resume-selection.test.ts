@@ -77,5 +77,44 @@ describe("production multi-résumé selection", () => {
     const result = applyAutomaticResumeRanking([listing("tie", "Required: Python, React, and SQL.")], policyInput(), ties);
     expect(result.primary[0].resumeId).toBe("resume-5");
     expect(result.primary[0].resumeScores).toHaveLength(5);
+    expect(result.primary[0].resumeSelectionReason).toContain("default résumé was used as the final fallback");
+  });
+
+  it("uses uncapped required evidence to resolve identical 55-point cap results", () => {
+    const candidates = [
+      { ...resumes[0], resumeText: "Python; designed, built and tested REST API services using FastAPI." },
+      { ...resumes[1], resumeText: "Python; evaluated machine learning models using held-out data and reported AUC." },
+    ];
+    const result = applyAutomaticResumeRanking([
+      { ...listing("capped-evidence", "Minimum requirements: Python, API development, and machine learning model evaluation."), title: "Machine Learning Engineer" },
+    ], { ...policyInput(), targets: ["Machine Learning Engineer"] }, candidates).primary[0];
+    const software = result.resumeScores.find((score) => score.resumeId === "software")!;
+    const ml = result.resumeScores.find((score) => score.resumeId === "ml")!;
+
+    expect([software.fitScore, ml.fitScore]).toEqual([55, 55]);
+    expect(software.scoringBreakdown.rawScore).toBe(57);
+    expect(ml.scoringBreakdown.rawScore).toBe(71);
+    expect(result.recommendedResumeId).toBe("ml");
+    expect(result.recommendation).toBe("maybe");
+    expect(result.resumeSelectionReason).toContain("stronger coverage");
+    expect(result.scoringBreakdown.finalAdjustedScore).toBe(55);
+  });
+
+  it("keeps unknown mandatory eligibility in Review and applies its existing penalty for every version", () => {
+    const result = applyAutomaticResumeRanking([
+      listing("unknown-degree", "Applicants must have a bachelor's degree in a quantitative discipline. Required: Python."),
+    ], policyInput(), resumes).reviewRequired[0];
+
+    expect(result.recommendation).toBe("maybe");
+    expect(result.resumeScores.map((score) => score.scoringBreakdown.recommendation)).toEqual(["maybe", "maybe"]);
+    expect(result.resumeScores.every((score) => score.eligibilityPenalty === 25)).toBe(true);
+    expect(result.scoringBreakdown.eligibilityPenalty).toBe(25);
+    expect(result.scoringBreakdown.finalAdjustedScore).toBe(result.fitScore);
+    expect(result.scoringBreakdown.recommendationReasons.join(" ")).toContain("Mandatory eligibility is unresolved");
+  });
+
+  it("does not describe a single résumé as winning a tie", () => {
+    const result = applyAutomaticResumeRanking([listing("single", "Required: Python.")], policyInput(), [resumes[0]]).primary[0];
+    expect(result.resumeSelectionReason).toBe("Only one active résumé version was available for comparison.");
   });
 });

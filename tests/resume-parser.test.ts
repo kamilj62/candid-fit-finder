@@ -48,6 +48,7 @@ beforeEach(() => {
   env.set("SUPABASE_URL", "https://db.example.test");
   env.set("SUPABASE_ANON_KEY", "fixture-public-key");
   env.set("SUPABASE_SERVICE_ROLE_KEY", "fixture-server-key");
+  env.set("CFF_ZERO_COST_MODE", "false");
   env.set("AI_PROVIDER", "anthropic");
   env.set("ANTHROPIC_API_KEY", "fixture-provider-key");
   authStatus = 200;
@@ -92,6 +93,16 @@ function post(body: unknown, authenticated = true) {
 }
 
 describe("structured résumé profile parsing", () => {
+  it("blocks paid parsing server-side in zero-cost mode despite credentials and client inference requests", async () => {
+    env.set("CFF_ZERO_COST_MODE", "true");
+    env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
+    const response = await post({ resumeText, useAI: true, provider: "anthropic" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "zero_cost_mode" });
+    expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("https://api.anthropic.com"))).toBe(false);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("127.0.0.1:11434"))).toBe(false);
+  });
+
   it("extracts deterministic contact details without inventing them", () => {
     expect(extractContactHints("Email: joseph@example.test\nPhone: (555) 123-4567\nhttps://github.com/joseph\nhttps://joseph.example.test")).toEqual({
       contactEmail: "joseph@example.test",

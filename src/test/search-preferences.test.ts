@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Tables } from "@/integrations/supabase/types";
-import { defaultSearchPreferences, loadSearchPreferences, saveSearchPreferences } from "@/features/agent/search-preferences";
+import { clearSearchPreferences, defaultSearchPreferences, loadSearchPreferences, saveSearchPreferences } from "@/features/agent/search-preferences";
 
 const profile = {
   preferred_location: "Los Angeles, CA",
@@ -53,5 +53,15 @@ describe("authenticated search preferences", () => {
     const stored = JSON.parse(localStorage.getItem("candid-fit-finder:search-preferences:v1:user-a") ?? "null") as Record<string, unknown>;
     expect(stored.location).toHaveLength(200);
     expect(stored.targetTitles).toEqual(["A", "B", "C"]);
+  });
+
+  it("clears only the deleted account's browser-local preferences", () => {
+    const active = [resume("resume-a")];
+    const defaults = defaultSearchPreferences(profile, active);
+    saveSearchPreferences("user-a", defaults, active);
+    saveSearchPreferences("user-b", defaults, active);
+    expect(clearSearchPreferences("user-a")).toBe(true);
+    expect(localStorage.getItem("candid-fit-finder:search-preferences:v1:user-a")).toBeNull();
+    expect(localStorage.getItem("candid-fit-finder:search-preferences:v1:user-b")).not.toBeNull();
   });
 });

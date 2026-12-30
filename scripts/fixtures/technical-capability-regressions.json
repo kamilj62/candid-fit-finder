@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "description": "Additional regression controls for alternative, negated, context-only, multiple-résumé, and long-description cases. These were added after the primary frozen fixture and are reported separately, not used to claim independent holdout accuracy.",
+  "cases": [
+    {
+      "id": "supp-or-api-alternative",
+      "split": "development",
+      "capability": "api_development",
+      "requirement": "api development",
+      "candidateText": "Built a REST API with validated endpoints.",
+      "jobText": "Minimum Qualifications:\nAPI integration or API development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-or-agent-alternative",
+      "split": "development",
+      "capability": "agent_development",
+      "requirement": "agent development",
+      "candidateText": "Implemented an AI agent that selects tools for a bounded task.",
+      "jobText": "Minimum Qualifications:\nAI agent development or multi-agent orchestration is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-and-api-testing",
+      "split": "development",
+      "capability": "testing",
+      "requirement": "testing",
+      "candidateText": "Built an API and wrote integration tests for its request paths.",
+      "jobText": "Minimum Qualifications:\nAPI development and automated testing are required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-not-required-rag",
+      "split": "development",
+      "capability": "rag",
+      "requirement": "rag",
+      "candidateText": "Listed FAISS and LangChain in a course outline.",
+      "jobText": "Minimum Qualifications:\nExperience building RAG systems is not required.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "supp-preferred-not-mandatory-training",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "model training",
+      "candidateText": "Used a pretrained inference endpoint.",
+      "jobText": "Preferred Qualifications:\nModel training is preferred.",
+      "expectedSupported": false,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "supp-bonus-agent-evaluation",
+      "split": "development",
+      "capability": "agent_evaluation",
+      "requirement": "agent evaluation",
+      "candidateText": "Created repeatable tests for agent task success and tool errors.",
+      "jobText": "Bonus Points:\nAI agent evaluation is a bonus.",
+      "expectedSupported": true,
+      "expectedJobSection": "bonus"
+    },
+    {
+      "id": "supp-coding-assistant-negative",
+      "split": "development",
+      "capability": "agent_development",
+      "requirement": "agent development",
+      "candidateText": "Used Codex and Claude Code to autocomplete and review code.",
+      "jobText": "Minimum Qualifications:\nAI agent development is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-llm-not-training",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "model training",
+      "candidateText": "Integrated an LLM API to generate summaries.",
+      "jobText": "Minimum Qualifications:\nModel training is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-xgboost-not-deep-learning",
+      "split": "development",
+      "capability": "deep_learning_development",
+      "requirement": "deep learning development",
+      "candidateText": "Trained an XGBoost classifier and evaluated held-out predictions.",
+      "jobText": "Minimum Qualifications:\nDeep learning model development is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-vision-inference-not-training",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "model training",
+      "candidateText": "Integrated a hosted pretrained vision endpoint into an inspection app.",
+      "jobText": "Minimum Qualifications:\nTraining computer vision models is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-faiss-not-rag",
+      "split": "development",
+      "capability": "rag",
+      "requirement": "rag",
+      "candidateText": "Generated embeddings and queried a FAISS vector index for semantic neighbors.",
+      "jobText": "Minimum Qualifications:\nRetrieval-augmented generation is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-pandas-not-data-engineering",
+      "split": "development",
+      "capability": "data_engineering_etl",
+      "requirement": "data engineering etl",
+      "candidateText": "Analyzed a CSV in one Pandas notebook.",
+      "jobText": "Minimum Qualifications:\nData engineering and ETL are required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-prototype-not-production",
+      "split": "development",
+      "capability": "production_operations",
+      "requirement": "production operations",
+      "candidateText": "Deployed a demo prototype to a cloud host for review.",
+      "jobText": "Minimum Qualifications:\nProduction operations and incident response are required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-coursework-not-implementation",
+      "split": "development",
+      "capability": "api_development",
+      "requirement": "api development",
+      "candidateText": "Completed coursework that introduced FastAPI and REST concepts.",
+      "jobText": "Minimum Qualifications:\nAPI development is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-profile-not-cross-resume",
+      "split": "development",
+      "capability": "llm_integration",
+      "requirement": "llm integration",
+      "candidateText": "Software résumé: React UI and SQL persistence.",
+      "jobText": "Minimum Qualifications:\nLLM application integration is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-incomplete-capability-evidence",
+      "split": "development",
+      "capability": "cloud_deployment",
+      "requirement": "cloud deployment",
+      "candidateText": "AWS, Docker, deployment.",
+      "jobText": "Minimum Qualifications:\nCloud application deployment is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-long-description-context",
+      "split": "holdout",
+      "capability": "agent_development",
+      "requirement": "agent development",
+      "candidateText": "Implemented an agent workflow with bounded tool calls and tests.",
+      "jobText": "Minimum Qualifications:\nAI agent development is required.\nAbout the company: A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. A long unrelated company introduction with products and customers. \nTechnologies You Will Use:\nClaude Code and MCP.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-long-description-negative",
+      "split": "holdout",
+      "capability": "agent_development",
+      "requirement": "agent development",
+      "candidateText": "Used an AI coding assistant to complete routine edits.",
+      "jobText": "Minimum Qualifications:\nAI agent development is required.\nUnrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. Unrelated context about the company and its teams. ",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-coding-agent-responsibility",
+      "split": "holdout",
+      "capability": "agent_development",
+      "requirement": "agent development",
+      "candidateText": "Used an AI coding assistant as a developer tool.",
+      "jobText": "Responsibilities:\nUse coding agents and review generated code.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "supp-multi-agent-true-positive",
+      "split": "holdout",
+      "capability": "multi_agent_orchestration",
+      "requirement": "multi agent orchestration",
+      "candidateText": "Built an orchestrator coordinating multiple specialized agents and their handoffs.",
+      "jobText": "Minimum Qualifications:\nExperience with multi-agent orchestration is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-rag-complete-positive",
+      "split": "holdout",
+      "capability": "rag",
+      "requirement": "rag",
+      "candidateText": "Built a retrieval pipeline that supplies selected passages as context to generated answers.",
+      "jobText": "Minimum Qualifications:\nExperience implementing retrieval-augmented generation is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-rag-vector-only-negative",
+      "split": "holdout",
+      "capability": "rag",
+      "requirement": "rag",
+      "candidateText": "Built semantic search using embeddings and a vector index.",
+      "jobText": "Minimum Qualifications:\nExperience implementing retrieval-augmented generation is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-technology-list-is-not-evidence",
+      "split": "holdout",
+      "capability": "containerization",
+      "requirement": "containerization",
+      "candidateText": "Docker, Kubernetes, AWS.",
+      "jobText": "Minimum Qualifications:\nContainerization experience is required.",
+      "expectedSupported": false,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "supp-auth-implementation-positive",
+      "split": "holdout",
+      "capability": "authentication_authorization",
+      "requirement": "authentication authorization",
+      "candidateText": "Implemented authenticated sessions and server-side authorization checks.",
+      "jobText": "Minimum Qualifications:\nAuthentication and authorization implementation is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    }
+  ]
+}

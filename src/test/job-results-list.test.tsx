@@ -25,9 +25,9 @@ describe("JobResultsList recommendation groups", () => {
     expect(screen.getByRole("heading", { name: "Recommended" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Review required" })).toBeTruthy();
     expect(screen.getByText("2 opportunities for review")).toBeTruthy();
-    const details = screen.getByText("Not recommended · 1").closest("details");
+    const details = screen.getByText("Skip recommendations · 1").closest("details");
     expect(details?.open).toBe(false);
-    fireEvent.click(screen.getByText("Not recommended · 1"));
+    fireEvent.click(screen.getByText("Skip recommendations · 1"));
     expect(details?.open).toBe(true);
     expect(screen.getByText("Not Recommended Staff Engineer")).toBeTruthy();
   });
@@ -36,6 +36,6 @@ describe("JobResultsList recommendation groups", () => {
     render(<JobResultsList jobs={[]} notRecommendedJobs={[job("Incompatible Role", "skip")]} />);
     expect(screen.queryByText(/opportunities for review/)).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("No suitable matches were found");
-    expect(screen.getByText("Not recommended · 1")).toBeTruthy();
+    expect(screen.getByText("Skip recommendations · 1")).toBeTruthy();
   });
 });

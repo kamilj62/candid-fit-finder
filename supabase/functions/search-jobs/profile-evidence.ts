@@ -1,4 +1,5 @@
 import { extractEngineeringCapabilities, extractSkillEvidence, extractSkills, type CandidateCapabilityEvidence, type CandidateSkillEvidence } from "./fit.ts";
+import { capabilityDefinitions, capabilityFromProfileLabel } from "./capability-ontology.ts";
 
 export type ConfirmationState = "unknown" | "unconfirmed" | "confirmed" | "contradicted";
 export type DegreeLevel = "doctoral" | "masters" | "bachelors" | "associate" | "other" | "unknown";
@@ -12,6 +13,8 @@ export type ProfileEducationRecord = {
   graduationDate: string;
   evidence: string;
   confirmed: boolean;
+  credentialType?: string;
+  durationMonths?: number | null;
 };
 export type ProfileEmploymentRecord = {
   organization: string;
@@ -48,7 +51,7 @@ export type CandidateProfileSnapshot = {
   technicalSkills: string[];
   education: ProfileEducationRecord[];
   employment: ProfileEmploymentRecord[];
-  certifications: Array<{ name: string; issuer: string; date: string; confirmed: boolean }>;
+  certifications: Array<{ name: string; issuer: string; date: string; confirmed: boolean; completionStatus?: string; fieldOfStudy?: string; credentialType?: string; durationMonths?: number | null }>;
   projects: ProfileProjectRecord[];
   educationHistoryComplete: boolean;
   currentEnrollment: ExplicitEligibilityClaim;
@@ -74,6 +77,8 @@ export const emptyFederalEligibility = (): FederalEligibilitySnapshot => ({
   citizenship: "unknown", veteran: "unknown", federalEmployment: "unknown", clearance: "unknown",
 });
 const bounded = (value: unknown, limit: number): string => typeof value === "string" ? value.trim().slice(0, limit) : "";
+const boundedDurationMonths = (value: unknown): number | null | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1200 ? value : undefined;
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -135,6 +140,8 @@ export function normalizeCandidateProfile(value: unknown): CandidateProfileSnaps
       enrollmentStatus: enrollment(item.enrollment_status ?? item.enrollmentStatus),
       graduationDate: bounded(item.graduation_date ?? item.graduationDate ?? item.end, 40),
       evidence: bounded(item.evidence, 500), confirmed: recordConfirmed(item),
+      ...(typeof (item.credential_type ?? item.credentialType) === "string" ? { credentialType: bounded(item.credential_type ?? item.credentialType, 50) } : {}),
+      ...(boundedDurationMonths(item.duration_months ?? item.durationMonths) !== undefined ? { durationMonths: boundedDurationMonths(item.duration_months ?? item.durationMonths) } : {}),
     }];
   });
   const employment = records(root.employment, 50).flatMap((item) => {
@@ -159,7 +166,14 @@ export function normalizeCandidateProfile(value: unknown): CandidateProfileSnaps
   });
   const certifications = records(root.certifications, 50).flatMap((item) => {
     const name = bounded(item.name, 180);
-    return name ? [{ name, issuer: bounded(item.issuer, 180), date: bounded(item.date, 40), confirmed: recordConfirmed(item) }] : [];
+    const duration = boundedDurationMonths(item.duration_months ?? item.durationMonths);
+    return name ? [{
+      name, issuer: bounded(item.issuer, 180), date: bounded(item.date, 40), confirmed: recordConfirmed(item),
+      ...(typeof (item.completion_status ?? item.completionStatus) === "string" ? { completionStatus: bounded(item.completion_status ?? item.completionStatus, 40) } : {}),
+      ...(typeof (item.field_of_study ?? item.fieldOfStudy) === "string" ? { fieldOfStudy: bounded(item.field_of_study ?? item.fieldOfStudy, 120) } : {}),
+      ...(typeof (item.credential_type ?? item.credentialType) === "string" ? { credentialType: bounded(item.credential_type ?? item.credentialType, 50) } : {}),
+      ...(duration !== undefined ? { durationMonths: duration } : {}),
+    }] : [];
   });
   const eligibility = record(root.eligibility) ?? {};
   return {
@@ -176,9 +190,9 @@ export function normalizeCandidateProfile(value: unknown): CandidateProfileSnaps
 export function extractProfileEvidence(profile: CandidateProfileSnapshot): ProfileEvidence {
   const skills = new Map<string, CandidateSkillEvidence>();
   const capabilities = new Map<string, CandidateCapabilityEvidence>();
-  const addText = (text: string) => {
+  const addText = (text: string, capabilityText = text) => {
     for (const item of extractSkillEvidence(text, "profile")) if (!skills.has(item.skill)) skills.set(item.skill, item);
-    const extracted = extractEngineeringCapabilities(text, "");
+    const extracted = extractEngineeringCapabilities(capabilityText, "");
     for (const item of extracted.candidateEvidence) if (!capabilities.has(item.id)) capabilities.set(item.id, { ...item, source: "profile" });
   };
   for (const skill of profile.technicalSkills) {
@@ -190,13 +204,22 @@ export function extractProfileEvidence(profile: CandidateProfileSnapshot): Profi
   }
   for (const item of profile.education.filter((entry) => entry.confirmed)) addText(`${item.institution} ${item.program} ${item.fieldOfStudy} ${item.evidence}`);
   for (const item of profile.certifications.filter((entry) => entry.confirmed)) addText(`${item.name} ${item.issuer} ${item.date}`);
-  for (const item of profile.employment.filter((entry) => entry.confirmed)) addText(`${item.title} ${item.organization} ${item.summary} ${item.technologies.join(" ")}`);
+  for (const item of profile.employment.filter((entry) => entry.confirmed)) {
+    addText(`${item.title} ${item.organization} ${item.summary} ${item.technologies.join(" ")}`, `${item.title}. ${item.summary}`);
+  }
   for (const item of profile.projects.filter((entry) => entry.confirmed)) {
-    const evidence = `Confirmed profile project: ${item.name}. ${item.description} ${item.technologies.join(" ")} ${item.capabilities.join(" ")}`.trim();
-    addText(evidence);
+    const evidence = `Confirmed profile project: ${item.name}. ${item.description}`.trim();
+    addText(`${evidence} ${item.technologies.join(" ")}`, evidence);
     for (const capability of item.capabilities) {
       const mapped = profileCapability(capability);
-      if (mapped && !capabilities.has(mapped.id)) capabilities.set(mapped.id, { ...mapped, evidence: `Confirmed project capability: ${item.name} — ${capability}`, source: "profile" });
+      if (mapped && !capabilities.has(mapped.id)) {
+        const evidence: CandidateCapabilityEvidence = { ...mapped, evidence: `Confirmed project capability: ${item.name} — ${capability}`, source: "profile" };
+        capabilities.set(mapped.id, evidence);
+        for (const parent of capabilityDefinitions.find((definition) => definition.id === mapped.id)?.parents ?? []) {
+          const parentDefinition = capabilityDefinitions.find((definition) => definition.id === parent);
+          if (parentDefinition && !capabilities.has(parent)) capabilities.set(parent, { ...evidence, id: parent, label: parentDefinition.label });
+        }
+      }
     }
     if (item.kind === "independent" && !capabilities.has("independent_projects")) {
       capabilities.set("independent_projects", { id: "independent_projects", label: "independent software projects", evidence, source: "profile" });
@@ -210,17 +233,7 @@ export function extractProfileEvidence(profile: CandidateProfileSnapshot): Profi
 }
 
 function profileCapability(value: string): Pick<CandidateCapabilityEvidence, "id" | "label"> | null {
-  const text = value.toLowerCase();
-  const map: Array<[CandidateCapabilityEvidence["id"], string, RegExp]> = [
-    ["independent_projects", "independent software projects", /\b(?:independent|personal|side) projects?\b/],
-    ["applied_ai", "applied AI or machine learning", /\b(?:applied ai|machine learning development|llm development|computer vision development)\b/],
-    ["api_development", "API development", /\b(?:api development|building apis?|rest endpoints?)\b/],
-    ["agent_development", "agent development and orchestration", /\b(?:agent development|agent orchestration|multi[ -]?agent systems?|agent workflows?)\b/],
-    ["evaluation", "model or software evaluation", /\b(?:model evaluation|software evaluation|llm evals?|evaluation workflows?)\b/],
-    ["testing", "software testing", /\b(?:software testing|automated tests?|test suites?)\b/],
-    ["deployment", "application deployment", /\b(?:cloud deployment|application deployment|deployed applications?)\b/],
-    ["product_delivery", "product development and delivery", /\b(?:product delivery|product development|shipping products?)\b/],
-  ];
-  const match = map.find(([, , pattern]) => pattern.test(text));
-  return match ? { id: match[0], label: match[1] } : null;
+  const id = capabilityFromProfileLabel(value);
+  const definition = id ? capabilityDefinitions.find((item) => item.id === id) : undefined;
+  return definition ? { id: definition.id, label: definition.label } : null;
 }

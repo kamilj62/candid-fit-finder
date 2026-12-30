@@ -14,6 +14,7 @@ import { HimalayasProvider } from "./providers/himalayas.ts";
 import { normalizeUSAJobsRegion, USAJobsProvider } from "./providers/usajobs.ts";
 import { countryForLocation } from "./providers/geography.ts";
 import { JobProviderError, type JobProvider, type NormalizedJobRecord } from "./providers/types.ts";
+import { providerMetadataForPersistence, resolveCompensation, type CompensationDetails } from "./compensation.ts";
 
 type TitleSearchStatus = "succeeded" | "no_results" | "failed" | "not_searched";
 
@@ -318,6 +319,9 @@ async function assessPastedJob(body: Record<string, unknown>, context: ProviderB
     url, source: "User provided", sourceAttribution: "User-provided job description", postedDate: null,
     category: null, workplace: "unknown", salaryMin: null, salaryMax: null, area: [],
   };
+  const compensationDetails = resolveCompensation({ title: record.title, description, salaryMin: null, salaryMax: null, salaryCurrency: null, salaryPeriod: null });
+  record.compensationDetails = compensationDetails;
+  record.providerMetadata = { compensationDetails };
   const seniority = body.seniority === "entry" || body.seniority === "mid" || body.seniority === "senior"
     ? body.seniority : inferSeniority(resume);
   const profile = normalizeCandidateProfile(await context.readCandidateProfile());
@@ -378,9 +382,12 @@ type SearchRecord = {
   salaryMax: number | null;
   area: string[];
   providerMetadata?: Record<string, unknown>;
+  compensationDetails?: CompensationDetails;
 };
 
 function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord {
+  const compensationDetails = resolveCompensation(job);
+  const providerMetadata = providerMetadataForPersistence(job.provider, job.providerMetadata, compensationDetails);
   return {
     externalId: job.providerJobId,
     title: job.title,
@@ -413,7 +420,8 @@ function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord 
     salaryMin: job.salaryMin,
     salaryMax: job.salaryMax,
     area: job.locationAreas ?? area,
-    ...(job.providerMetadata ? { providerMetadata: job.providerMetadata } : {}),
+    ...(providerMetadata ? { providerMetadata } : {}),
+    compensationDetails,
   };
 }
 
@@ -427,11 +435,41 @@ function persistedJob<T extends { externalId: string; url: string | null; source
 
 function withoutCandidateEvidence<T extends object>(match: T): T {
   const safe = { ...match } as T & Record<string, unknown>;
+  const safeRecord: Record<string, unknown> = safe;
   delete safe.candidateSkillEvidence;
   delete safe.candidateCapabilityEvidence;
   delete safe.qualificationEvidenceAssessments;
   delete safe.candidateEvidenceCompleteness;
+  safeRecord.scoringBreakdown = withoutPrivateEvidence(safeRecord.scoringBreakdown);
+  safeRecord.eligibilityAssessment = withoutPrivateEligibilityEvidence(safeRecord.eligibilityAssessment);
+  const resumeScores = safeRecord.resumeScores;
+  if (Array.isArray(resumeScores)) {
+    safeRecord.resumeScores = resumeScores.map((score) => {
+      if (!isRecord(score)) return score;
+      return {
+        ...score,
+        scoringBreakdown: withoutPrivateEvidence(score.scoringBreakdown),
+        eligibilityAssessment: withoutPrivateEligibilityEvidence(score.eligibilityAssessment),
+      };
+    });
+  }
   return safe;
+}
+
+function withoutPrivateEligibilityEvidence(value: unknown): unknown {
+  if (!isRecord(value) || !Array.isArray(value.checks)) return value;
+  // Eligibility status and requirement explanations remain useful in history;
+  // evidence can contain résumé excerpts, so keep it only in the live response.
+  return { ...value, checks: value.checks.map((check) => isRecord(check) ? { ...check, evidence: [] } : check) };
+}
+
+function withoutPrivateEvidence(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.evidence)) return value;
+  // Numeric evidence counts remain useful to compare versions. Excerpts stay
+  // in the authenticated response only and are not sent to persistence RPCs.
+  // Clone nested objects so sanitizing the RPC payload never mutates the live
+  // response that will also be returned to this same authenticated user.
+  return { ...value, evidence: { ...value.evidence, strongest: [] } };
 }
 
 function providerBudget(context: ProviderBudgetContext) {

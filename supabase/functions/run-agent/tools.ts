@@ -1,4 +1,5 @@
 import type { AgentRequest } from "./types.ts";
+import type { ScoreBreakdown } from "../search-jobs/fit.ts";
 
 export interface AgentJob {
   id: string;
@@ -6,7 +7,15 @@ export interface AgentJob {
   recommendedResumeId?: string;
   resumeSelectionMode?: "manual" | "automatic";
   resumeSelectionReason?: string;
-  resumeScores?: Array<{ resumeId: string; resumeLabel: string; fitScore: number; originalFitScore: number; eligibilityPenalty: number; recommendation: "apply" | "maybe" | "skip" }>;
+  resumeScores?: Array<{
+    resumeId: string;
+    resumeLabel: string;
+    fitScore: number;
+    originalFitScore: number;
+    eligibilityPenalty: number;
+    recommendation: "apply" | "maybe" | "skip";
+    scoringBreakdown?: ScoreBreakdown;
+  }>;
   externalId: string;
   title: string;
   company: string;

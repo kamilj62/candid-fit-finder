@@ -143,6 +143,28 @@ describe("fit facts", () => {
     expect(result.uncertainties).toContain("Required technical skills could not be identified from the listing");
   });
 
+  it("reports every existing score term and cap without changing the score arithmetic", () => {
+    const result = scoreFit({
+      title: "Machine Learning Engineer",
+      description: "Minimum requirements: Python, API development, and machine learning model evaluation.",
+      resume: "Python; evaluated machine learning models using held-out data and reported AUC.",
+      resumeSkills: extractSkills("Python; evaluated machine learning models using held-out data and reported AUC."),
+      targets: ["Machine Learning Engineer"], seniority: "entry", workplace: "remote", nearby: false,
+    });
+    const breakdown = result.scoringBreakdown;
+    const componentSum = Object.values(breakdown.components).reduce((sum, component) => sum + component.points, 0);
+
+    expect(breakdown.rawScore).toBe(componentSum);
+    expect(breakdown.cappedScore).toBe(result.fitScore);
+    expect(breakdown.scoreCap).toMatchObject({ value: 55, applied: true, pointsRemoved: breakdown.rawScore - 55 });
+    expect(breakdown.components.mandatoryCoverage).toMatchObject({ matchedGroups: 3, totalGroups: 4 });
+    expect(breakdown.evidence.strongest).toEqual(expect.arrayContaining([
+      expect.objectContaining({ qualification: "machine learning model evaluation and validation", source: "resume" }),
+    ]));
+    expect(breakdown.finalAdjustedScore).toBe(result.fitScore);
+    expect(breakdown.recommendation).toBe(result.recommendation);
+  });
+
   it("identifies hybrid roles and explicit onsite restrictions separately from remote roles", () => {
     expect(workplaceFor("Software Engineer", "Austin", "Hybrid schedule with remote flexibility.")).toBe("hybrid");
     expect(workplaceFor("Software Engineer", "Austin", "Remote work is not available.")).toBe("onsite");

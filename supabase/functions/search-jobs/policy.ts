@@ -10,6 +10,7 @@ import {
   extractQualifications,
   type Recommendation,
   type QualificationEvidenceAssessment,
+  type ScoreBreakdown,
   type Seniority,
   type Workplace,
 } from "./fit.ts";
@@ -103,6 +104,7 @@ export type RankedSearchListing<T extends SearchPolicyListing = SearchPolicyList
     status: "compatible" | "insufficient" | "candidate_years_unknown" | "entry_preference_conflict" | "ambiguous" | "not_stated";
     requirements: Array<{ years: number; maximumYears: number | null; plus: boolean; section: "required" | "preferred" | "bonus" | "ambiguous"; scope: "professional" | "production" | "academic" | "independent_project" | "general"; evidence: string }>;
   };
+  scoringBreakdown: ScoreBreakdown;
 };
 
 export interface SearchPolicyResult<T extends SearchPolicyListing = SearchPolicyListing> {
@@ -223,6 +225,38 @@ function scoreListing<T extends SearchPolicyListing>(
     : eligibilityAssessment.status === "unknown" ? "maybe"
     : needsReview && scored.recommendation === "apply" ? "maybe"
     : scored.recommendation;
+  const recommendationReasons: string[] = [];
+  if (eligibilityAssessment.status === "incompatible") recommendationReasons.push(`Confirmed mandatory incompatibility: ${eligibilityAssessment.conflicts.join("; ")}`);
+  if (eligibilityAssessment.status === "unknown") {
+    recommendationReasons.push(`Mandatory eligibility is unresolved; the existing ${eligibilityScore.eligibilityPenalty}-point uncertainty penalty applies.`);
+    recommendationReasons.push(...eligibilityAssessment.unresolved.slice(0, 3));
+  }
+  if (insufficient) recommendationReasons.push("Confirmed experience duration is below a mandatory numeric requirement.");
+  if (explicitDescriptionMismatch) recommendationReasons.push("The listing explicitly describes a senior scope that conflicts with the selected experience preference.");
+  if (remoteWorkplaceConflict) recommendationReasons.push("Explicit workplace language conflicts with the provider's remote metadata in a remote-only search.");
+  if (unknownRequired) recommendationReasons.push("The résumé does not establish the duration of a mandatory professional or production experience requirement.");
+  if (hasAmbiguous) recommendationReasons.push("The description does not establish whether its experience duration is mandatory.");
+  if (hasUnmappedLevel) recommendationReasons.push("The employer-specific level has no reliable universal seniority mapping.");
+  if (descriptionSeniority && !explicitDescriptionMismatch && hasUnmappedLevel) recommendationReasons.push("Description seniority was used as context, but the numeric title level was not mapped.");
+  if (listing.descriptionIncomplete) recommendationReasons.push("The provider description is incomplete, so unshown requirements cannot be assumed satisfied.");
+  if (scored.uncertainties.some((item) => item.includes("exceeds the bounded capability review limit"))) recommendationReasons.push("The bounded technical evidence scan did not inspect the complete résumé text.");
+  if (scored.uncertainties.some((item) => item.includes("could not be classified reliably"))) recommendationReasons.push("Some mandatory technical capability language could not be classified reliably.");
+  if (scored.gaps.length) recommendationReasons.push("A confirmed qualification or workplace conflict is listed in the detailed gaps.");
+  if (recommendation === "apply") recommendationReasons.push("The eligibility-adjusted score meets the existing Apply threshold and no mandatory blocker was identified.");
+  else if (recommendation === "skip" && !recommendationReasons.length) recommendationReasons.push("The adjusted score is below the existing minimum for primary recommendations.");
+  else if (recommendation === "maybe" && eligibilityAssessment.status !== "unknown" && !recommendationReasons.length) {
+    recommendationReasons.push(eligibilityScore.fitScore < 74
+      ? `The eligibility-adjusted score (${eligibilityScore.fitScore}) is below the existing Apply threshold (74).`
+      : "A qualification or evidence condition requires manual review.");
+  }
+  const scoringBreakdown = {
+    ...scored.scoringBreakdown,
+    eligibilityPenalty: eligibilityScore.eligibilityPenalty,
+    eligibilityPenalties: eligibilityScore.eligibilityPenalties,
+    finalAdjustedScore: eligibilityScore.fitScore,
+    recommendation,
+    recommendationReasons,
+  };
   const gaps = [...scored.gaps];
   const uncertainties = [...scored.uncertainties];
   const reasons = [...scored.reasons];
@@ -278,6 +312,7 @@ function scoreListing<T extends SearchPolicyListing>(
     ...listing,
     ...scored,
     ...eligibilityScore,
+    scoringBreakdown,
     recommendation,
     reasons,
     gaps,

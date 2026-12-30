@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import JobCard, { type Job } from "@/components/JobCard";
 import type { Tables } from "@/integrations/supabase/types";
+import type { CompensationPreference } from "@/lib/compensation";
 
 interface JobResultsListProps {
   jobs: Job[];
@@ -10,6 +11,7 @@ interface JobResultsListProps {
   actions?: (job: Job) => ReactNode;
   resumeOptions?: Tables<"resumes">[];
   onResumeSelection?: (job: Job, resumeId: string | null) => Promise<void>;
+  compensationPreference?: CompensationPreference | null;
 }
 
 const Section = ({
@@ -21,6 +23,7 @@ const Section = ({
   actions,
   resumeOptions,
   onResumeSelection,
+  compensationPreference,
   startRank,
 }: {
   title: string;
@@ -31,6 +34,7 @@ const Section = ({
   actions?: (job: Job) => ReactNode;
   resumeOptions?: Tables<"resumes">[];
   onResumeSelection?: (job: Job, resumeId: string | null) => Promise<void>;
+  compensationPreference?: CompensationPreference | null;
   startRank: number;
 }) => {
   if (jobs.length === 0) return null;
@@ -53,6 +57,7 @@ const Section = ({
             actions={actions?.(job)}
             resumeOptions={resumeOptions}
             onResumeSelection={onResumeSelection}
+            compensationPreference={compensationPreference}
           />
         ))}
       </div>
@@ -60,7 +65,7 @@ const Section = ({
   );
 };
 
-const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actions, resumeOptions, onResumeSelection }: JobResultsListProps) => {
+const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actions, resumeOptions, onResumeSelection, compensationPreference }: JobResultsListProps) => {
   const primaryJobs = jobs.filter((job) => job.recommendation !== "skip");
   const separatedNotRecommended = [...notRecommendedJobs, ...jobs.filter((job) => job.recommendation === "skip")];
   const avgScore =
@@ -98,6 +103,7 @@ const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actio
         actions={actions}
         resumeOptions={resumeOptions}
         onResumeSelection={onResumeSelection}
+        compensationPreference={compensationPreference}
         startRank={1}
       />
 
@@ -110,12 +116,13 @@ const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actio
         actions={actions}
         resumeOptions={resumeOptions}
         onResumeSelection={onResumeSelection}
+        compensationPreference={compensationPreference}
         startRank={applyJobs.length + 1}
       />
 
       {separatedNotRecommended.length > 0 && <details className="rounded-xl border border-border bg-white px-4 py-3">
         <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-foreground">
-          Not recommended · {separatedNotRecommended.length}
+          Skip recommendations · {separatedNotRecommended.length}
         </summary>
         <p className="pb-3 text-sm text-muted-foreground">These listings did not meet the existing fit threshold or contain a confirmed incompatibility. They are kept separate from primary recommendations.</p>
         <div className="space-y-3">
@@ -127,6 +134,7 @@ const JobResultsList = ({ jobs, notRecommendedJobs = [], resume, resumeId, actio
             resumeId={resumeId}
             resumeOptions={resumeOptions}
             onResumeSelection={onResumeSelection}
+            compensationPreference={compensationPreference}
           />)}
         </div>
       </details>}

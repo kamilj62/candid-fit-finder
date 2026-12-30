@@ -1,4 +1,5 @@
 import type { Job } from "@/components/JobCard";
+import { readCompensationDetails } from "@/lib/compensation";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -34,7 +35,9 @@ function isEligibilityAssessment(value: unknown): boolean {
     isStringArray(value.conflicts) && isStringArray(value.unresolved) && Array.isArray(value.checks) && value.checks.every((check: unknown) =>
       isRecord(check) && typeof check.kind === "string" && ["eligible", "incompatible", "unknown", "not_required"].includes(String(check.status)) &&
       typeof check.requirement === "string" && isStringArray(check.evidence) &&
-      (check.alternatives === undefined || isStringArray(check.alternatives)));
+      (check.alternatives === undefined || isStringArray(check.alternatives)) &&
+      (check.reasonCode === undefined || typeof check.reasonCode === "string") &&
+      (check.explanation === undefined || typeof check.explanation === "string"));
 }
 
 function nonnegativeInteger(value: unknown): value is number {
@@ -92,6 +95,7 @@ function isJob(value: unknown): value is Job {
     (candidateEvidenceCompleteness === undefined || isCandidateEvidenceCompleteness(candidateEvidenceCompleteness)) &&
     (workplaceAssessment === undefined || isWorkplaceAssessment(workplaceAssessment)) &&
     (eligibilityAssessment === undefined || isEligibilityAssessment(eligibilityAssessment)) &&
+    (value.compensationDetails === undefined || readCompensationDetails(value.compensationDetails) !== undefined) &&
     [title, company, location].every((field) => typeof field === "string") &&
     [description, source].every((field) => field === undefined || typeof field === "string") &&
     (url === undefined || url === null || typeof url === "string") &&

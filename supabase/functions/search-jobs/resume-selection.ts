@@ -1,4 +1,5 @@
 import { extractSkills } from "./fit.ts";
+import type { ScoreBreakdown } from "./fit.ts";
 import { applySearchRankingPolicy, fairWithinScoreBands, type RankedSearchListing, type SearchPolicyInput, type SearchPolicyListing } from "./policy.ts";
 
 export type ResumeCandidate = {
@@ -23,6 +24,7 @@ export type ResumeScoreSummary = {
   reasons: string[];
   gaps: string[];
   uncertainties: string[];
+  scoringBreakdown: ScoreBreakdown;
 };
 export type AutoRankedListing<T extends SearchPolicyListing> = RankedSearchListing<T> & {
   resumeId: string;
@@ -66,6 +68,28 @@ export function applyAutomaticResumeRanking<T extends SearchPolicyListing & { so
   const compare = (left: ResumeScoreSummary, right: ResumeScoreSummary) => {
     const order = { apply: 0, maybe: 1, skip: 2 };
     return order[left.recommendation] - order[right.recommendation] || right.fitScore - left.fitScore ||
+      compareCoverage(
+        left.scoringBreakdown.evidence.matchedRequiredSkills,
+        left.scoringBreakdown.evidence.totalRequiredSkills,
+        right.scoringBreakdown.evidence.matchedRequiredSkills,
+        right.scoringBreakdown.evidence.totalRequiredSkills,
+      ) || compareCoverage(
+        left.scoringBreakdown.evidence.matchedRequiredCapabilities,
+        left.scoringBreakdown.evidence.totalRequiredCapabilities,
+        right.scoringBreakdown.evidence.matchedRequiredCapabilities,
+        right.scoringBreakdown.evidence.totalRequiredCapabilities,
+      ) ||
+      (right.scoringBreakdown.evidence.resumeSupportedRequiredSkills + right.scoringBreakdown.evidence.resumeSupportedRequiredCapabilities) -
+        (left.scoringBreakdown.evidence.resumeSupportedRequiredSkills + left.scoringBreakdown.evidence.resumeSupportedRequiredCapabilities) ||
+      right.scoringBreakdown.evidence.exactRequiredCapabilityEvidence - left.scoringBreakdown.evidence.exactRequiredCapabilityEvidence ||
+      right.scoringBreakdown.rawScore - left.scoringBreakdown.rawScore ||
+      compareCoverage(
+        left.scoringBreakdown.components.preferredQualifications.matchedGroups,
+        left.scoringBreakdown.components.preferredQualifications.totalGroups,
+        right.scoringBreakdown.components.preferredQualifications.matchedGroups,
+        right.scoringBreakdown.components.preferredQualifications.totalGroups,
+      ) ||
+      right.scoringBreakdown.components.titleRelevance.points - left.scoringBreakdown.components.titleRelevance.points ||
       Number(right.isDefault) - Number(left.isDefault) ||
       boundedResumes.find((item) => item.id === right.resumeId)!.version - boundedResumes.find((item) => item.id === left.resumeId)!.version ||
       left.resumeId.localeCompare(right.resumeId);
@@ -81,6 +105,7 @@ export function applyAutomaticResumeRanking<T extends SearchPolicyListing & { so
         eligibilityPenalty: score.eligibilityPenalty, eligibilityPenalties: score.eligibilityPenalties,
         recommendation: score.recommendation, eligibilityAssessment: score.eligibilityAssessment,
         reasons: score.reasons.slice(0, 20), gaps: score.gaps.slice(0, 20), uncertainties: score.uncertainties.slice(0, 20),
+        scoringBreakdown: score.scoringBreakdown,
       } satisfies ResumeScoreSummary }];
     });
     if (!rows.length) continue;
@@ -98,9 +123,7 @@ export function applyAutomaticResumeRanking<T extends SearchPolicyListing & { so
       recommendedResumeId: selected.resume.id,
       resumeSelectionMode: "automatic",
       resumeScores,
-      resumeSelectionReason: selected.resume.isDefault && ordered[0].resume.id === selected.resume.id
-        ? "Selected using the same eligibility-adjusted policy; the default résumé resolved a tie."
-        : "Selected using the strongest eligibility-adjusted fit among your active résumés.",
+      resumeSelectionReason: resumeSelectionExplanation(selected.summary, ordered[1]?.summary, selected.resume.isDefault),
     });
   }
   const ranked = fairWithinScoreBands([...selectedByKey.values()]);
@@ -116,6 +139,57 @@ export function applyAutomaticResumeRanking<T extends SearchPolicyListing & { so
     notRecommendedCount: notRecommended.length,
     excludedSeniorityCount: firstPolicy?.excludedSeniorityCount ?? 0,
   };
+}
+
+function compareCoverage(leftMatched: number, leftTotal: number, rightMatched: number, rightTotal: number): number {
+  const left = leftTotal ? leftMatched / leftTotal : 1;
+  const right = rightTotal ? rightMatched / rightTotal : 1;
+  return right - left;
+}
+
+function resumeSelectionExplanation(selected: ResumeScoreSummary, runnerUp: ResumeScoreSummary | undefined, isDefault: boolean): string {
+  if (!runnerUp) return "Only one active résumé version was available for comparison.";
+  if (selected.resumeId === runnerUp.resumeId || isDefault && compareBeforeDefault(selected, runnerUp) === 0) {
+    return "The résumé versions tied on the available job evidence, so the default résumé was used as the final fallback.";
+  }
+  if (selected.fitScore === runnerUp.fitScore) {
+    if (selected.scoringBreakdown.evidence.matchedRequiredSkills !== runnerUp.scoringBreakdown.evidence.matchedRequiredSkills ||
+      selected.scoringBreakdown.evidence.matchedRequiredCapabilities !== runnerUp.scoringBreakdown.evidence.matchedRequiredCapabilities) {
+      const capApplied = selected.scoringBreakdown.scoreCap.applied || runnerUp.scoringBreakdown.scoreCap.applied;
+      return `The adjusted scores tied${capApplied ? " after a score cap" : ""}; this version showed stronger coverage of identified required qualifications.`;
+    }
+    const selectedEvidence = selected.scoringBreakdown.evidence.resumeSupportedRequiredSkills + selected.scoringBreakdown.evidence.resumeSupportedRequiredCapabilities;
+    const runnerEvidence = runnerUp.scoringBreakdown.evidence.resumeSupportedRequiredSkills + runnerUp.scoringBreakdown.evidence.resumeSupportedRequiredCapabilities;
+    if (selectedEvidence !== runnerEvidence) return "The adjusted scores tied; this version has more résumé-supported evidence for mandatory qualifications.";
+    if (selected.scoringBreakdown.evidence.exactRequiredCapabilityEvidence !== runnerUp.scoringBreakdown.evidence.exactRequiredCapabilityEvidence) {
+      return "The adjusted scores tied; this version had more direct evidence for the required engineering capabilities.";
+    }
+    if (selected.scoringBreakdown.rawScore !== runnerUp.scoringBreakdown.rawScore) {
+      const capApplied = selected.scoringBreakdown.scoreCap.applied || runnerUp.scoringBreakdown.scoreCap.applied;
+      return capApplied
+        ? "The adjusted scores tied after a cap; this version had higher matching points before the cap."
+        : "The displayed scores tied after rounding; this version had higher raw matching points.";
+    }
+  }
+  return "Selected using eligibility, adjusted score, required-evidence coverage, and evidence specificity.";
+}
+
+function compareBeforeDefault(left: ResumeScoreSummary, right: ResumeScoreSummary): number {
+  const order = { apply: 0, maybe: 1, skip: 2 };
+  return order[left.recommendation] - order[right.recommendation] || right.fitScore - left.fitScore ||
+    compareCoverage(left.scoringBreakdown.evidence.matchedRequiredSkills, left.scoringBreakdown.evidence.totalRequiredSkills,
+      right.scoringBreakdown.evidence.matchedRequiredSkills, right.scoringBreakdown.evidence.totalRequiredSkills) ||
+    compareCoverage(left.scoringBreakdown.evidence.matchedRequiredCapabilities, left.scoringBreakdown.evidence.totalRequiredCapabilities,
+      right.scoringBreakdown.evidence.matchedRequiredCapabilities, right.scoringBreakdown.evidence.totalRequiredCapabilities) ||
+    (right.scoringBreakdown.evidence.resumeSupportedRequiredSkills + right.scoringBreakdown.evidence.resumeSupportedRequiredCapabilities) -
+      (left.scoringBreakdown.evidence.resumeSupportedRequiredSkills + left.scoringBreakdown.evidence.resumeSupportedRequiredCapabilities) ||
+    right.scoringBreakdown.evidence.exactRequiredCapabilityEvidence - left.scoringBreakdown.evidence.exactRequiredCapabilityEvidence ||
+    right.scoringBreakdown.rawScore - left.scoringBreakdown.rawScore ||
+    compareCoverage(left.scoringBreakdown.components.preferredQualifications.matchedGroups,
+      left.scoringBreakdown.components.preferredQualifications.totalGroups,
+      right.scoringBreakdown.components.preferredQualifications.matchedGroups,
+      right.scoringBreakdown.components.preferredQualifications.totalGroups) ||
+    right.scoringBreakdown.components.titleRelevance.points - left.scoringBreakdown.components.titleRelevance.points;
 }
 
 function listingKey(listing: SearchPolicyListing & { source?: string }): string {

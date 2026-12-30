@@ -58,6 +58,12 @@ describe("Jobicy public provider adapter", () => {
     expect(result?.description).toContain("Required: Python and machine learning.");
   });
 
+  it("preserves explicit salary currency and period without assuming missing values", () => {
+    expect(normalizeJobicyListing({ ...fixture, salaryCurrency: "CAD", salaryPeriod: "hourly" }))
+      .toMatchObject({ salaryCurrency: "CAD", salaryPeriod: "hourly" });
+    expect(normalizeJobicyListing(fixture)?.salaryCurrency).toBeNull();
+  });
+
   it("rejects ambiguous or non-US eligibility and unsafe application links", () => {
     expect(normalizeJobicyListing({ ...fixture, jobGeo: "Europe" })).toMatchObject({ geographicEligibilityStatus: "unknown" });
     expect(normalizeJobicyListing({ ...fixture, jobGeo: "" })).toMatchObject({ geographicEligibilityStatus: "unknown" });

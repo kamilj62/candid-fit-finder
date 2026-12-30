@@ -1,0 +1,1248 @@
+{
+  "version": 1,
+  "description": "Frozen synthetic contextual capability benchmark. Expected labels were assigned from the explicit activity evidence and listing sections before production capability implementation. Development and holdout are disjoint capability families; each family includes two action-supported examples and two mention/use-only controls.",
+  "developmentCases": 92,
+  "holdoutCases": 32,
+  "cases": [
+    {
+      "id": "development-classical_ml_development-1",
+      "split": "development",
+      "capability": "classical_ml_development",
+      "requirement": "classical machine-learning model development",
+      "candidateText": "Independent implementation: trained and validated a gradient-boosted classifier.",
+      "jobText": "Minimum qualifications:\nDemonstrated classical machine-learning model development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-classical_ml_development-2",
+      "split": "development",
+      "capability": "classical_ml_development",
+      "requirement": "classical machine-learning model development",
+      "candidateText": "Project work: trained and validated a gradient-boosted classifier.",
+      "jobText": "Preferred qualifications:\nExperience with classical machine-learning model development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-classical_ml_development-3",
+      "split": "development",
+      "capability": "classical_ml_development",
+      "requirement": "classical machine-learning model development",
+      "candidateText": "Skills/topics: XGBoost and scikit-learn.",
+      "jobText": "Responsibilities:\nYou will encounter XGBoost and scikit-learn while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-classical_ml_development-4",
+      "split": "development",
+      "capability": "classical_ml_development",
+      "requirement": "classical machine-learning model development",
+      "candidateText": "Coursework introduced XGBoost and scikit-learn; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses XGBoost and scikit-learn.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-model_training-1",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "training or fine-tuning machine-learning models",
+      "candidateText": "Independent implementation: trained a classifier on labeled examples and tuned parameters.",
+      "jobText": "Minimum qualifications:\nDemonstrated training or fine-tuning machine-learning models is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-model_training-2",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "training or fine-tuning machine-learning models",
+      "candidateText": "Project work: trained a classifier on labeled examples and tuned parameters.",
+      "jobText": "Preferred qualifications:\nExperience with training or fine-tuning machine-learning models is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-model_training-3",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "training or fine-tuning machine-learning models",
+      "candidateText": "Skills/topics: pretrained model APIs.",
+      "jobText": "Responsibilities:\nYou will encounter pretrained model APIs while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-model_training-4",
+      "split": "development",
+      "capability": "model_training",
+      "requirement": "training or fine-tuning machine-learning models",
+      "candidateText": "Coursework introduced pretrained model APIs; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses pretrained model APIs.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-model_evaluation-1",
+      "split": "development",
+      "capability": "model_evaluation",
+      "requirement": "model evaluation and validation",
+      "candidateText": "Independent implementation: benchmarked candidate models on held-out data with precision and recall.",
+      "jobText": "Minimum qualifications:\nDemonstrated model evaluation and validation is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-model_evaluation-2",
+      "split": "development",
+      "capability": "model_evaluation",
+      "requirement": "model evaluation and validation",
+      "candidateText": "Project work: benchmarked candidate models on held-out data with precision and recall.",
+      "jobText": "Preferred qualifications:\nExperience with model evaluation and validation is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-model_evaluation-3",
+      "split": "development",
+      "capability": "model_evaluation",
+      "requirement": "model evaluation and validation",
+      "candidateText": "Skills/topics: model metrics.",
+      "jobText": "Responsibilities:\nYou will encounter model metrics while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-model_evaluation-4",
+      "split": "development",
+      "capability": "model_evaluation",
+      "requirement": "model evaluation and validation",
+      "candidateText": "Coursework introduced model metrics; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses model metrics.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-feature_engineering-1",
+      "split": "development",
+      "capability": "feature_engineering",
+      "requirement": "feature engineering for machine learning",
+      "candidateText": "Independent implementation: created and validated model features from event data.",
+      "jobText": "Minimum qualifications:\nDemonstrated feature engineering for machine learning is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-feature_engineering-2",
+      "split": "development",
+      "capability": "feature_engineering",
+      "requirement": "feature engineering for machine learning",
+      "candidateText": "Project work: created and validated model features from event data.",
+      "jobText": "Preferred qualifications:\nExperience with feature engineering for machine learning is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-feature_engineering-3",
+      "split": "development",
+      "capability": "feature_engineering",
+      "requirement": "feature engineering for machine learning",
+      "candidateText": "Skills/topics: feature engineering.",
+      "jobText": "Responsibilities:\nYou will encounter feature engineering while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-feature_engineering-4",
+      "split": "development",
+      "capability": "feature_engineering",
+      "requirement": "feature engineering for machine learning",
+      "candidateText": "Coursework introduced feature engineering; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses feature engineering.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-statistical_analysis-1",
+      "split": "development",
+      "capability": "statistical_analysis",
+      "requirement": "statistical and numerical analysis",
+      "candidateText": "Independent implementation: applied regression and statistical tests to measurements.",
+      "jobText": "Minimum qualifications:\nDemonstrated statistical and numerical analysis is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-statistical_analysis-2",
+      "split": "development",
+      "capability": "statistical_analysis",
+      "requirement": "statistical and numerical analysis",
+      "candidateText": "Project work: applied regression and statistical tests to measurements.",
+      "jobText": "Preferred qualifications:\nExperience with statistical and numerical analysis is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-statistical_analysis-3",
+      "split": "development",
+      "capability": "statistical_analysis",
+      "requirement": "statistical and numerical analysis",
+      "candidateText": "Skills/topics: statistics.",
+      "jobText": "Responsibilities:\nYou will encounter statistics while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-statistical_analysis-4",
+      "split": "development",
+      "capability": "statistical_analysis",
+      "requirement": "statistical and numerical analysis",
+      "candidateText": "Coursework introduced statistics; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses statistics.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-deep_learning_development-1",
+      "split": "development",
+      "capability": "deep_learning_development",
+      "requirement": "deep-learning model development",
+      "candidateText": "Independent implementation: built and trained a convolutional neural network.",
+      "jobText": "Minimum qualifications:\nDemonstrated deep-learning model development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-deep_learning_development-2",
+      "split": "development",
+      "capability": "deep_learning_development",
+      "requirement": "deep-learning model development",
+      "candidateText": "Project work: built and trained a convolutional neural network.",
+      "jobText": "Preferred qualifications:\nExperience with deep-learning model development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-deep_learning_development-3",
+      "split": "development",
+      "capability": "deep_learning_development",
+      "requirement": "deep-learning model development",
+      "candidateText": "Skills/topics: PyTorch and neural networks.",
+      "jobText": "Responsibilities:\nYou will encounter PyTorch and neural networks while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-deep_learning_development-4",
+      "split": "development",
+      "capability": "deep_learning_development",
+      "requirement": "deep-learning model development",
+      "candidateText": "Coursework introduced PyTorch and neural networks; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses PyTorch and neural networks.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-computer_vision-1",
+      "split": "development",
+      "capability": "computer_vision",
+      "requirement": "computer-vision development",
+      "candidateText": "Independent implementation: implemented image preprocessing and object detection.",
+      "jobText": "Minimum qualifications:\nDemonstrated computer-vision development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-computer_vision-2",
+      "split": "development",
+      "capability": "computer_vision",
+      "requirement": "computer-vision development",
+      "candidateText": "Project work: implemented image preprocessing and object detection.",
+      "jobText": "Preferred qualifications:\nExperience with computer-vision development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-computer_vision-3",
+      "split": "development",
+      "capability": "computer_vision",
+      "requirement": "computer-vision development",
+      "candidateText": "Skills/topics: OpenCV.",
+      "jobText": "Responsibilities:\nYou will encounter OpenCV while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-computer_vision-4",
+      "split": "development",
+      "capability": "computer_vision",
+      "requirement": "computer-vision development",
+      "candidateText": "Coursework introduced OpenCV; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses OpenCV.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-nlp-1",
+      "split": "development",
+      "capability": "nlp",
+      "requirement": "natural-language processing development",
+      "candidateText": "Independent implementation: implemented tokenization and entity extraction for text.",
+      "jobText": "Minimum qualifications:\nDemonstrated natural-language processing development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-nlp-2",
+      "split": "development",
+      "capability": "nlp",
+      "requirement": "natural-language processing development",
+      "candidateText": "Project work: implemented tokenization and entity extraction for text.",
+      "jobText": "Preferred qualifications:\nExperience with natural-language processing development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-nlp-3",
+      "split": "development",
+      "capability": "nlp",
+      "requirement": "natural-language processing development",
+      "candidateText": "Skills/topics: NLP.",
+      "jobText": "Responsibilities:\nYou will encounter NLP while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-nlp-4",
+      "split": "development",
+      "capability": "nlp",
+      "requirement": "natural-language processing development",
+      "candidateText": "Coursework introduced NLP; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses NLP.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-llm_integration-1",
+      "split": "development",
+      "capability": "llm_integration",
+      "requirement": "LLM application integration",
+      "candidateText": "Independent implementation: integrated an LLM API into an application and validated responses.",
+      "jobText": "Minimum qualifications:\nDemonstrated LLM application integration is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-llm_integration-2",
+      "split": "development",
+      "capability": "llm_integration",
+      "requirement": "LLM application integration",
+      "candidateText": "Project work: integrated an LLM API into an application and validated responses.",
+      "jobText": "Preferred qualifications:\nExperience with LLM application integration is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-llm_integration-3",
+      "split": "development",
+      "capability": "llm_integration",
+      "requirement": "LLM application integration",
+      "candidateText": "Skills/topics: OpenAI API.",
+      "jobText": "Responsibilities:\nYou will encounter OpenAI API while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-llm_integration-4",
+      "split": "development",
+      "capability": "llm_integration",
+      "requirement": "LLM application integration",
+      "candidateText": "Coursework introduced OpenAI API; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses OpenAI API.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-prompt_engineering-1",
+      "split": "development",
+      "capability": "prompt_engineering",
+      "requirement": "prompt engineering",
+      "candidateText": "Independent implementation: designed prompt templates and measured output quality.",
+      "jobText": "Minimum qualifications:\nDemonstrated prompt engineering is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-prompt_engineering-2",
+      "split": "development",
+      "capability": "prompt_engineering",
+      "requirement": "prompt engineering",
+      "candidateText": "Project work: designed prompt templates and measured output quality.",
+      "jobText": "Preferred qualifications:\nExperience with prompt engineering is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-prompt_engineering-3",
+      "split": "development",
+      "capability": "prompt_engineering",
+      "requirement": "prompt engineering",
+      "candidateText": "Skills/topics: prompt engineering.",
+      "jobText": "Responsibilities:\nYou will encounter prompt engineering while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-prompt_engineering-4",
+      "split": "development",
+      "capability": "prompt_engineering",
+      "requirement": "prompt engineering",
+      "candidateText": "Coursework introduced prompt engineering; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses prompt engineering.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-rag-1",
+      "split": "development",
+      "capability": "rag",
+      "requirement": "retrieval-augmented generation",
+      "candidateText": "Independent implementation: connected document retrieval results to grounded generated answers.",
+      "jobText": "Minimum qualifications:\nDemonstrated retrieval-augmented generation is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-rag-2",
+      "split": "development",
+      "capability": "rag",
+      "requirement": "retrieval-augmented generation",
+      "candidateText": "Project work: connected document retrieval results to grounded generated answers.",
+      "jobText": "Preferred qualifications:\nExperience with retrieval-augmented generation is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-rag-3",
+      "split": "development",
+      "capability": "rag",
+      "requirement": "retrieval-augmented generation",
+      "candidateText": "Skills/topics: FAISS and LangChain.",
+      "jobText": "Responsibilities:\nYou will encounter FAISS and LangChain while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-rag-4",
+      "split": "development",
+      "capability": "rag",
+      "requirement": "retrieval-augmented generation",
+      "candidateText": "Coursework introduced FAISS and LangChain; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses FAISS and LangChain.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-embeddings_vector_search-1",
+      "split": "development",
+      "capability": "embeddings_vector_search",
+      "requirement": "embedding generation and vector search",
+      "candidateText": "Independent implementation: generated text embeddings and queried a vector index.",
+      "jobText": "Minimum qualifications:\nDemonstrated embedding generation and vector search is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-embeddings_vector_search-2",
+      "split": "development",
+      "capability": "embeddings_vector_search",
+      "requirement": "embedding generation and vector search",
+      "candidateText": "Project work: generated text embeddings and queried a vector index.",
+      "jobText": "Preferred qualifications:\nExperience with embedding generation and vector search is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-embeddings_vector_search-3",
+      "split": "development",
+      "capability": "embeddings_vector_search",
+      "requirement": "embedding generation and vector search",
+      "candidateText": "Skills/topics: FAISS and embeddings.",
+      "jobText": "Responsibilities:\nYou will encounter FAISS and embeddings while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-embeddings_vector_search-4",
+      "split": "development",
+      "capability": "embeddings_vector_search",
+      "requirement": "embedding generation and vector search",
+      "candidateText": "Coursework introduced FAISS and embeddings; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses FAISS and embeddings.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-agent_development-1",
+      "split": "development",
+      "capability": "agent_development",
+      "requirement": "AI agent development",
+      "candidateText": "Independent implementation: implemented an agent that selects tools and executes a bounded workflow.",
+      "jobText": "Minimum qualifications:\nDemonstrated AI agent development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-agent_development-2",
+      "split": "development",
+      "capability": "agent_development",
+      "requirement": "AI agent development",
+      "candidateText": "Project work: implemented an agent that selects tools and executes a bounded workflow.",
+      "jobText": "Preferred qualifications:\nExperience with AI agent development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-agent_development-3",
+      "split": "development",
+      "capability": "agent_development",
+      "requirement": "AI agent development",
+      "candidateText": "Skills/topics: Codex and coding assistants.",
+      "jobText": "Responsibilities:\nYou will encounter Codex and coding assistants while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-agent_development-4",
+      "split": "development",
+      "capability": "agent_development",
+      "requirement": "AI agent development",
+      "candidateText": "Coursework introduced Codex and coding assistants; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Codex and coding assistants.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-multi_agent_orchestration-1",
+      "split": "development",
+      "capability": "multi_agent_orchestration",
+      "requirement": "multi-agent orchestration",
+      "candidateText": "Independent implementation: coordinated handoffs among multiple specialized agents.",
+      "jobText": "Minimum qualifications:\nDemonstrated multi-agent orchestration is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-multi_agent_orchestration-2",
+      "split": "development",
+      "capability": "multi_agent_orchestration",
+      "requirement": "multi-agent orchestration",
+      "candidateText": "Project work: coordinated handoffs among multiple specialized agents.",
+      "jobText": "Preferred qualifications:\nExperience with multi-agent orchestration is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-multi_agent_orchestration-3",
+      "split": "development",
+      "capability": "multi_agent_orchestration",
+      "requirement": "multi-agent orchestration",
+      "candidateText": "Skills/topics: agent frameworks.",
+      "jobText": "Responsibilities:\nYou will encounter agent frameworks while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-multi_agent_orchestration-4",
+      "split": "development",
+      "capability": "multi_agent_orchestration",
+      "requirement": "multi-agent orchestration",
+      "candidateText": "Coursework introduced agent frameworks; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses agent frameworks.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-agent_evaluation-1",
+      "split": "development",
+      "capability": "agent_evaluation",
+      "requirement": "AI agent evaluation",
+      "candidateText": "Independent implementation: created repeatable agent task tests and measured failures.",
+      "jobText": "Minimum qualifications:\nDemonstrated AI agent evaluation is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-agent_evaluation-2",
+      "split": "development",
+      "capability": "agent_evaluation",
+      "requirement": "AI agent evaluation",
+      "candidateText": "Project work: created repeatable agent task tests and measured failures.",
+      "jobText": "Preferred qualifications:\nExperience with AI agent evaluation is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-agent_evaluation-3",
+      "split": "development",
+      "capability": "agent_evaluation",
+      "requirement": "AI agent evaluation",
+      "candidateText": "Skills/topics: AI agent evaluation.",
+      "jobText": "Responsibilities:\nYou will encounter AI agent evaluation while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-agent_evaluation-4",
+      "split": "development",
+      "capability": "agent_evaluation",
+      "requirement": "AI agent evaluation",
+      "candidateText": "Coursework introduced AI agent evaluation; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses AI agent evaluation.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-model_inference_serving-1",
+      "split": "development",
+      "capability": "model_inference_serving",
+      "requirement": "model inference and serving",
+      "candidateText": "Independent implementation: packaged a trained model behind an inference endpoint.",
+      "jobText": "Minimum qualifications:\nDemonstrated model inference and serving is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-model_inference_serving-2",
+      "split": "development",
+      "capability": "model_inference_serving",
+      "requirement": "model inference and serving",
+      "candidateText": "Project work: packaged a trained model behind an inference endpoint.",
+      "jobText": "Preferred qualifications:\nExperience with model inference and serving is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-model_inference_serving-3",
+      "split": "development",
+      "capability": "model_inference_serving",
+      "requirement": "model inference and serving",
+      "candidateText": "Skills/topics: model serving.",
+      "jobText": "Responsibilities:\nYou will encounter model serving while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-model_inference_serving-4",
+      "split": "development",
+      "capability": "model_inference_serving",
+      "requirement": "model inference and serving",
+      "candidateText": "Coursework introduced model serving; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses model serving.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-mlops-1",
+      "split": "development",
+      "capability": "mlops",
+      "requirement": "MLOps and model lifecycle management",
+      "candidateText": "Independent implementation: automated model release, monitoring, and retraining checks.",
+      "jobText": "Minimum qualifications:\nDemonstrated MLOps and model lifecycle management is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-mlops-2",
+      "split": "development",
+      "capability": "mlops",
+      "requirement": "MLOps and model lifecycle management",
+      "candidateText": "Project work: automated model release, monitoring, and retraining checks.",
+      "jobText": "Preferred qualifications:\nExperience with MLOps and model lifecycle management is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-mlops-3",
+      "split": "development",
+      "capability": "mlops",
+      "requirement": "MLOps and model lifecycle management",
+      "candidateText": "Skills/topics: MLflow and Docker.",
+      "jobText": "Responsibilities:\nYou will encounter MLflow and Docker while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-mlops-4",
+      "split": "development",
+      "capability": "mlops",
+      "requirement": "MLOps and model lifecycle management",
+      "candidateText": "Coursework introduced MLflow and Docker; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses MLflow and Docker.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-frontend_application_development-1",
+      "split": "development",
+      "capability": "frontend_application_development",
+      "requirement": "frontend application development",
+      "candidateText": "Independent implementation: built responsive screens and connected forms to backend APIs.",
+      "jobText": "Minimum qualifications:\nDemonstrated frontend application development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-frontend_application_development-2",
+      "split": "development",
+      "capability": "frontend_application_development",
+      "requirement": "frontend application development",
+      "candidateText": "Project work: built responsive screens and connected forms to backend APIs.",
+      "jobText": "Preferred qualifications:\nExperience with frontend application development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-frontend_application_development-3",
+      "split": "development",
+      "capability": "frontend_application_development",
+      "requirement": "frontend application development",
+      "candidateText": "Skills/topics: React and CSS.",
+      "jobText": "Responsibilities:\nYou will encounter React and CSS while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-frontend_application_development-4",
+      "split": "development",
+      "capability": "frontend_application_development",
+      "requirement": "frontend application development",
+      "candidateText": "Coursework introduced React and CSS; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses React and CSS.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-backend_application_development-1",
+      "split": "development",
+      "capability": "backend_application_development",
+      "requirement": "backend application development",
+      "candidateText": "Independent implementation: implemented server-side logic and request validation.",
+      "jobText": "Minimum qualifications:\nDemonstrated backend application development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-backend_application_development-2",
+      "split": "development",
+      "capability": "backend_application_development",
+      "requirement": "backend application development",
+      "candidateText": "Project work: implemented server-side logic and request validation.",
+      "jobText": "Preferred qualifications:\nExperience with backend application development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-backend_application_development-3",
+      "split": "development",
+      "capability": "backend_application_development",
+      "requirement": "backend application development",
+      "candidateText": "Skills/topics: Node.js and FastAPI.",
+      "jobText": "Responsibilities:\nYou will encounter Node.js and FastAPI while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-backend_application_development-4",
+      "split": "development",
+      "capability": "backend_application_development",
+      "requirement": "backend application development",
+      "candidateText": "Coursework introduced Node.js and FastAPI; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Node.js and FastAPI.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-full_stack_development-1",
+      "split": "development",
+      "capability": "full_stack_development",
+      "requirement": "full-stack application development",
+      "candidateText": "Independent implementation: implemented browser views, server APIs, and persistence layers.",
+      "jobText": "Minimum qualifications:\nDemonstrated full-stack application development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-full_stack_development-2",
+      "split": "development",
+      "capability": "full_stack_development",
+      "requirement": "full-stack application development",
+      "candidateText": "Project work: implemented browser views, server APIs, and persistence layers.",
+      "jobText": "Preferred qualifications:\nExperience with full-stack application development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-full_stack_development-3",
+      "split": "development",
+      "capability": "full_stack_development",
+      "requirement": "full-stack application development",
+      "candidateText": "Skills/topics: React and SQL.",
+      "jobText": "Responsibilities:\nYou will encounter React and SQL while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-full_stack_development-4",
+      "split": "development",
+      "capability": "full_stack_development",
+      "requirement": "full-stack application development",
+      "candidateText": "Coursework introduced React and SQL; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses React and SQL.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-mobile_application_development-1",
+      "split": "development",
+      "capability": "mobile_application_development",
+      "requirement": "mobile application development",
+      "candidateText": "Independent implementation: implemented device-specific screens and navigation for Android.",
+      "jobText": "Minimum qualifications:\nDemonstrated mobile application development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-mobile_application_development-2",
+      "split": "development",
+      "capability": "mobile_application_development",
+      "requirement": "mobile application development",
+      "candidateText": "Project work: implemented device-specific screens and navigation for Android.",
+      "jobText": "Preferred qualifications:\nExperience with mobile application development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-mobile_application_development-3",
+      "split": "development",
+      "capability": "mobile_application_development",
+      "requirement": "mobile application development",
+      "candidateText": "Skills/topics: Swift and Kotlin.",
+      "jobText": "Responsibilities:\nYou will encounter Swift and Kotlin while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-mobile_application_development-4",
+      "split": "development",
+      "capability": "mobile_application_development",
+      "requirement": "mobile application development",
+      "candidateText": "Coursework introduced Swift and Kotlin; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Swift and Kotlin.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-api_development-1",
+      "split": "development",
+      "capability": "api_development",
+      "requirement": "API development and integration",
+      "candidateText": "Independent implementation: designed REST endpoints and implemented request validation.",
+      "jobText": "Minimum qualifications:\nDemonstrated API development and integration is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-api_development-2",
+      "split": "development",
+      "capability": "api_development",
+      "requirement": "API development and integration",
+      "candidateText": "Project work: designed REST endpoints and implemented request validation.",
+      "jobText": "Preferred qualifications:\nExperience with API development and integration is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-api_development-3",
+      "split": "development",
+      "capability": "api_development",
+      "requirement": "API development and integration",
+      "candidateText": "Skills/topics: FastAPI and REST.",
+      "jobText": "Responsibilities:\nYou will encounter FastAPI and REST while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-api_development-4",
+      "split": "development",
+      "capability": "api_development",
+      "requirement": "API development and integration",
+      "candidateText": "Coursework introduced FastAPI and REST; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses FastAPI and REST.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-database_development-1",
+      "split": "development",
+      "capability": "database_development",
+      "requirement": "database design and development",
+      "candidateText": "Independent implementation: designed relational tables, migrations, and indexed queries.",
+      "jobText": "Minimum qualifications:\nDemonstrated database design and development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "development-database_development-2",
+      "split": "development",
+      "capability": "database_development",
+      "requirement": "database design and development",
+      "candidateText": "Project work: designed relational tables, migrations, and indexed queries.",
+      "jobText": "Preferred qualifications:\nExperience with database design and development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "development-database_development-3",
+      "split": "development",
+      "capability": "database_development",
+      "requirement": "database design and development",
+      "candidateText": "Skills/topics: PostgreSQL and MongoDB.",
+      "jobText": "Responsibilities:\nYou will encounter PostgreSQL and MongoDB while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "development-database_development-4",
+      "split": "development",
+      "capability": "database_development",
+      "requirement": "database design and development",
+      "candidateText": "Coursework introduced PostgreSQL and MongoDB; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses PostgreSQL and MongoDB.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-data_engineering_etl-1",
+      "split": "holdout",
+      "capability": "data_engineering_etl",
+      "requirement": "data engineering and ETL",
+      "candidateText": "Independent implementation: built scheduled ingestion, transformation, and loading pipelines.",
+      "jobText": "Minimum qualifications:\nDemonstrated data engineering and ETL is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-data_engineering_etl-2",
+      "split": "holdout",
+      "capability": "data_engineering_etl",
+      "requirement": "data engineering and ETL",
+      "candidateText": "Project work: built scheduled ingestion, transformation, and loading pipelines.",
+      "jobText": "Preferred qualifications:\nExperience with data engineering and ETL is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-data_engineering_etl-3",
+      "split": "holdout",
+      "capability": "data_engineering_etl",
+      "requirement": "data engineering and ETL",
+      "candidateText": "Skills/topics: Pandas and SQL.",
+      "jobText": "Responsibilities:\nYou will encounter Pandas and SQL while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-data_engineering_etl-4",
+      "split": "holdout",
+      "capability": "data_engineering_etl",
+      "requirement": "data engineering and ETL",
+      "candidateText": "Coursework introduced Pandas and SQL; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Pandas and SQL.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-automated_testing-1",
+      "split": "holdout",
+      "capability": "automated_testing",
+      "requirement": "automated software testing",
+      "candidateText": "Independent implementation: wrote unit and integration tests for API and UI behavior.",
+      "jobText": "Minimum qualifications:\nDemonstrated automated software testing is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-automated_testing-2",
+      "split": "holdout",
+      "capability": "automated_testing",
+      "requirement": "automated software testing",
+      "candidateText": "Project work: wrote unit and integration tests for API and UI behavior.",
+      "jobText": "Preferred qualifications:\nExperience with automated software testing is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-automated_testing-3",
+      "split": "holdout",
+      "capability": "automated_testing",
+      "requirement": "automated software testing",
+      "candidateText": "Skills/topics: Jest and pytest.",
+      "jobText": "Responsibilities:\nYou will encounter Jest and pytest while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-automated_testing-4",
+      "split": "holdout",
+      "capability": "automated_testing",
+      "requirement": "automated software testing",
+      "candidateText": "Coursework introduced Jest and pytest; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Jest and pytest.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-cicd-1",
+      "split": "holdout",
+      "capability": "cicd",
+      "requirement": "continuous integration and delivery",
+      "candidateText": "Independent implementation: configured automated build, test, and release workflows.",
+      "jobText": "Minimum qualifications:\nDemonstrated continuous integration and delivery is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-cicd-2",
+      "split": "holdout",
+      "capability": "cicd",
+      "requirement": "continuous integration and delivery",
+      "candidateText": "Project work: configured automated build, test, and release workflows.",
+      "jobText": "Preferred qualifications:\nExperience with continuous integration and delivery is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-cicd-3",
+      "split": "holdout",
+      "capability": "cicd",
+      "requirement": "continuous integration and delivery",
+      "candidateText": "Skills/topics: GitHub Actions and CI/CD.",
+      "jobText": "Responsibilities:\nYou will encounter GitHub Actions and CI/CD while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-cicd-4",
+      "split": "holdout",
+      "capability": "cicd",
+      "requirement": "continuous integration and delivery",
+      "candidateText": "Coursework introduced GitHub Actions and CI/CD; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses GitHub Actions and CI/CD.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-cloud_deployment-1",
+      "split": "holdout",
+      "capability": "cloud_deployment",
+      "requirement": "cloud application deployment",
+      "candidateText": "Independent implementation: released an application to a cloud runtime with health checks.",
+      "jobText": "Minimum qualifications:\nDemonstrated cloud application deployment is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-cloud_deployment-2",
+      "split": "holdout",
+      "capability": "cloud_deployment",
+      "requirement": "cloud application deployment",
+      "candidateText": "Project work: released an application to a cloud runtime with health checks.",
+      "jobText": "Preferred qualifications:\nExperience with cloud application deployment is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-cloud_deployment-3",
+      "split": "holdout",
+      "capability": "cloud_deployment",
+      "requirement": "cloud application deployment",
+      "candidateText": "Skills/topics: AWS and Docker.",
+      "jobText": "Responsibilities:\nYou will encounter AWS and Docker while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-cloud_deployment-4",
+      "split": "holdout",
+      "capability": "cloud_deployment",
+      "requirement": "cloud application deployment",
+      "candidateText": "Coursework introduced AWS and Docker; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses AWS and Docker.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-containerization-1",
+      "split": "holdout",
+      "capability": "containerization",
+      "requirement": "containerization",
+      "candidateText": "Independent implementation: built Docker images and packaged application dependencies.",
+      "jobText": "Minimum qualifications:\nDemonstrated containerization is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-containerization-2",
+      "split": "holdout",
+      "capability": "containerization",
+      "requirement": "containerization",
+      "candidateText": "Project work: built Docker images and packaged application dependencies.",
+      "jobText": "Preferred qualifications:\nExperience with containerization is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-containerization-3",
+      "split": "holdout",
+      "capability": "containerization",
+      "requirement": "containerization",
+      "candidateText": "Skills/topics: Docker.",
+      "jobText": "Responsibilities:\nYou will encounter Docker while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-containerization-4",
+      "split": "holdout",
+      "capability": "containerization",
+      "requirement": "containerization",
+      "candidateText": "Coursework introduced Docker; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Docker.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-production_operations-1",
+      "split": "holdout",
+      "capability": "production_operations",
+      "requirement": "production operations",
+      "candidateText": "Independent implementation: operated a live service with monitoring and incident response.",
+      "jobText": "Minimum qualifications:\nDemonstrated production operations is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-production_operations-2",
+      "split": "holdout",
+      "capability": "production_operations",
+      "requirement": "production operations",
+      "candidateText": "Project work: operated a live service with monitoring and incident response.",
+      "jobText": "Preferred qualifications:\nExperience with production operations is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-production_operations-3",
+      "split": "holdout",
+      "capability": "production_operations",
+      "requirement": "production operations",
+      "candidateText": "Skills/topics: Kubernetes and monitoring tools.",
+      "jobText": "Responsibilities:\nYou will encounter Kubernetes and monitoring tools while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-production_operations-4",
+      "split": "holdout",
+      "capability": "production_operations",
+      "requirement": "production operations",
+      "candidateText": "Coursework introduced Kubernetes and monitoring tools; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Kubernetes and monitoring tools.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-distributed_systems-1",
+      "split": "holdout",
+      "capability": "distributed_systems",
+      "requirement": "distributed systems development",
+      "candidateText": "Independent implementation: implemented asynchronous workers with retry and delivery guarantees.",
+      "jobText": "Minimum qualifications:\nDemonstrated distributed systems development is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-distributed_systems-2",
+      "split": "holdout",
+      "capability": "distributed_systems",
+      "requirement": "distributed systems development",
+      "candidateText": "Project work: implemented asynchronous workers with retry and delivery guarantees.",
+      "jobText": "Preferred qualifications:\nExperience with distributed systems development is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-distributed_systems-3",
+      "split": "holdout",
+      "capability": "distributed_systems",
+      "requirement": "distributed systems development",
+      "candidateText": "Skills/topics: Kafka and Kubernetes.",
+      "jobText": "Responsibilities:\nYou will encounter Kafka and Kubernetes while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-distributed_systems-4",
+      "split": "holdout",
+      "capability": "distributed_systems",
+      "requirement": "distributed systems development",
+      "candidateText": "Coursework introduced Kafka and Kubernetes; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses Kafka and Kubernetes.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-authentication_authorization-1",
+      "split": "holdout",
+      "capability": "authentication_authorization",
+      "requirement": "authentication and authorization implementation",
+      "candidateText": "Independent implementation: implemented sessions and enforced role-based access checks.",
+      "jobText": "Minimum qualifications:\nDemonstrated authentication and authorization implementation is required.",
+      "expectedSupported": true,
+      "expectedJobSection": "required"
+    },
+    {
+      "id": "holdout-authentication_authorization-2",
+      "split": "holdout",
+      "capability": "authentication_authorization",
+      "requirement": "authentication and authorization implementation",
+      "candidateText": "Project work: implemented sessions and enforced role-based access checks.",
+      "jobText": "Preferred qualifications:\nExperience with authentication and authorization implementation is preferred.",
+      "expectedSupported": true,
+      "expectedJobSection": "preferred"
+    },
+    {
+      "id": "holdout-authentication_authorization-3",
+      "split": "holdout",
+      "capability": "authentication_authorization",
+      "requirement": "authentication and authorization implementation",
+      "candidateText": "Skills/topics: OAuth and JWT.",
+      "jobText": "Responsibilities:\nYou will encounter OAuth and JWT while working with the team.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    },
+    {
+      "id": "holdout-authentication_authorization-4",
+      "split": "holdout",
+      "capability": "authentication_authorization",
+      "requirement": "authentication and authorization implementation",
+      "candidateText": "Coursework introduced OAuth and JWT; no system or workflow was implemented.",
+      "jobText": "Technology context:\nThe organization uses OAuth and JWT.",
+      "expectedSupported": false,
+      "expectedJobSection": "none"
+    }
+  ]
+}

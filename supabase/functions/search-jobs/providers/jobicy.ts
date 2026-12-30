@@ -198,6 +198,8 @@ export function normalizeJobicyListing(value: unknown): NormalizedJobRecord | nu
     publishedAt: Number.isFinite(pubDate) ? new Date(pubDate).toISOString() : null,
     salaryMin: numeric(value.salaryMin),
     salaryMax: numeric(value.salaryMax),
+    salaryCurrency: validCurrency(value.salaryCurrency),
+    salaryPeriod: validSalaryPeriod(value.salaryPeriod),
     category: categories.join(", ") || null,
     workplace: "remote",
     seniority,
@@ -206,6 +208,21 @@ export function normalizeJobicyListing(value: unknown): NormalizedJobRecord | nu
     locationRestrictions: splitGeography(rawEligibility),
     geographicEligibilityStatus: "unknown",
   };
+}
+
+function validCurrency(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z]{3}$/.test(value.trim()) ? value.trim().toUpperCase() : null;
+}
+
+function validSalaryPeriod(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (/^(?:year|yearly|annual|annually|pa)$/.test(normalized)) return "annual";
+  if (/^(?:month|monthly)$/.test(normalized)) return "monthly";
+  if (/^(?:week|weekly)$/.test(normalized)) return "weekly";
+  if (/^(?:day|daily)$/.test(normalized)) return "daily";
+  if (/^(?:hour|hourly)$/.test(normalized)) return "hourly";
+  return null;
 }
 
 /** Converts untrusted provider HTML to plain text; no markup is returned. */
