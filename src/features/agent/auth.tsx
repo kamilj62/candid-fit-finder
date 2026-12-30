@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet } from "react-router-dom";
 import type { Session } from "@supabase/supabase-js";
 import {
   ArrowRight,
@@ -23,7 +23,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
+import { hasInvitationErrorCallback, hasPendingInvitationForUser, supabase } from "@/integrations/supabase/client";
 
 const pages = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
@@ -45,6 +45,7 @@ function Brand({ compact = false, inverse = false }: { compact?: boolean; invers
 }
 
 function SignIn() {
+  const privateBeta = import.meta.env.VITE_PRIVATE_BETA !== "false";
   const [signUp, setSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -54,18 +55,19 @@ function SignIn() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const creatingAccount = !privateBeta && signUp;
     setBusy(true);
     setMessage("");
     setFailure("");
     try {
       const credentials = { email: email.trim(), password };
-      const result = signUp
+      const result = creatingAccount
         ? await supabase.auth.signUp({
           ...credentials, options: { emailRedirectTo: `${window.location.origin}/` },
         })
         : await supabase.auth.signInWithPassword(credentials);
       if (result.error) throw result.error;
-      if (signUp && !result.data.session) setMessage("Check your email for a confirmation link, then sign in.");
+      if (creatingAccount && !result.data.session) setMessage("Check your email for a confirmation link, then sign in.");
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Authentication failed. Please try again.");
     } finally {
@@ -94,8 +96,8 @@ function SignIn() {
         <div className="w-full max-w-[400px]">
           <div className="mb-8 md:hidden"><Brand /></div>
           <div className="mb-6">
-            <h2 className="text-2xl font-semibold tracking-tight">{signUp ? "Create your account" : "Welcome back"}</h2>
-            <p className="mt-1.5 text-sm leading-5 text-muted-foreground">{signUp ? "Set up your private career workspace to get started." : "Sign in to continue to your career workspace."}</p>
+            <h2 className="text-2xl font-semibold tracking-tight">{!privateBeta && signUp ? "Create your account" : "Welcome back"}</h2>
+            <p className="mt-1.5 text-sm leading-5 text-muted-foreground">{!privateBeta && signUp ? "Set up your private career workspace to get started." : "Sign in to continue to your career workspace."}</p>
           </div>
           <form onSubmit={submit} className="space-y-4">
             <label className="block space-y-1.5 text-sm font-medium">
@@ -104,24 +106,31 @@ function SignIn() {
             </label>
             <label className="block space-y-1.5 text-sm font-medium">
               <span>Password</span>
-              <Input required type="password" autoComplete={signUp ? "new-password" : "current-password"}
+              <Input required type="password" autoComplete={!privateBeta && signUp ? "new-password" : "current-password"}
                 placeholder="Enter your password" value={password} onChange={(event) => setPassword(event.target.value)} className="h-11 rounded-lg bg-white" />
             </label>
+            {(privateBeta || !signUp) && <div className="-mt-1 text-right">
+              <Link to="/forgot-password" className="inline-flex min-h-11 items-center px-1 text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                Forgot password?
+              </Link>
+            </div>}
             {message && <p role="status" className="text-sm leading-5 text-emerald-700">{message}</p>}
             {failure && <p role="alert" className="text-sm leading-5 text-destructive">{failure}</p>}
             <Button type="submit" className="h-11 w-full rounded-lg bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90" disabled={busy}>
-              {busy ? "Please wait…" : signUp ? "Create account" : "Sign in"}
+              {busy ? "Please wait…" : !privateBeta && signUp ? "Create account" : "Sign in"}
               {!busy && <ArrowRight className="ml-2 size-4" aria-hidden="true" />}
             </Button>
           </form>
-          <p className="mt-5 text-center text-sm text-muted-foreground">
+          {privateBeta ? <p className="mt-5 rounded-xl border border-primary/15 bg-primary/5 px-4 py-3 text-center text-sm leading-5 text-foreground" role="note">
+            Private beta access is invitation only. Accept your invitation email to set a password and finish setting up your account.
+          </p> : <p className="mt-5 text-center text-sm text-muted-foreground">
             {signUp ? "Already have an account?" : "New to Candidate Fit Finder?"}{" "}
             <button type="button" className="font-semibold text-primary underline-offset-4 hover:underline disabled:opacity-50" disabled={busy} onClick={() => {
               setSignUp(!signUp);
               setMessage("");
               setFailure("");
             }}>{signUp ? "Sign in" : "Create an account"}</button>
-          </p>
+          </p>}
           <p className="mt-5 text-center text-xs leading-5 text-muted-foreground">Your résumé and application workspace are only available to your account.</p>
         </div>
       </section>
@@ -255,12 +264,17 @@ function Workspace({ session }: { session: Session }) {
 
 export default function AuthGate() {
   const [session, setSession] = useState<Session | null>();
+  const [invitationPending, setInvitationPending] = useState(false);
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((_event, currentSession) => setSession(currentSession));
+    const { data } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+      setSession(currentSession);
+      setInvitationPending(Boolean(currentSession && hasPendingInvitationForUser(currentSession.user.id)));
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
   if (session === undefined) return <main className="grid min-h-screen place-items-center bg-background px-4 text-sm text-muted-foreground" role="status">Loading your account…</main>;
-  if (!session) return <SignIn />;
+  if (!session) return hasInvitationErrorCallback() ? <Navigate to="/accept-invitation" replace /> : <SignIn />;
+  if (invitationPending) return <Navigate to="/accept-invitation" replace />;
   return <Workspace key={session.user.id} session={session} />;
 }

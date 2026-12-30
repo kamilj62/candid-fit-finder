@@ -5,6 +5,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import AuthGate from "@/features/agent/auth";
+import { InvitationAcceptancePage, PasswordRecoveryPage, PasswordResetRequestPage } from "@/features/agent/password-recovery";
 import NotFound from "./pages/NotFound";
 
 const Dashboard = lazy(() => import("@/features/agent/workspace-pages").then((module) => ({ default: module.Dashboard })));
@@ -28,6 +29,9 @@ export default function App() {
         <BrowserRouter>
           <Suspense fallback={<p role="status" className="p-6 text-sm text-muted-foreground">Loading workspace…</p>}>
             <Routes>
+              <Route path="/forgot-password" element={<PasswordResetRequestPage />} />
+              <Route path="/reset-password" element={<PasswordRecoveryPage />} />
+              <Route path="/accept-invitation" element={<InvitationAcceptancePage />} />
               <Route element={<AuthGate />}>
                 <Route index element={<Dashboard />} />
                 <Route path="agent" element={<AgentWorkspace />} />

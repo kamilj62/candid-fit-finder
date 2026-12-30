@@ -2,7 +2,7 @@ import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AuthGate from "@/features/agent/auth";
 import { useAccount } from "@/features/agent/data";
 
@@ -11,6 +11,8 @@ const sdk = vi.hoisted(() => ({
   listener: null as ((event: AuthChangeEvent, session: Session | null) => void) | null,
   signInWithPassword: vi.fn(),
   signUp: vi.fn(),
+  hasPendingInvitationForUser: vi.fn(),
+  hasInvitationErrorCallback: vi.fn(),
   signOut: vi.fn(),
   unsubscribe: vi.fn(),
 }));
@@ -25,9 +27,12 @@ vi.mock("@/integrations/supabase/client", () => ({
       },
       signInWithPassword: sdk.signInWithPassword,
       signUp: sdk.signUp,
+      getSession: vi.fn(),
       signOut: sdk.signOut,
     },
   },
+  hasPendingInvitationForUser: sdk.hasPendingInvitationForUser,
+  hasInvitationErrorCallback: sdk.hasInvitationErrorCallback,
 }));
 
 const session: Session = {
@@ -48,6 +53,7 @@ function workspace(cache = new QueryClient()) {
     <QueryClientProvider client={cache}>
       <MemoryRouter initialEntries={["/applications"]}>
         <Routes>
+          <Route path="/accept-invitation" element={<h1>Invitation setup</h1>} />
           <Route element={<AuthGate />}>
             <Route path="/applications" element={<h1>Private applications</h1>} />
             <Route path="/resumes" element={<ResumesRoute />} />
@@ -61,9 +67,14 @@ function workspace(cache = new QueryClient()) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubEnv("VITE_PRIVATE_BETA", "true");
+  sdk.hasPendingInvitationForUser.mockReturnValue(false);
+  sdk.hasInvitationErrorCallback.mockReturnValue(false);
   sdk.existingSession = null;
   sdk.listener = null;
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 it("protects a direct private route and opens it after a successful sign-in", async () => {
   sdk.signInWithPassword.mockImplementation(async () => {
@@ -80,7 +91,15 @@ it("protects a direct private route and opens it after a successful sign-in", as
   expect(sdk.signInWithPassword).toHaveBeenCalledWith({ email: "user@example.test", password: "fixture-password" });
 });
 
-it("prompts the user to confirm their email when signup does not yield a session", async () => {
+it("hides public registration and explains invitation-only access in private-beta mode", () => {
+  workspace();
+  expect(screen.getByRole("note")).toHaveTextContent("Private beta access is invitation only");
+  expect(screen.queryByRole("button", { name: "Create an account" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+});
+
+it("preserves public registration only when explicitly configured outside private beta", async () => {
+  vi.stubEnv("VITE_PRIVATE_BETA", "false");
   sdk.signUp.mockResolvedValue({ data: { session: null }, error: null });
   workspace();
 
@@ -93,6 +112,31 @@ it("prompts the user to confirm their email when signup does not yield a session
   expect(sdk.signUp).toHaveBeenCalledWith(expect.objectContaining({
     email: "user@example.test", options: { emailRedirectTo: `${window.location.origin}/` },
   }));
+});
+
+it("offers password recovery and keeps it separate from public account creation", () => {
+  vi.stubEnv("VITE_PRIVATE_BETA", "false");
+  workspace();
+
+  expect(screen.getByRole("link", { name: "Forgot password?" })).toHaveAttribute("href", "/forgot-password");
+  fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+  expect(screen.queryByRole("link", { name: "Forgot password?" })).not.toBeInTheDocument();
+});
+
+it("redirects an authenticated invited user to password setup before private routes render", async () => {
+  sdk.existingSession = session;
+  sdk.hasPendingInvitationForUser.mockReturnValue(true);
+  workspace();
+  expect(await screen.findByRole("heading", { name: "Invitation setup" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Private applications" })).not.toBeInTheDocument();
+});
+
+it("routes invitation callback errors to the safe invitation message screen", async () => {
+  sdk.hasInvitationErrorCallback.mockReturnValue(true);
+  window.history.replaceState({}, "", "/applications?type=invite&error_code=otp_expired");
+  workspace();
+  expect(await screen.findByRole("heading", { name: "Invitation setup" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
 });
 
 it("restores a persisted session and removes private cache entries on sign-out", async () => {
