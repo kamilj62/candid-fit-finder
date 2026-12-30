@@ -65,6 +65,18 @@ select pg_temp.expect_error($q$insert into public.resumes (user_id, version, lab
   values ('00000000-0000-4000-8000-000000000091', 1, 'Direct insert attempt', 'Custom', 'Unauthorized write')$q$, '42501');
 reset role;
 
+-- Exercise owner RLS before the target account has a deletion lock. The
+-- BEFORE write trigger must therefore allow this account-state check through
+-- so the policy WITH CHECK is the mechanism that rejects the forged owner.
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000092';
+select pg_temp.check_true(public.account_writes_allowed(), 'other account is writable before the owner deletion starts');
+select pg_temp.expect_error($q$insert into public.candidate_profiles (user_id, full_name)
+  values ('00000000-0000-4000-8000-000000000091', 'Forged owner')$q$, '42501');
+update public.candidate_profiles set full_name = 'Cross-user edit attempt'
+where user_id = '00000000-0000-4000-8000-000000000091';
+reset role;
+
 select public.begin_account_deletion('00000000-0000-4000-8000-000000000091');
 select pg_temp.check_true(public.account_deletion_pending('00000000-0000-4000-8000-000000000091'),
   'server barrier is durable and visible to its private status check');
@@ -99,10 +111,6 @@ reset role;
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000092';
 select pg_temp.check_true(public.account_writes_allowed(), 'another account remains writable during deletion');
-select pg_temp.expect_error($q$insert into public.candidate_profiles (user_id, full_name)
-  values ('00000000-0000-4000-8000-000000000091', 'Forged owner')$q$, '42501');
-update public.candidate_profiles set full_name = 'Cross-user edit attempt'
-where user_id = '00000000-0000-4000-8000-000000000091';
 select public.create_resume_version('Unaffected résumé', 'Custom', 'Unaffected synthetic body');
 select pg_temp.check_true(exists (select 1 from public.resumes
   where user_id = '00000000-0000-4000-8000-000000000092' and label = 'Unaffected résumé' and version = 1),
