@@ -122,7 +122,8 @@ select pg_temp.check_true((select full_name = 'Synthetic lifecycle owner' from p
 
 select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_account_data_write()', 'execute')
     and not has_function_privilege('authenticated', 'public.guard_account_data_write()', 'execute')
-    and (select bool_and((t.tgtype & 3) = 3 and not t.tgisinternal)
+    and not has_function_privilege('service_role', 'public.guard_account_data_write()', 'execute')
+    and (select count(*) = 9 and bool_and((t.tgtype & 3) = 3 and (t.tgtype & 20) = 20 and not t.tgisinternal)
       from pg_trigger t where t.tgname = 'account_data_write_guard'
         and t.tgrelid in ('public.candidate_profiles'::regclass, 'public.resumes'::regclass,
           'public.job_matches'::regclass, 'public.applications'::regclass,
@@ -130,8 +131,13 @@ select pg_temp.check_true(not has_function_privilege('anon', 'public.guard_accou
           'public.agent_run_results'::regclass, 'public.agent_run_jobs'::regclass,
           'public.job_match_resume_scores'::regclass)),
   'private user tables use non-callable insert/update lifecycle guards');
-select pg_temp.check_true(position('account_writes_allowed()' in pg_get_expr(polwithcheck, polrelid)) > 0
-    from pg_policy where polrelid = 'storage.objects'::regclass and polname = 'resume_file_insert',
+select pg_temp.check_true(exists (
+    select 1 from pg_policy as policy
+    where policy.polrelid = 'storage.objects'::regclass
+      and policy.polname = 'resume_file_insert'
+      and policy.polcmd = 'a'
+      and position('account_writes_allowed()' in pg_get_expr(policy.polwithcheck, policy.polrelid)) > 0
+  ),
   'private résumé upload policy checks the account deletion barrier');
 
 select 'ok 1 - account export/deletion ownership barriers, agent drain, Storage guard, and unaffected accounts' as tap;
