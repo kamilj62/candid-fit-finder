@@ -250,13 +250,13 @@ def expected_usajobs_deadline_commit_rejection(
 ) -> bool:
     """Require the deferred database check, not a test-generated failure."""
     rpc_returned = output.find("CI_USAJOBS_RPC=returned")
-    deadline_error = output.find("23514: Closed or unverifiable USAJOBS announcements")
     commit_attempted = output.find("CI_USAJOBS_COMMIT=attempted")
+    deadline_error = output.find("23514: Closed or unverifiable USAJOBS announcements")
     zero_persisted = output.find(persisted_count_marker)
     return (
         output.count("ERROR:") == 1
         and "FATAL:" not in output
-        and 0 <= rpc_returned < deadline_error < commit_attempted < zero_persisted
+        and 0 <= rpc_returned < commit_attempted < deadline_error < zero_persisted
     )
 
 
@@ -1335,10 +1335,13 @@ def main() -> int:
           if call_started >= deadline or call_returned <= deadline then
             raise exception 'USAJOBS application did not wait across its authoritative close deadline';
           end if;
+          -- Emit the attempt marker through PostgreSQL's NOTICE stream before
+          -- COMMIT. A client-side stdout echo can be buffered and appear out of
+          -- order relative to PostgreSQL's stderr diagnostics in CI logs.
+          raise notice 'CI_USAJOBS_COMMIT=attempted';
         end;
         $$;
         commit;
-        \\echo CI_USAJOBS_COMMIT=attempted
         select 'CI_USAJOBS_APPLICATION_COUNT=' || count(*)::text from public.applications
           where user_id = current_setting('request.jwt.claim.sub')::uuid
             and job_id = current_setting('candid_ci.usajobs_job_id')::uuid;
