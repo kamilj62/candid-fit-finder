@@ -28,6 +28,19 @@ usajobs_application_count_is_zero = _harness["usajobs_application_count_is_zero"
 owner_id = _harness["OWNER_ID"]
 quota_owner_id = _harness["QUOTA_OWNER_ID"]
 
+CI_52876007682_OUTPUT = """NOTICE:  00000: CI_USAJOBS_PROVIDER_LOCK=observed-held
+NOTICE:  00000: CI_USAJOBS_APPLICATION_CALL=started
+NOTICE:  00000: CI_USAJOBS_RPC=returned
+NOTICE:  00000: CI_USAJOBS_COMMIT=attempted
+CI_USAJOBS_PRECOMMIT_ERROR=false
+CI_USAJOBS_PRECOMMIT_SQLSTATE=00000
+ERROR:  23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation
+CONTEXT:  PL/pgSQL function public.protect_closed_usajobs_preparation() line 22 at RAISE
+LOCATION:  exec_stmt_raise, pl_exec.c:3911
+CI_USAJOBS_COMMIT_ERROR=true
+CI_USAJOBS_COMMIT_SQLSTATE=23514
+"""
+
 
 class ConcurrencyUuidParsingTests(unittest.TestCase):
     def test_agent_quota_race_has_an_isolated_synthetic_owner(self) -> None:
@@ -127,6 +140,23 @@ class ConcurrencyUuidParsingTests(unittest.TestCase):
 
 
 class UsajobsDeadlineCommitHarnessTests(unittest.TestCase):
+    def test_exact_ci_52876007682_output_passes(self) -> None:
+        self.assertTrue(expected_usajobs_deadline_commit_rejection(CI_52876007682_OUTPUT))
+
+    def test_accepts_single_double_and_tab_whitespace_around_sqlstate(self) -> None:
+        expected_error = (
+            "ERROR:  23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation"
+        )
+        variants = (
+            "ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation",
+            "ERROR:  23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation",
+            "ERROR:\t23514:\tClosed or unverifiable USAJOBS announcements cannot start or update application preparation",
+        )
+        for variant in variants:
+            with self.subTest(variant=variant):
+                output = CI_52876007682_OUTPUT.replace(expected_error, variant)
+                self.assertTrue(expected_usajobs_deadline_commit_rejection(output))
+
     def test_accepts_error_before_commit_status_marker(self) -> None:
         output = """NOTICE: CI_USAJOBS_APPLICATION_CALL=started deadline=2026-12-29 07:33:44.383+00 wall=2026-12-29 07:33:36.457401+00 transaction=2026-12-29 07:33:36.442+00 statement=2026-12-29 07:33:36.455+00
 NOTICE: CI_USAJOBS_RPC=returned wall=2026-12-29 07:33:44.439466+00 deadline=2026-12-29 07:33:44.383+00 wait_seconds=7.982065
@@ -205,6 +235,13 @@ ERROR: 23505: unrelated constraint failure
 CI_USAJOBS_COMMIT_ERROR=true
 CI_USAJOBS_COMMIT_SQLSTATE=23505
 """
+        self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
+
+    def test_rejects_incorrect_error_message_with_expected_sqlstate(self) -> None:
+        output = CI_52876007682_OUTPUT.replace(
+            "Closed or unverifiable USAJOBS announcements cannot start or update application preparation",
+            "Unrelated application constraint failed",
+        )
         self.assertFalse(expected_usajobs_deadline_commit_rejection(output))
 
     def test_rejects_additional_unexpected_sql_error(self) -> None:

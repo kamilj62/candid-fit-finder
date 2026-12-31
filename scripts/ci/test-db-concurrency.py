@@ -268,9 +268,10 @@ def expected_usajobs_deadline_commit_rejection(
         and commit_errors == ["true"]
         and commit_sqlstates == ["23514"]
         and len(errors) == 1
-        and errors[0].startswith(
-            "ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation"
-        )
+        and re.fullmatch(
+            r"ERROR:[ \t]+23514:[ \t]+Closed or unverifiable USAJOBS announcements cannot start or update application preparation\r?",
+            errors[0],
+        ) is not None
         and "FATAL:" not in output
     )
 
@@ -1395,6 +1396,7 @@ def main() -> int:
             print("Concurrent USAJOBS deadline race persisted an application after expiry.")
             print(output[-2000:])
             return code or 1
+        scenario_pass("USAJOBS deadline wait: COMMIT rejected with SQLSTATE 23514; independent application count=0")
 
         # Exercise the separate boundary where preparation succeeds before
         # close, but the transaction remains open until after the deadline.
@@ -1475,6 +1477,7 @@ def main() -> int:
             print("USAJOBS prepare-before-close race persisted an application after expiry.")
             print(output[-2000:])
             return code or 1
+        scenario_pass("USAJOBS prepare-before-close: COMMIT rejected with SQLSTATE 23514; independent application count=0")
 
         expired_persistence_sql = """
         set role service_role;
