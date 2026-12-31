@@ -5,6 +5,16 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export async function functionResponseCode(error: unknown): Promise<string | undefined> {
+  if (!isRecord(error) || !(error.context instanceof Response)) return;
+  try {
+    const payload: unknown = await error.context.clone().json();
+    if (isRecord(payload) && typeof payload.code === "string") return payload.code;
+  } catch {
+    // Some function errors have no JSON response body.
+  }
+}
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }

@@ -1,15 +1,18 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { jsPDFOptions } from "jspdf";
+import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import TailoredApplication from "@/components/TailoredApplication";
 import type { Job } from "@/components/JobCard";
 
-const { invoke, saveWord, savePdf } = vi.hoisted(() => ({
+const { invoke, saveWord, savePdf, openPrint } = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveWord: vi.fn<(blob: Blob, filename: string) => void>(),
   savePdf: vi.fn<(contents: ArrayBuffer, filename?: string) => void>(),
+  openPrint: vi.fn(() => true),
 }));
 
+vi.mock("@/lib/cover-letter-print", () => ({ openCoverLetterPrintView: openPrint }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke } },
 }));
@@ -29,7 +32,7 @@ vi.mock("jspdf", async (importOriginal) => {
   };
 });
 
-it("renders tailored drafts and generates the selected Word and PDF downloads", async () => {
+it("keeps résumé downloads and sends the selected cover letter to browser print", async () => {
   const job: Job = {
     title: "Backend Engineer",
     company: "Example Labs",
@@ -40,10 +43,11 @@ it("renders tailored drafts and generates the selected Word and PDF downloads", 
     recommendation: "apply",
   };
   const resume = "Taylor Example\nBuilt Python services.";
+  const letter = "Dear Example Labs Hiring Team,\n\nSincerely,\n林小梅";
   invoke.mockResolvedValueOnce({
     data: {
       resume: "# Taylor Example\nBuilt Python services.\n\n![Untrusted remote image](https://images.example.test/track.png)",
-      cover_letter: "Dear Example Labs Hiring Team,",
+      cover_letter: letter,
     },
     error: null,
   });
@@ -52,7 +56,7 @@ it("renders tailored drafts and generates the selected Word and PDF downloads", 
   fireEvent.click(screen.getByRole("button", { name: "Tailor Resume & Cover Letter" }));
   expect(await screen.findByRole("heading", { name: "Taylor Example" })).toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "Untrusted remote image" })).not.toBeInTheDocument();
-  expect(screen.getByText("Dear Example Labs Hiring Team,")).toBeInTheDocument();
+  expect(screen.getByText(/Dear Example Labs Hiring Team,/)).toBeInTheDocument();
   expect(invoke).toHaveBeenCalledWith("tailor-application", { body: { job, resume } });
   expect(saveWord).not.toHaveBeenCalled();
   expect(savePdf).not.toHaveBeenCalled();
@@ -60,12 +64,16 @@ it("renders tailored drafts and generates the selected Word and PDF downloads", 
   const resumeToolbar = screen.getByText("Tailored Resume").parentElement;
   const coverToolbar = screen.getByText("Cover Letter").parentElement;
   if (!resumeToolbar || !coverToolbar) throw new Error("Expected document export buttons");
+  fireEvent.click(within(coverToolbar).getByRole("button", { name: "Print cover letter" }));
+  expect(openPrint).toHaveBeenCalledWith(letter);
+  expect(savePdf).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledTimes(1);
   fireEvent.click(within(resumeToolbar).getByRole("button", { name: "Word" }));
-  fireEvent.click(within(coverToolbar).getByRole("button", { name: "PDF" }));
+  fireEvent.click(within(resumeToolbar).getByRole("button", { name: "PDF" }));
 
   await waitFor(() => {
     expect(saveWord).toHaveBeenCalledWith(expect.any(Blob), "backend-engineer-resume.docx");
-    expect(savePdf).toHaveBeenCalledWith(expect.any(ArrayBuffer), "backend-engineer-cover-letter.pdf");
+    expect(savePdf).toHaveBeenCalledWith(expect.any(ArrayBuffer), "backend-engineer-resume.pdf");
   }, { timeout: 5000 });
   const [wordBlob] = saveWord.mock.calls[0];
   const [pdfBuffer] = savePdf.mock.calls[0];
@@ -83,4 +91,18 @@ it("explains deterministic assisted drafts without framing them as failed AI out
   fireEvent.click(screen.getByRole("button", { name: "Tailor Resume & Cover Letter" }));
   expect(await screen.findByRole("note")).toHaveTextContent("deterministic template");
   expect(screen.getByRole("note")).toHaveTextContent("does not add qualifications or accomplishments");
+});
+
+it("links to the candidate profile when manual drafting requires a name", async () => {
+  invoke.mockResolvedValueOnce({
+    data: null,
+    error: { context: Response.json({ code: "applicant_name_required" }, { status: 409 }) },
+  });
+  const job: Job = { title: "Engineer", company: "Example", location: "Remote", fitScore: 70, reasons: [], gaps: [], recommendation: "maybe" };
+  render(<MemoryRouter><TailoredApplication job={job} resume="Résumé heading" /></MemoryRouter>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Tailor Resume & Cover Letter" }));
+  const prompt = await screen.findByRole("alert");
+  expect(within(prompt).getByRole("link", { name: "Update your profile" })).toHaveAttribute("href", "/profile");
+  expect(screen.queryByText("Cover Letter", { exact: true })).not.toBeInTheDocument();
 });

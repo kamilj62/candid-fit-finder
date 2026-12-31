@@ -38,7 +38,7 @@ let authUser: unknown;
 let storedResume: string | null;
 let storedActiveResumes: Array<{ id: string; label: string; category: string; version: number; is_default: boolean; resume_text: string }>;
 let storedExtraResumeVersions: Array<{ id: string; resume_text: string }>;
-let storedProfile: unknown | null;
+let storedProfile: Record<string, unknown> | null;
 let searchJobsPayload: unknown | null;
 let quotaResponse: unknown;
 let persistenceResponse: unknown;
@@ -78,7 +78,7 @@ beforeEach(() => {
     { id: "81639c92-e478-48b8-9db5-8c6492793032", label: "AI ML", category: "AI/ML Engineer", version: 1, is_default: false, resume_text: "Python and model evaluation" },
   ];
   storedExtraResumeVersions = [];
-  storedProfile = null;
+  storedProfile = { full_name: "Example Applicant" };
   searchJobsPayload = null;
   quotaResponse = { run_id: runId };
   persistenceResponse = undefined;
@@ -137,8 +137,8 @@ beforeEach(() => {
       if (url.pathname === "/rest/v1/candidate_profiles") {
         expect(headers.get("authorization")).toBe("Bearer fixture-user-jwt");
         expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
-        expect(url.searchParams.get("select")).toBe("education,employment,certifications,projects,technical_skills,eligibility");
-        return Response.json(storedProfile === null ? [] : [storedProfile]);
+        expect(url.searchParams.get("select")).toContain("user_id,full_name,");
+        return Response.json(storedProfile === null ? [] : [{ user_id: userId, ...storedProfile }]);
       }
 
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
@@ -295,6 +295,17 @@ describe("Authenticated agent endpoint", () => {
 
     expect(response.status).toBe(400);
     expect(toolCalls()).toHaveLength(0);
+  });
+
+  it.each([null, { full_name: "owner@example.test" }])("prompts for a valid owner name before running tools (%j)", async (profile) => {
+    storedProfile = profile;
+    const response = await post({ ...request, applicantName: "Client Supplied" });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "applicant_name_required" });
+    expect(toolCalls()).toHaveLength(0);
+    expect(callsTo("/rest/v1/rpc/persist_agent_result")).toHaveLength(0);
+    expect(callsTo("/rest/v1/rpc/reserve_agent_run")).toHaveLength(0);
   });
 
   it("enforces the agent execution quota", async () => {
@@ -454,6 +465,7 @@ describe("Authenticated agent endpoint", () => {
 
   it("does not let run-agent bypass an authenticated profile eligibility conflict", async () => {
     storedProfile = {
+      ...storedProfile,
       education: [], employment: [], certifications: [], projects: [], technical_skills: [],
       eligibility: { current_enrollment: { status: "contradicted", degree_level: "doctoral", field_of_study: "Economics" } },
     };
@@ -474,7 +486,7 @@ describe("Authenticated agent endpoint", () => {
   });
 
   it("applies the same eligibility score adjustment to unresolved mandatory requirements during agent execution", async () => {
-    storedProfile = { education: [], employment: [], certifications: [], projects: [], technical_skills: [], eligibility: {} };
+    storedProfile = { ...storedProfile, education: [], employment: [], certifications: [], projects: [], technical_skills: [], eligibility: {} };
     searchJobsPayload = {
       jobs: [{ ...makeAgentJob(0), description: "Required: Python. Applicants must currently be enrolled in a doctoral program." }],
       meta: { failedQueries: 0 },

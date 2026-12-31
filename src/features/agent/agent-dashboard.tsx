@@ -6,14 +6,16 @@ import { ScoreExplanation } from "@/components/JobCard";
 import { MatchingEvidenceSummary } from "@/components/MatchingEvidenceSummary";
 import { buildMatchingPresentation } from "@/lib/matching-presentation";
 import { isScoreBreakdown } from "@/lib/scoring-breakdown";
-import { compareCompensation, formatCompensationItem, readCompensationDetails, usesHourlyAnnualization, type CompensationPreference } from "@/lib/compensation";
-import { resolveCompensation } from "../../../supabase/functions/search-jobs/compensation";
+import { compareCompensation, compensationForDisplay, formatCompensationItem, usesHourlyAnnualization, type CompensationPreference } from "@/lib/compensation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { isRecord } from "@/lib/function-responses";
+import { functionResponseCode, isRecord } from "@/lib/function-responses";
+import { ApplicantNamePrompt } from "@/components/ApplicantNamePrompt";
+import { CoverLetterPrintButton } from "@/components/CoverLetterPrintButton";
+import { APPLICANT_NAME_REQUIRED, confirmedApplicantName } from "../../../shared/applicant-name.ts";
 import { invokeMessage, messageFor, resumeLabel, type AgentResult, useRefreshWorkspace } from "./data";
 import { defaultSearchPreferences, loadSearchPreferences, saveSearchPreferences } from "./search-preferences";
 import { isInactiveHimalayasListing } from "./application-history";
@@ -30,7 +32,7 @@ const recommendationLabel: Record<FitRecommendation, string> = {
   skip: "Skip",
 };
 
-function toFitRecommendation(value: string): FitRecommendation {
+function toFitRecommendation(value: unknown): FitRecommendation {
   return value === "apply" || value === "skip" ? value : "maybe";
 }
 type QuotaSnapshot = {
@@ -94,8 +96,10 @@ export function AgentRunForm({ profile, resumes, userId, onComplete }: {
   const [resumeId, setResumeId] = useState(initial.resumeId);
   const [resumeSelectionMode, setResumeSelectionMode] = useState<"manual" | "automatic">(initial.resumeSelectionMode);
   const [busy, setBusy] = useState(false);
+  const [nameRequired, setNameRequired] = useState(false);
   const [quota, setQuota] = useState<QuotaSnapshot | null>(null);
   const titleTags = titles.split(",").map((title) => title.trim()).filter(Boolean);
+  const applicantNameMissing = !confirmedApplicantName(profile?.full_name);
 
   useEffect(() => {
     saveSearchPreferences(userId, {
@@ -121,12 +125,14 @@ export function AgentRunForm({ profile, resumes, userId, onComplete }: {
 
   async function run(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (applicantNameMissing) return;
     const targetTitles = [...new Set(titles.split(",").map((title) => title.trim()).filter(Boolean))];
     if (targetTitles.length < 1 || targetTitles.length > 3) {
       toast({ variant: "destructive", title: "Enter one to three target job titles" });
       return;
     }
     setBusy(true);
+    setNameRequired(false);
     setQuota(null);
     try {
       const { data, error } = await supabase.functions.invoke("run-agent", {
@@ -143,6 +149,7 @@ export function AgentRunForm({ profile, resumes, userId, onComplete }: {
       const returnedQuota = isRecord(data) ? quotaSnapshot(data.quota) : null;
       setQuota(returnedQuota);
       if (error) throw error;
+      if (isRecord(data) && data.code === APPLICANT_NAME_REQUIRED) setNameRequired(true);
       await onComplete();
       const state = isRecord(data) && isRecord(data.state) ? data.state : null;
       const partial = state?.status === "partial";
@@ -156,6 +163,10 @@ export function AgentRunForm({ profile, resumes, userId, onComplete }: {
             : "Review the results and any suggested drafts below.",
       });
     } catch (error) {
+      if (await functionResponseCode(error) === APPLICANT_NAME_REQUIRED) {
+        setNameRequired(true);
+        return;
+      }
       const errorQuota = await quotaFromError(error);
       setQuota(errorQuota.quota);
       try {
@@ -175,6 +186,7 @@ export function AgentRunForm({ profile, resumes, userId, onComplete }: {
   return (
     <Panel title="Your search mission">
       <p className="text-sm text-muted-foreground">Search and assessment settings start from your profile. Use one résumé or compare your active original versions per job.</p>
+      {(applicantNameMissing || nameRequired) && <ApplicantNamePrompt />}
       {zeroCostBetaMode && <p role="note" className="mt-3 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2.5 text-sm leading-5 text-foreground">Assisted mode uses existing job search, deterministic ranking, eligibility checks, and evidence explanations. Drafts use a plain template with only supplied résumé text. Optional external AI suggestions are off; review every result and draft yourself.</p>}
       {!resumes.length ? <EmptyState link="/resumes" action="Add a résumé">Add an original résumé version before starting an agent run.</EmptyState> : (
         <form onSubmit={run} className="space-y-3">
@@ -231,7 +243,7 @@ export function AgentRunForm({ profile, resumes, userId, onComplete }: {
               </select>
             </Field>
           </div>
-          <Button type="submit" disabled={busy || !resumeId}>{busy ? "Running…" : "Run agent"}</Button>
+          <Button type="submit" disabled={busy || !resumeId || applicantNameMissing}>{busy ? "Running…" : "Run agent"}</Button>
         </form>
       )}
     </Panel>
@@ -291,6 +303,7 @@ function TransferDraft({ result, job, alreadyTracked, onTransferred }: {
         <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{job.draft_resume}</p>
         <h4 className="mt-3 font-medium">Cover letter draft</h4>
         <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{job.draft_cover_letter}</p>
+        <div className="mt-3"><CoverLetterPrintButton draft={job.draft_cover_letter} /></div>
         <Button size="sm" variant="outline" className="mt-3" disabled={!canTransfer || busy} onClick={transfer}>
         {busy ? "Copying…" : "Copy draft to Applications"}
         </Button>
@@ -348,7 +361,7 @@ function ResultJobCard({ result, job, application, resumeOptions, compensationPr
   const selectedForPreparationLabel = typeof selectedResumeScoreLabel === "string" ? selectedResumeScoreLabel
     : selectedResumeFromOptions ? resumeLabel(selectedResumeFromOptions) : "Selected active résumé";
   const listingInactive = isInactiveHimalayasListing(listing);
-  const compensation = listingInactive ? undefined : readCompensationDetails(isRecord(listing.provider_metadata) ? listing.provider_metadata.compensationDetails : null) ?? resolveCompensation({
+  const compensation = listingInactive ? undefined : compensationForDisplay({
     title: listing.title, description: listing.description, salaryMin: listing.salary_min, salaryMax: listing.salary_max,
     salaryCurrency: listing.salary_currency, salaryPeriod: listing.salary_period,
     providerMetadata: isRecord(listing.provider_metadata) ? listing.provider_metadata : undefined,
@@ -384,7 +397,7 @@ function ResultJobCard({ result, job, application, resumeOptions, compensationPr
         selectedResumeLabel: !listingInactive && selectedForPreparationId ? selectedForPreparationLabel : undefined,
         resumeReason: !listingInactive && recommendedResume && Array.isArray(recommendedResume.reasons) ? recommendedResume.reasons.filter((item): item is string => typeof item === "string").slice(0, 2).join("; ") : undefined,
         compensationSummary: compensation && !listingInactive
-          ? `${compensation.items.length ? formatCompensationItem(compensation.items[0]) : compensation.disclosure === "unpaid" ? "Unpaid position" : compensation.disclosure === "undisclosed" ? "Compensation not disclosed" : "No reliable compensation amount identified"}${compensation.conflict ? " · provider and description amounts differ; provider amount remains authoritative" : ""}${compensationPreferenceResult ? ` · preference: ${compensationPreferenceResult}${usesHourlyAnnualization(compensationItem, compensationPreferenceResult) ? " (40 hours/week × 52 weeks/year assumption)" : ""}` : ""}`
+          ? `${compensation.items.length ? formatCompensationItem(compensation.items[0]) : compensation.disclosure === "unpaid" ? "Unpaid position" : compensation.disclosure === "undisclosed" ? "Compensation not disclosed" : "Compensation unavailable"}${compensation.conflict ? " · provider and description amounts differ; provider amount remains authoritative" : ""}${compensationPreferenceResult ? ` · preference: ${compensationPreferenceResult}${usesHourlyAnnualization(compensationItem, compensationPreferenceResult) ? " (40 hours/week × 52 weeks/year assumption)" : ""}` : ""}`
           : undefined,
         evidenceUnavailable: listingInactive,
       }} />

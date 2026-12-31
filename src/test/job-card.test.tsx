@@ -254,7 +254,7 @@ describe("JobCard recommendation labels", () => {
 
   it("shows description provenance, avoids assuming USD, and compares preferences without affecting fit", () => {
     render(<JobCard job={{ ...job, salaryMin: null, salaryMax: null, recommendation: "maybe", fitScore: 62,
-      compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, notes: [], items: [
+      compensationDetails: { version: 1, extractionRevision: 2, disclosure: "disclosed", conflict: false, notes: [], items: [
         { minimum: 70_000, maximum: 90_000, currency: null, period: "annual", type: "base", source: "description" },
       ] } }} rank={1} compensationPreference={{ minimum: 80_000, maximum: 120_000, currency: "USD" }} />);
     expect(screen.getByText(/70,000–90,000 · currency not specified · per year · extracted from description/)).toBeInTheDocument();
@@ -267,7 +267,19 @@ describe("JobCard recommendation labels", () => {
 
   it("does not render malformed compensation metadata as a salary claim", () => {
     render(<JobCard job={{ ...job, providerMetadata: { compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, items: Array(100).fill({}) } } }} rank={1} />);
-    expect(screen.getByText("N/A")).toBeInTheDocument();
+    expect(screen.getAllByText(/Compensation unavailable/).length).toBeGreaterThan(0);
+  });
+
+  it("rechecks a saved ShopBack listing and keeps its Jobicy attribution", () => {
+    render(<JobCard job={{ ...job, title: "Software Engineer Intern", company: "ShopBack", source: "Jobicy", sourceAttribution: "Jobicy",
+      sourceUrl: "https://jobicy.com/jobs/synthetic-shopback-listing",
+      description: "ShopBack powers over US$5.5 billion in annual sales. The internship requires 6 months.",
+      providerMetadata: { compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, items: [
+        { minimum: 5.5, maximum: 5.5, currency: "USD", period: "annual", type: "other", source: "description" },
+      ] } } }} rank={1} />);
+    expect(screen.getAllByText(/Compensation unavailable/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\$6[–-]\$6|\$5\.5/)).not.toBeInTheDocument();
+    expect(screen.getByText("Source · Jobicy")).toBeInTheDocument();
   });
 
   it("hides expired Himalayas listing evidence and preparation details", () => {

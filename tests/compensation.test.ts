@@ -1,8 +1,67 @@
 import { describe, expect, it } from "vitest";
 import { extractDescriptionCompensation, providerMetadataForPersistence, resolveCompensation } from "../supabase/functions/search-jobs/compensation";
-import { compareCompensation, formatCompensationItem, readCompensationDetails, usesHourlyAnnualization } from "../src/lib/compensation";
+import { compareCompensation, compensationForDisplay, formatCompensationItem, readCompensationDetails, usesHourlyAnnualization } from "../src/lib/compensation";
+
+const shopBackDescription = "ShopBack now powers over US$5.5 billion in annual sales and half a million transactions a day. Minimum commitment period of 6 months, full-time.";
 
 describe("compensation extraction", () => {
+  it("does not extract ShopBack's annual sales or commitment period as intern pay", () => {
+    expect(extractDescriptionCompensation(shopBackDescription, "Software Engineer Intern"))
+      .toMatchObject({ items: [], disclosure: "unknown" });
+  });
+
+  it.each([
+    "The business processes USD 27 million per year in sales.",
+    "We have 6 years of experience and process 25 transactions per day.",
+    "The salary review takes place after 6 months.",
+    "The pay rate is confidential. Expect to handle 25 requests per hour.",
+    "The company paid USD 250,000 per month for office space.",
+    "The salary bands run from USD 90,000 to CAD 115,000 per year.",
+    "Base salary is USD 90–125k per year.",
+    "Base salary is USD 85 000 per year.",
+    "Base salary is USD 90,000 - -USD 120,000 per year.",
+  ])("does not turn unrelated or inconsistent figures into compensation (%s)", (description) => {
+    expect(extractDescriptionCompensation(description).items).toEqual([]);
+  });
+
+  it("keeps cents, actual low rates, and valid ranges next to unrelated business figures", () => {
+    const items = extractDescriptionCompensation(
+      "ShopBack powers over US$5.5 billion in annual sales, but base pay is SGD 1,200-1,800 per month. Contributors receive USD 6.50 per task.",
+    ).items;
+    expect(items).toEqual([
+      expect.objectContaining({ minimum: 1_200, maximum: 1_800, currency: "SGD", period: "monthly", source: "description" }),
+      expect.objectContaining({ minimum: 6.5, maximum: 6.5, currency: "USD", period: "task", source: "description" }),
+    ]);
+    expect(formatCompensationItem(items[1])).toBe("$6.50 · per task · task · extracted from description");
+  });
+
+  it("does not borrow currency from a location or cadence from a neighboring statement", () => {
+    const items = extractDescriptionCompensation("For candidates in the USA, salary is $75,000–$95,000 plus an annual bonus of $5,000.").items;
+    expect(items).toEqual([
+      expect.objectContaining({ minimum: 75_000, maximum: 95_000, currency: null, period: "unknown", type: "base" }),
+      expect.objectContaining({ minimum: 5_000, maximum: 5_000, currency: null, period: "annual", type: "bonus" }),
+    ]);
+  });
+
+  it("revalidates old description amounts while preserving structured provider pay and attribution", () => {
+    const stale = { version: 1, disclosure: "disclosed", conflict: false, notes: [], items: [
+      { minimum: 5.5, maximum: 5.5, currency: "USD", period: "annual", type: "other", source: "description" },
+    ] };
+    const job = { title: "Software Engineer Intern", description: shopBackDescription, salaryMin: null, salaryMax: null };
+    expect(readCompensationDetails(stale)?.version).toBe(1);
+    expect(compensationForDisplay(job, stale)).toMatchObject({ version: 1, extractionRevision: 2, disclosure: "unknown", items: [] });
+    expect(compensationForDisplay({ ...job, salaryMin: 1_200, salaryMax: 1_800, salaryCurrency: "SGD", salaryPeriod: "monthly" }, stale).items)
+      .toEqual([expect.objectContaining({ minimum: 1_200, maximum: 1_800, currency: "SGD", period: "monthly", source: "provider_structured" })]);
+  });
+
+  it("preserves multiple currency-bearing ranges connected to an explicit salary heading", () => {
+    const result = extractDescriptionCompensation("Salary range:\nUSD 90,000–110,000 for California and USD 75,000–95,000 annually for other locations.");
+    expect(result.items).toEqual([
+      expect.objectContaining({ minimum: 90_000, maximum: 110_000, currency: "USD", period: "unknown" }),
+      expect.objectContaining({ minimum: 75_000, maximum: 95_000, currency: "USD", period: "annual" }),
+    ]);
+  });
+
   it("extracts annual base ranges and keeps an explicitly separate signing bonus", () => {
     const result = extractDescriptionCompensation("Base salary is USD 100,000–USD 125,000 per year plus a signing bonus of USD 5,000.");
     expect(result.items).toEqual(expect.arrayContaining([

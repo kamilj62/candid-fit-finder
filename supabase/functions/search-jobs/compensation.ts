@@ -3,6 +3,7 @@ import type { NormalizedJobRecord } from "./providers/types.ts";
 export type CompensationPeriod = "annual" | "monthly" | "weekly" | "daily" | "hourly" | "contract" | "task" | "unknown";
 export type CompensationKind = "base" | "total" | "ote" | "bonus" | "commission" | "equity" | "contract" | "task" | "other";
 export type CompensationDisclosure = "disclosed" | "unpaid" | "undisclosed" | "unknown";
+export const COMPENSATION_EXTRACTION_REVISION = 2;
 
 export interface CompensationItem {
   minimum: number | null;
@@ -18,6 +19,7 @@ export interface CompensationItem {
 
 export interface CompensationDetails {
   version: 1;
+  extractionRevision?: typeof COMPENSATION_EXTRACTION_REVISION;
   disclosure: CompensationDisclosure;
   items: CompensationItem[];
   conflict: boolean;
@@ -35,9 +37,14 @@ export function providerMetadataForPersistence(provider: string, providerMetadat
 const MAX_DESCRIPTION_CHARS = 30_000;
 const MAX_ITEMS = 20;
 const CURRENCY_CODES = "USD|CAD|AUD|NZD|EUR|GBP|JPY|CNY|INR|CHF|SEK|NOK|DKK|SGD|HKD|MXN|BRL|ZAR|PLN|CZK|AED";
-const AMOUNT_TOKEN = new RegExp(`(?:(?<before>${CURRENCY_CODES})\\b\\s*)?(?<symbol>US\\$|CA\\$|A\\$|NZ\\$|C\\$|€|£|₹|¥|\\$)?\\s*(?<amount>\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)(?<scale>\\s*(?:k|m|million|thousand)\\b)?(?:\\s*(?<after>${CURRENCY_CODES})\\b)?`, "gi");
+const AMOUNT_TOKEN = new RegExp(`(?:(?<before>${CURRENCY_CODES})\\b\\s*)?(?<symbol>US\\$|CA\\$|A\\$|NZ\\$|C\\$|SG?\\$|HK\\$|€|£|₹|¥|\\$)?\\s*(?<amount>\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)(?<scale>\\s*(?:k|m|million|thousand)\\b)?(?:\\s*(?<after>${CURRENCY_CODES})\\b)?`, "gi");
+const PAY_LABEL = /\b(?:(?:annual|yearly|monthly|weekly|daily|hourly|fixed)\s+)?(?:salary|compensation|total comp|remuneration|wages?|stipend|pay\s+(?:range|rate|band)|base band|pay|(?:hourly|daily|day|contractor)\s+rate|(?:potential|on[- ]target)\s+earnings|ote|bonus|commission|equity|(?:(?:fixed|contract|project|engagement|task|review)\s+)+fee|task\s+(?:rate|payment)|(?:jahres)?(?:grund)?gehalt|vergütung)(?:[\s:=()]+(?:range|band|starts?|starting|at|is|of|from|between|to|up|minimum|maximum|no|more|less|than|capped|expected|estimated|will|be|gross|net|annual|annually|monthly|weekly|daily|hourly|per|year|annum|month|week|day|hour|for this (?:role|position|job)))*[\s:=()]*$/i;
+const PAY_UNIT_SUFFIX = /^\s*(?:\(\s*)?(?:(?:gross|brutto)\s+)?((?:per\s+|\/\s*|an?\s+)(?:hour|day|week|month|year|annum)|pro\s+(?:jahr|monat)|annually|yearly|monthly|weekly|daily|hourly|p\.a\.|(?:per|for each|each)\s+(?:(?:accepted|completed)\s+)?(?:task|review|item))(?=[\s.,;:)]|$)/i;
+const NON_PAY_SUFFIX = /^\s*(?:[-–]\s*)?(?:thousand|million|billion|trillion|b|bn|tn|hours?|hrs?|days?|weeks?|months?|years?|transactions?|sales|customers?|users?|members?|employees?|partners?|requests?|shares?|points?|(?:in|of|worth of)\s+(?:(?:annual|total|gross|net|company)\s+)*(?:sales|transactions?|revenue|funding|financing|cashback|reimbursements?|expenses?)|(?:equipment|travel|office|marketing)\s+budget|(?:for|towards?|to cover)\s+(?:(?:the|your)\s+)?(?:equipment|travel|office space|application fees?|background checks?))\b/i;
+const PAYMENT_ACTION = /\b(?:you|contributors?|interns?|employees?|candidates?|we|(?:this|the)\s+(?:role|position|job)|(?:project|engagement)\s+contract)\s+(?:(?:will|can|are|be|typically)\s+)*(?:paid|pays?|receives?|earns?)\s+(?:(?:a|an|fixed|gross|up to|at least)\s+)*$/i;
+const PAY_KIND_SUFFIX = /^\s*(?:(?:annual|yearly|monthly|weekly|daily|hourly|fixed|signing|base)\s+)*(?:salary|wages?|stipend|bonus|commission|(?:engagement|contract|project|task|review)\s+fee)\b/i;
 
-interface AmountToken { start: number; end: number; value: number; currency: string | null; explicitCurrency: boolean }
+interface AmountToken { start: number; end: number; value: number; currency: string | null; explicitCurrency: boolean; scaled: boolean }
 
 export function extractDescriptionCompensation(description: string, jobTitle?: string): { items: CompensationItem[]; disclosure: CompensationDisclosure; notes: string[] } {
   const text = description.slice(0, MAX_DESCRIPTION_CHARS);
@@ -49,11 +56,13 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
   }
   const explicitUndisclosed = /\b(?:compensation|salary|pay)\s+(?:is\s+)?(?:not disclosed|undisclosed|not provided|not specified|has not been provided)\b|\b(?:salary|compensation) details (?:are|were) not (?:listed|provided|disclosed)\b|\b(?:has|have) not provided (?:a|any) (?:salary|compensation|pay) (?:figure|information|details)\b|\bno (?:salary|compensation|pay) information (?:was|is) published\b/i.test(text);
   const items: CompensationItem[] = [];
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/).slice(0, 500);
+  const sentences = text.replace(/(\b(?:salary|compensation|wages?|pay|stipend)(?:\s+(?:range|band|rate))?\s*:)\s*\n\s*(?=[^\n])/gi, "$1 ")
+    .split(/(?<=[.!?])\s+|\n+/).slice(0, 500);
   let previousSentenceCompensationType: CompensationKind | undefined;
   for (const sentence of sentences) {
+    const precedingType = previousSentenceCompensationType;
+    previousSentenceCompensationType = undefined;
     if (refersToDifferentRole(sentence, jobTitle)) continue;
-    if (/\b(?:revenue|funding|raised|financing|valuation|equipment budget|home.office budget|wellness reimbursement|benefit allowance)\b/i.test(sentence)) continue;
     const itemsBeforeSentence = items.length;
     const tokens: AmountToken[] = [];
     AMOUNT_TOKEN.lastIndex = 0;
@@ -63,7 +72,10 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
       if (/^\s*%/.test(sentence.slice(tokenEnd, tokenEnd + 2))) continue;
       const before = groups.before?.toUpperCase();
       const after = groups.after?.toUpperCase();
-      const currency = before || after || symbolCurrency(groups.symbol, sentence);
+      const symbol = symbolCurrency(groups.symbol);
+      const currencies = new Set([before, after, symbol].filter(Boolean));
+      if (currencies.size > 1) continue;
+      const currency = before || after || symbol;
       let value = parseAmount(groups.amount ?? "", currency, sentence);
       const scale = groups.scale?.trim().toLowerCase();
       if (value === null) continue;
@@ -72,8 +84,8 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
       if (!Number.isFinite(value) || value < 0 || value > 1_000_000_000) continue;
       const start = match.index ?? 0;
       const malformedNegative = /[-−]\s*$/.test(sentence.slice(Math.max(0, start - 8), start));
-      if (malformedNegative) continue;
-      tokens.push({ start, end: start + match[0].length, value, currency, explicitCurrency: Boolean(before || after || groups.symbol) });
+      if (malformedNegative && !(tokens.length && /^\s*-\s*$/.test(sentence.slice(tokens.at(-1)!.end, start)))) continue;
+      tokens.push({ start, end: start + match[0].length, value, currency, explicitCurrency: Boolean(before || after || groups.symbol), scaled: Boolean(scale) });
     }
     if (!tokens.length) {
       if (/\bcommission(?:-only|\s+only)\b/i.test(sentence)) items.push({ minimum: null, maximum: null, currency: null, period: "unknown", type: "commission", source: "description" });
@@ -81,15 +93,10 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
       if (items.length === itemsBeforeSentence && /\bcommission\b/i.test(sentence) && /\b\d+(?:[.,]\d+)?\s*%/.test(sentence)) items.push({ minimum: null, maximum: null, currency: null, period: "unknown", type: "commission", source: "description" });
       continue;
     }
-    const moneyContext = /\b(?:salary|compensation|pay|rate|earnings|remuneration|wage|stipend|commission|bonus|equity|total comp|on.target earnings|ote|per (?:hour|day|week|month|year|annum|task)|each task|completed task)\b/i.test(sentence);
-    if (!moneyContext && !tokens.some((token) => token.explicitCurrency)) continue;
-    const used = new Set<number>();
+    let previousRangeEnd: number | undefined;
     for (let index = 0; index < tokens.length; index++) {
-      if (used.has(index)) continue;
       const current = tokens[index];
       const next = tokens[index + 1];
-      const localMoneyContext = sentence.slice(Math.max(0, current.start - 35), Math.min(sentence.length, current.end + 35));
-      if (!current.explicitCurrency && !/\b(?:salary|compensation|pay|rate|earnings|remuneration|wage|stipend|commission|bonus|equity|total comp|on.target earnings|ote|per (?:hour|day|week|month|year|annum|task)|each task|completed task)\b/i.test(localMoneyContext)) continue;
       if (isScheduleHours(sentence, current.start, current.end)) continue;
       const localBefore = sentence.slice(Math.max(0, current.start - 65), current.start);
       const localAfter = sentence.slice(current.end, Math.min(sentence.length, current.end + 45));
@@ -103,9 +110,24 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
           /^(?:and\s+(?:(?:tops?|caps?)\s+out\s+at|up\s+to|no\s+more\s+than|a\s+maximum\s+of)|to\s+up\s+to)$/i.test(gap) ||
           /^and$/i.test(gap) && /\b(?:between|range|band|from|starts?\s+at|minimum\s+of)\b/i.test(sentence.slice(Math.max(0, current.start - 70), current.start));
         if (rangeWord) {
+          const previousItem = items.length > itemsBeforeSentence ? items[items.length - 1] : undefined;
+          const explicitCurrency = current.explicitCurrency || next.explicitCurrency;
+          const repeatedRangeLabel = /(?:^|;)\s*(?:In [A-Z][A-Za-z .'-]{1,35},\s*)?the range\s+(?:is\s*)?$/i.test(sentence.slice(0, current.start));
+          const joinedRange = previousRangeEnd !== undefined && /^(?:\s+(?:in|for) [A-Z][\w .'-]{1,35})?\s*(?:[,;]\s*(?:and\s+)?|\band\s+)(?:(?:in|for) [A-Z][\w .'-]{1,35},\s*)?$/i
+            .test(sentence.slice(previousRangeEnd, current.start));
+          const contextualType = explicitCurrency && (repeatedRangeLabel || joinedRange)
+            ? previousItem?.type ?? precedingType : undefined;
+          const ambiguousScale = current.scaled !== next.scaled && (current.scaled ? next.value : current.value) < 1_000;
+          if (isNonPayAmount(sentence, current.end) || isNonPayAmount(sentence, next.end) ||
+            isScheduleHours(sentence, next.start, next.end) || ambiguousScale ||
+            (current.currency && next.currency && current.currency !== next.currency) ||
+            (!contextualType && !hasPayEvidence(sentence, current.start, next.end, explicitCurrency))) {
+            index++;
+            continue;
+          }
           const nextType = classifyTypeAround(sentence, next.start);
           if (/(?:-|–|—|\bto\b|\bthrough\b)\s*$/.test(sentence.slice(next.end))) {
-            used.add(index); used.add(index + 1); index++;
+            index++;
             continue;
           }
           const afterRange = sentence.slice(next.end, tokens[index + 2]?.start ?? sentence.length);
@@ -113,37 +135,29 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
             /\b(?:[Ii][Nn])\s+([A-Z][A-Za-z .'-]{1,35}?)(?:\s+(?:and|the|salary|base|range|band|is)\b|,|;|$)/.exec(afterRange)?.[1]?.trim() ??
             /\bfor\s+((?:US|U\.S\.|United States|California|New York(?: City)?|Massachusetts|Texas|Washington|Ontario|British Columbia|Australia|Canada|Europe|EMEA|APAC)(?:\s+locations?)?)\b/i.exec(afterRange)?.[1] ??
             (/\bother locations\b/i.test(afterRange) ? "other locations" : undefined);
-          const localPeriod = periodAround(sentence, current.start, next.end, type);
-          const trailingSharedPeriod = tokens.length >= 4 ? classifyPeriod(sentence.slice(tokens.at(-1)!.end)) : "unknown";
-          const rangePeriod = localPeriod !== "unknown" ? localPeriod : trailingSharedPeriod !== "unknown" ? trailingSharedPeriod : type === "contract" ? "contract" : localPeriod;
+          const rangePeriod = periodAround(sentence, current.start, next.end);
           if (current.value > next.value) {
             notes.push("A reversed compensation range was ignored because its bounds are inconsistent.");
-            used.add(index); used.add(index + 1); index++;
+            index++;
             continue;
           }
           const scopeValue = index > 0 && locationScope ? locationScope : scope ?? locationScope;
           const resolvedScope = scopeValue ? cleanScope(scopeValue) : scope ? cleanScope(scope) : undefined;
           const itemType = nextType === type ? type : type === "other" ? nextType : type;
           const hours = scheduleFlags(sentence, current.start, next.end, text);
-          const previousItem = items.length > itemsBeforeSentence ? items[items.length - 1] : undefined;
-          const contextualType = itemType === "other" && /\bthe range\b/i.test(sentence.slice(Math.max(0, current.start - 55), current.start))
-            ? previousItem?.type ?? (/^\s*(?:In\s+[A-Z][A-Za-z .'-]{1,35},\s*)?the range\b/i.test(sentence) ? previousSentenceCompensationType : undefined)
-            : undefined;
-          const contextualPeriod = rangePeriod === "unknown" && contextualType && previousItem?.period !== "unknown" ? previousItem?.period ?? "unknown" : rangePeriod;
-          items.push({ minimum: current.value, maximum: next.value, currency: current.currency ?? next.currency, period: contextualPeriod, type: contextualType ?? itemType, source: "description", ...(resolvedScope ? { scope: resolvedScope } : {}), ...hours });
-          used.add(index); used.add(index + 1); index++;
+          items.push({ minimum: current.value, maximum: next.value, currency: current.currency ?? next.currency, period: rangePeriod, type: contextualType ?? itemType, source: "description", ...(resolvedScope ? { scope: resolvedScope } : {}), ...hours });
+          previousRangeEnd = next.end;
+          index++;
           continue;
         }
       }
+      if (isNonPayAmount(sentence, current.end) || !hasPayEvidence(sentence, current.start, current.end, current.explicitCurrency)) continue;
       const beforeText = sentence.slice(Math.max(0, current.start - 90), current.start).toLowerCase();
       const afterText = sentence.slice(current.end, Math.min(sentence.length, current.end + 35)).toLowerCase();
-      const localPeriod = periodAround(sentence, current.start, current.end, type);
-      const contextualPeriod = localPeriod;
-      const period = contextualPeriod === "unknown" && type === "contract" ? "contract"
-        : contextualPeriod === "unknown" && type === "task" ? "task" : contextualPeriod;
+      const period = periodAround(sentence, current.start, current.end);
       const cleanBefore = beforeText.replace(new RegExp(`\\b(?:${CURRENCY_CODES})\\b`, "gi"), " ").replace(/[€£₹¥$]/g, " ");
       if (/[-–—]\s*$/.test(afterText) || /\bto\s*$/.test(afterText)) continue;
-      if (/^\s*(?:-|–|—|to)\s*(?:(?:USD|CAD|AUD|NZD|EUR|GBP|JPY|CNY|INR|CHF|SEK|NOK|DKK|SGD|HKD|MXN|BRL|ZAR|PLN|CZK|AED|US\$|CA\$|A\$|NZ\$|C\$|€|£|₹|¥|\$)\s*)?\d/i.test(afterText)) {
+      if (/^\s*(?:-|–|—|to\b)\s*[-−]?\s*(?:(?:USD|CAD|AUD|NZD|EUR|GBP|JPY|CNY|INR|CHF|SEK|NOK|DKK|SGD|HKD|MXN|BRL|ZAR|PLN|CZK|AED|US\$|CA\$|A\$|NZ\$|C\$|SG?\$|HK\$|€|£|₹|¥|\$)\s*)?\d/i.test(afterText)) {
         notes.push("A compensation range with an invalid or unsupported bound was ignored.");
         continue;
       }
@@ -151,9 +165,7 @@ export function extractDescriptionCompensation(description: string, jobTitle?: s
       const maximumOnly = /\b(?:up to|maximum(?: of)?|no more than|capped at|caps? at|upper limit(?: for [a-z ]+)?(?: is)?)\s*$/.test(cleanBefore);
       if (minimumOnly) items.push({ minimum: current.value, maximum: null, currency: current.currency, period, type, source: "description", ...(scope ? { scope: cleanScope(scope) } : {}), ...scheduleFlags(sentence, current.start, current.end, text) });
       else if (maximumOnly) items.push({ minimum: null, maximum: current.value, currency: current.currency, period, type, source: "description", ...(scope ? { scope: cleanScope(scope) } : {}), ...scheduleFlags(sentence, current.start, current.end, text) });
-      else if (type === "bonus" || type === "commission" || type === "equity" || type === "task" || type === "contract") {
-        items.push({ minimum: current.value, maximum: current.value, currency: current.currency, period, type, source: "description", ...(scope ? { scope: cleanScope(scope) } : {}), ...scheduleFlags(sentence, current.start, current.end, text) });
-      } else if (current.explicitCurrency || /\b(?:salary|compensation|pay|rate|earnings|remuneration|wage|stipend)\b/.test(beforeText + afterText)) {
+      else {
         items.push({ minimum: current.value, maximum: current.value, currency: current.currency, period, type, source: "description", ...(scope ? { scope: cleanScope(scope) } : {}), ...scheduleFlags(sentence, current.start, current.end, text) });
       }
     }
@@ -194,7 +206,7 @@ export function resolveCompensation(job: Pick<NormalizedJobRecord, "salaryMin" |
   const items = [...structured, ...descItems].slice(0, MAX_ITEMS);
   const incompleteNote = job.descriptionTruncated || job.descriptionCompleteness === "excerpt" || job.descriptionCompleteness === "unknown"
     ? ["The job description is incomplete or excerpted; compensation details may be missing."] : [];
-  return { version: 1, disclosure: items.length ? "disclosed" : extracted.disclosure, items, conflict,
+  return { version: 1, extractionRevision: COMPENSATION_EXTRACTION_REVISION, disclosure: items.length ? "disclosed" : extracted.disclosure, items, conflict,
     notes: [...new Set([...extracted.notes, ...incompleteNote, ...(conflict ? ["Structured provider compensation differs from compensation stated in the description; both are shown without overwriting provider data."] : [])])].slice(0, 8) };
 }
 
@@ -310,30 +322,42 @@ function hasTaskUnitContext(text: string, position: number): boolean {
     /\b(?:task|review|item)\s+(?:fee|rate|compensation|payment)\b/i.test(nearby);
 }
 
-function periodAround(text: string, start: number, end: number, type: CompensationKind): CompensationPeriod {
-  if (type !== "bonus") {
-    const local = classifyPeriod(text.slice(Math.max(0, start - 50), Math.min(text.length, end + 48)));
-    if (local !== "unknown") return local;
-    // A cadence that opens the same salary/total-compensation sentence governs its range.
-    if ((type === "base" || type === "total") && /^\s*(?:annual(?:ly)?|yearly|monthly|weekly|daily|hourly)\b/i.test(text)) return classifyPeriod(text.slice(0, 40));
-    return "unknown";
-  }
-  const bonusMatches = [...text.matchAll(/\b(?:bonus|incentive)\b/gi)]
-    .filter((match) => Math.abs((match.index ?? 0) - start) <= 80);
-  const nearest = bonusMatches.sort((a, b) => Math.abs((a.index ?? 0) - start) - Math.abs((b.index ?? 0) - start))[0];
-  if (!nearest) return "unknown";
-  const bonusStart = nearest.index ?? 0;
-  return classifyPeriod(text.slice(Math.max(start - 20, bonusStart - 18), Math.min(end + 32, bonusStart + nearest[0].length + 42)));
+function hasPayEvidence(text: string, start: number, end: number, explicitCurrency: boolean): boolean {
+  const before = text.slice(Math.max(0, start - 100), start);
+  const after = text.slice(end, end + 75);
+  if (PAY_LABEL.test(before)) return true;
+  if (!explicitCurrency) return false;
+  if (PAYMENT_ACTION.test(before) || PAY_KIND_SUFFIX.test(after)) return true;
+  // A price or a cadence can occur in business and scheduling statistics.
+  // Permit a standalone monetary rate or a clearly joined additional rate.
+  return PAY_UNIT_SUFFIX.test(after) && (/^\s*(?:[•*-]\s*)?$/.test(text.slice(0, start)) ||
+    /(?:,|;|\bplus)\s+(?:(?:a|an|variable|fixed|additional)\s+)*$/i.test(before));
+}
+
+function isNonPayAmount(text: string, end: number): boolean {
+  const after = text.slice(end, end + 100);
+  const cadence = PAY_UNIT_SUFFIX.exec(after);
+  return /^\s+\d/.test(after) || NON_PAY_SUFFIX.test(after) || Boolean(cadence && NON_PAY_SUFFIX.test(after.slice(cadence[0].length)));
+}
+
+function periodAround(text: string, start: number, end: number): CompensationPeriod {
+  const after = text.slice(end, end + 75);
+  const suffix = PAY_KIND_SUFFIX.exec(after)?.[0] ?? "";
+  const trailing = PAY_UNIT_SUFFIX.exec(after.slice(suffix.length))?.[1];
+  if (trailing) return classifyPeriod(trailing.replace(/^\//, "per "));
+  const label = PAY_LABEL.exec(text.slice(Math.max(0, start - 100), start))?.[0] ?? "";
+  if (/\bjahres(?:grund)?gehalt\b/i.test(label)) return "annual";
+  return classifyPeriod(label || suffix);
 }
 
 function classifyPeriod(text: string): CompensationPeriod {
   if (/\b(?:(?:per|for each|each)\s+(?:(?:accepted|completed)\s+)?(?:task|review|item)|(?:task|review|item)\s+(?:fee|rate|compensation|payment))\b/i.test(text)) return "task";
-  if (/\b(?:fixed engagement fee|fixed contract|fixed|project|contract) (?:fee|rate|compensation|amount)\b|\bfixed engagement fee\b|\b\d+\s*[- ]month\s+project contract\b/i.test(text)) return "contract";
+  if (/\b(?:(?:fixed|engagement|project|contract)\s+)+fee\b|\bfixed contract (?:rate|compensation|amount)\b/i.test(text)) return "contract";
   if (/\b(?:hourly|per hour|\/\s*hour|an hour)\b/i.test(text)) return "hourly";
   if (/\b(?:daily|per day|a day|day rate|rate per day|\/\s*day)\b/i.test(text)) return "daily";
   if (/\b(?:weekly|per week|a week|\/\s*week)\b/i.test(text)) return "weekly";
   if (/\b(?:monthly|per month|a month|\/\s*month|pro monat)\b/i.test(text)) return "monthly";
-  if (/\b(?:annual(?:ly)?|yearly|per year|a year|per annum|p\.a\.|\/\s*year|pro jahr)\b/i.test(text)) return "annual";
+  if (/\b(?:annual(?:ly)?|yearly|per year|a year|per annum|\/\s*year|pro jahr)\b|\bp\.a\.(?=\s|$)/i.test(text)) return "annual";
   return "unknown";
 }
 
@@ -349,7 +373,8 @@ function periodFrom(value: string): CompensationPeriod {
   return "unknown";
 }
 
-function symbolCurrency(symbol: string | undefined, text: string): string | null {
+function symbolCurrency(symbol: string | undefined): string | null {
+  symbol = symbol?.toUpperCase();
   if (symbol === "€") return "EUR";
   if (symbol === "£") return "GBP";
   if (symbol === "₹") return "INR";
@@ -357,10 +382,8 @@ function symbolCurrency(symbol: string | undefined, text: string): string | null
   if (symbol === "CA$" || symbol === "C$") return "CAD";
   if (symbol === "A$") return "AUD";
   if (symbol === "NZ$") return "NZD";
-  if (symbol === "¥") return null;
-  if (symbol === "$" && /\b(?:united states|usa|u\.s\.|usd)\b/i.test(text)) return "USD";
-  if (symbol === "$" && /\b(?:canada|cad)\b/i.test(text)) return "CAD";
-  if (symbol === "$" && /\b(?:australia|aud)\b/i.test(text)) return "AUD";
+  if (symbol === "S$" || symbol === "SG$") return "SGD";
+  if (symbol === "HK$") return "HKD";
   return null;
 }
 

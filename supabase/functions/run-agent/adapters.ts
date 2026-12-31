@@ -6,6 +6,7 @@ import type {
 } from "./tools.ts";
 
 import { isRecord } from "../_shared/http.ts";
+import { APPLICANT_NAME_REQUIRED } from "../../../shared/applicant-name.ts";
 
 type Endpoint =
   | "search-jobs"
@@ -17,6 +18,7 @@ interface AdapterConfig {
   anonKey: string;
   accessToken: string;
   fetcher?: typeof fetch;
+  onApplicantNameRequired?: () => void;
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -123,6 +125,10 @@ export function createAgentTools(
     );
 
     if (!response.ok) {
+      if (endpoint === "tailor-application" && response.status === 409 && config.onApplicantNameRequired) {
+        const error: unknown = await response.json().catch(() => null);
+        if (isRecord(error) && error.code === APPLICANT_NAME_REQUIRED) config.onApplicantNameRequired();
+      }
       throw new Error(
         `Agent tool ${endpoint} failed (${response.status})`,
       );

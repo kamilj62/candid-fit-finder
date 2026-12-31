@@ -15,7 +15,7 @@ import TailoredApplication from "@/components/TailoredApplication";
 import type { Tables } from "@/integrations/supabase/types";
 import type { ScoreBreakdown } from "../../supabase/functions/search-jobs/fit.ts";
 import { isScoreBreakdown } from "@/lib/scoring-breakdown";
-import { compareCompensation, formatCompensationItem, readCompensationDetails, usesHourlyAnnualization, type CompensationDetails, type CompensationPreference } from "@/lib/compensation";
+import { compareCompensation, compensationForDisplay, formatCompensationItem, usesHourlyAnnualization, type CompensationDetails, type CompensationPreference } from "@/lib/compensation";
 import { MatchingEvidenceSummary } from "@/components/MatchingEvidenceSummary";
 import { buildMatchingPresentation } from "@/lib/matching-presentation";
 export type JobScoreBreakdown = ScoreBreakdown;
@@ -304,7 +304,12 @@ const JobCard = ({
   const salaryText = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency, job.salaryPeriod);
   const salaryRangeTexts = job.salaryRanges?.map((range) => formatSalary(range.minimum, range.maximum, range.currency, range.period))
     .filter((value) => value !== "N/A") ?? [];
-  const compensationDetails = job.compensationDetails ?? readCompensationDetails(job.providerMetadata?.compensationDetails);
+  const cachedCompensation = job.compensationDetails ?? job.providerMetadata?.compensationDetails;
+  const compensationDetails = cachedCompensation !== undefined || job.description ? compensationForDisplay({
+    title: job.title, description: job.description ?? "", salaryMin: job.salaryMin ?? null, salaryMax: job.salaryMax ?? null,
+    salaryCurrency: job.salaryCurrency, salaryPeriod: job.salaryPeriod, salaryRanges: job.salaryRanges,
+    descriptionCompleteness: job.descriptionCompleteness, descriptionTruncated: job.descriptionTruncated, providerMetadata: job.providerMetadata,
+  }, cachedCompensation) : undefined;
   const compensationItems = compensationDetails?.items ?? [];
   const comparableItems = compensationItems.filter((item) => item.type === "base" || item.type === "total" || item.type === "ote");
   const primaryCompensation = compensationDetails?.conflict || comparableItems.length > 1 ? undefined : comparableItems[0] ?? compensationItems[0];
@@ -352,7 +357,7 @@ const JobCard = ({
     selectedResumeLabel: effectiveResumeId ? effectiveResumeLabel : undefined,
     resumeReason: job.resumeSelectionReason,
     compensationSummary: compensationDetails
-      ? `${compensationItems.length ? formatCompensationItem(compensationItems[0]) : compensationDetails.disclosure === "unpaid" ? "Unpaid position" : compensationDetails.disclosure === "undisclosed" ? "Compensation not disclosed" : "No reliable compensation amount identified"}${compensationDetails.conflict ? " · provider and description amounts differ; provider amount remains authoritative" : ""}${compensationPreferenceResult ? ` · preference: ${compensationPreferenceResult}${usesHourlyAnnualization(primaryCompensation, compensationPreferenceResult) ? " (40 hours/week × 52 weeks/year assumption)" : ""}` : ""}`
+      ? `${compensationItems.length ? formatCompensationItem(compensationItems[0]) : compensationDetails.disclosure === "unpaid" ? "Unpaid position" : compensationDetails.disclosure === "undisclosed" ? "Compensation not disclosed" : "Compensation unavailable"}${compensationDetails.conflict ? " · provider and description amounts differ; provider amount remains authoritative" : ""}${compensationPreferenceResult ? ` · preference: ${compensationPreferenceResult}${usesHourlyAnnualization(primaryCompensation, compensationPreferenceResult) ? " (40 hours/week × 52 weeks/year assumption)" : ""}` : ""}`
       : undefined,
     evidenceUnavailable: providerEvidenceUnavailable,
   });
@@ -420,7 +425,9 @@ const JobCard = ({
                 ? `${formatCompensationItem(compensationItems[0])}${compensationItems.length > 1 ? ` · ${compensationItems.length - 1} additional compensation item(s)` : ""}`
                 : compensationDetails?.disclosure === "unpaid" ? "Unpaid position"
                 : compensationDetails?.disclosure === "undisclosed" ? "Compensation not disclosed"
-                : salaryRangeTexts.length ? salaryRangeTexts.join("; ") : salaryText}
+                : compensationDetails ? "Compensation unavailable"
+                : salaryRangeTexts.length ? salaryRangeTexts.join("; ")
+                : salaryText === "N/A" ? "Compensation unavailable" : salaryText}
             </span>
             {compensationPreferenceResult && <span className="font-medium">Compensation · {compensationPreferenceResult}{usesHourlyAnnualization(primaryCompensation, compensationPreferenceResult) ? " · hourly equivalent assumes 40 hours/week × 52 weeks/year" : ""}</span>}
 

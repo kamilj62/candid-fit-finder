@@ -5,8 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import type { Job } from "@/components/JobCard";
 import { isRecord } from "@/lib/function-responses";
-import { readCompensationDetails } from "@/lib/compensation";
-import { resolveCompensation } from "../../../supabase/functions/search-jobs/compensation";
+import { compensationForDisplay, readProviderSalaryRanges } from "@/lib/compensation";
 import { isInactiveHimalayasListing } from "./application-history";
 
 export type AgentResult = Tables<"agent_run_results"> & {
@@ -105,20 +104,12 @@ function toJob(job: Tables<"jobs">, match: Tables<"job_matches">, scores: Tables
       ? { latitude: item.coordinates.latitude, longitude: item.coordinates.longitude } : undefined;
     return [{ name: item.name, ...(coordinates ? { coordinates } : {}) }];
   }) : undefined;
-  const salaryRanges = Array.isArray(providerMetadata?.salaryRanges) ? providerMetadata.salaryRanges.flatMap((item) => {
-    if (!isRecord(item) || (typeof item.currency !== "string" && item.currency !== null)) return [];
-    const numeric = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
-    return [{ minimum: numeric(item.minimum), maximum: numeric(item.maximum), currency: typeof item.currency === "string" ? item.currency : null,
-      period: typeof item.period === "string" ? item.period : null }];
-  }) : undefined;
-  const compensationDetails = readCompensationDetails(providerMetadata?.compensationDetails) ?? resolveCompensation({
+  const salaryRanges = readProviderSalaryRanges(providerMetadata?.salaryRanges);
+  const compensationDetails = compensationForDisplay({
     title: job.title, description: job.description, salaryMin: job.salary_min, salaryMax: job.salary_max,
     salaryCurrency: job.salary_currency, salaryPeriod: job.salary_period,
     descriptionCompleteness: job.description_completeness,
-    salaryRanges: Array.isArray(providerMetadata?.salaryRanges) ? providerMetadata.salaryRanges.flatMap((item) =>
-      isRecord(item) && (typeof item.currency === "string" || item.currency === null) ? [{ minimum: typeof item.minimum === "number" ? item.minimum : null,
-        maximum: typeof item.maximum === "number" ? item.maximum : null, currency: typeof item.currency === "string" ? item.currency : null,
-        period: typeof item.period === "string" ? item.period : null }] : []) : undefined,
+    salaryRanges,
     providerMetadata,
   });
   const recommendation = match.recommendation === "apply" || match.recommendation === "skip"

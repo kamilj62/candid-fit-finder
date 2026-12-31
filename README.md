@@ -122,11 +122,12 @@ RLS limits personal records to their owners and exposes a job only through a use
 ## Verification
 
 ```bash
-npm run test
+npm test
 npm run build
 npm run lint
 npx tsc --noEmit -p tsconfig.app.json
-deno check --no-lock supabase/functions/search-jobs/index.ts supabase/functions/assess-fit/index.ts supabase/functions/tailor-application/index.ts
+npx tsc --noEmit -p tsconfig.node.json
+deno check --no-lock supabase/functions/*/index.ts
 deno lint supabase/functions
 git diff --check
 ```
@@ -139,7 +140,7 @@ supabase test db
 supabase gen types typescript --local --schema public > src/integrations/supabase/types.ts
 ```
 
-Database CI applies all eight migrations, runs `agent_foundation.sql`, `agent_results.sql`, `agent_concurrency.sql`, and `job_provider_budget.sql`, then opens simultaneous PostgreSQL connections to verify execution quotas, duplicate application prevention, and shared provider-budget reservation. These SQL checks use synthetic records and roll back their fixtures where possible.
+Database CI applies all nineteen application migrations, runs the SQL suites for agent foundations and results, concurrency, provider budgets, Jobicy, candidate eligibility, résumé management, Himalayas, USAJOBS, multi-résumé matching, and account data lifecycle, then opens simultaneous PostgreSQL connections to verify execution quotas, duplicate application prevention, and shared provider-budget reservation. These SQL checks use synthetic records and roll back their fixtures where possible.
 
 ## Author
 

@@ -5,12 +5,14 @@ import { AgentHistory, AgentRunForm } from "@/features/agent/agent-dashboard";
 import type { AgentResult } from "@/features/agent/data";
 import type { Tables } from "@/integrations/supabase/types";
 
-const { invoke, rpc, toast } = vi.hoisted(() => ({
+const { invoke, rpc, toast, openPrint } = vi.hoisted(() => ({
   invoke: vi.fn(),
   rpc: vi.fn(),
   toast: vi.fn(),
+  openPrint: vi.fn(() => true),
 }));
 
+vi.mock("@/lib/cover-letter-print", () => ({ openCoverLetterPrintView: openPrint }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     functions: { invoke },
@@ -36,6 +38,7 @@ const resume = {
 } satisfies Tables<"resumes">;
 
 const profile = {
+  full_name: "Example Applicant",
   preferred_titles: ["AI Engineer"],
   preferred_location: "Los Angeles",
   search_mode: "both",
@@ -152,6 +155,25 @@ it("starts a run with candidate profile preferences and a selected original rés
   expect(screen.getByText(/Per-run cap: 1 search, 20 jobs, 4 assessments, 3 drafts, 8 tool calls, and 90 seconds/)).toBeInTheDocument();
 });
 
+it.each([null, { ...profile, full_name: "applicant@example.test" }])("prompts before running the agent with a missing or invalid name", (candidateProfile) => {
+  render(<MemoryRouter><AgentRunForm userId="owner-id" profile={candidateProfile} resumes={[resume]} onComplete={vi.fn()} /></MemoryRouter>);
+
+  expect(screen.getByRole("link", { name: "Update your profile" })).toHaveAttribute("href", "/profile");
+  expect(screen.getByRole("button", { name: "Run agent" })).toBeDisabled();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("shows the profile prompt if the server rejects a stale agent profile", async () => {
+  invoke.mockResolvedValueOnce({
+    data: null,
+    error: { context: Response.json({ code: "applicant_name_required" }, { status: 409 }) },
+  });
+  render(<MemoryRouter><AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={vi.fn()} /></MemoryRouter>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Run agent" }));
+  expect(await screen.findByRole("link", { name: "Update your profile" })).toHaveAttribute("href", "/profile");
+});
+
 it("restores the authenticated user's agent search preferences after remount without storing résumé text", () => {
   const first = render(<AgentRunForm userId="owner-id" profile={profile} resumes={[resume]} onComplete={vi.fn()} />);
   fireEvent.change(screen.getByLabelText("Location"), { target: { value: "Pasadena, CA" } });
@@ -260,6 +282,19 @@ it("copies a suggested draft only after user action into a new preparing applica
   expect(onTransferred).toHaveBeenCalledTimes(1);
 });
 
+it("prints the selected agent cover letter without transferring it", () => {
+  const draft = "Dear Hiring Team,\n\nSincerely,\nمريم الحسيني";
+  const onTransferred = vi.fn();
+  const withLetter = { ...result, jobs: [{ ...result.jobs[0], draft_cover_letter: draft }] };
+  render(<MemoryRouter><AgentHistory results={[withLetter]} applications={[]} onTransferred={onTransferred} onRefresh={vi.fn()} /></MemoryRouter>);
+
+  fireEvent.click(screen.getByText("Review drafts"));
+  fireEvent.click(screen.getByRole("button", { name: "Print cover letter" }));
+  expect(openPrint).toHaveBeenCalledWith(draft);
+  expect(rpc).not.toHaveBeenCalled();
+  expect(onTransferred).not.toHaveBeenCalled();
+});
+
 it("labels legacy agent scores as stored when eligibility evidence was not persisted", () => {
   const legacy = { ...result, jobs: [{ ...result.jobs[0], eligibility_assessment: {} }] };
   render(<MemoryRouter><AgentHistory results={[legacy]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
@@ -300,6 +335,20 @@ it("recomputes live Himalayas compensation from the current listing without pers
   render(<MemoryRouter><AgentHistory results={[himalayasResult]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
   fireEvent.click(screen.getByText(/Matching explanation · 88\/100 · Apply/));
   expect(screen.getByText(/\$105,000–\$125,000 · per year · extracted from description/)).toBeInTheDocument();
+});
+
+it("rechecks stale description pay in a saved Jobicy agent result", () => {
+  const agentJob = result.jobs[0];
+  const listing = { ...agentJob.listing!, title: "Software Engineer Intern", company: "ShopBack", source: "Jobicy",
+    description: "ShopBack powers over US$5.5 billion in annual sales.",
+    source_attribution: "Jobicy",
+    provider_metadata: { compensationDetails: { version: 1, disclosure: "disclosed", conflict: false, items: [
+      { minimum: 5.5, maximum: 5.5, currency: "USD", period: "annual", type: "other", source: "description" },
+    ] } } };
+  render(<MemoryRouter><AgentHistory results={[{ ...result, jobs: [{ ...agentJob, listing }] }]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText("Compensation unavailable")).toBeInTheDocument();
+  expect(screen.queryByText(/\$6[–-]\$6|\$5\.5/)).not.toBeInTheDocument();
+  expect(screen.getByText("Source · Jobicy")).toBeInTheDocument();
 });
 
 it("hides listing-based matching details after a Himalayas listing is redacted", () => {

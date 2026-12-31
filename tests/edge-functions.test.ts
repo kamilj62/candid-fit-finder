@@ -8,15 +8,17 @@ const serve = vi.fn<(handler: Handler) => void>();
 const fetchMock = vi.fn<typeof fetch>();
 const providerFetch = vi.fn<typeof fetch>();
 const userId = "81639c92-e478-48b8-9db5-8c6492793030";
+const otherUserId = "81639c92-e478-48b8-9db5-8c6492793040";
 const runId = "3dfdf0d0-c37d-4e27-9204-6aa90bc5ceb2";
 const authHeader = { authorization: "Bearer fixture-user-jwt" };
+const otherAuthHeader = { authorization: "Bearer fixture-other-jwt" };
 let quotaResponse: unknown;
 let matchStatus: "discovered" | "saved" | "dismissed";
 let storedIds: Map<string, string>;
 let authStatus: number;
 let storedResume: string | null;
 let storedActiveResumes: Array<{ id: string; label: string; category: string; version: number; is_default: boolean; resume_text: string }>;
-let storedProfile: unknown | null;
+let storedProfile: Record<string, unknown> | null;
 let storedJobSource: string | null;
 let storedJobDescription: string;
 let storedJobMetadata: unknown | null;
@@ -39,6 +41,7 @@ const env = new Map<string, string>();
 let searchJobs: Handler;
 let tailorApplication: Handler;
 let assessFit: Handler;
+let runAgent: Handler;
 
 async function captureHandler(load: () => Promise<unknown>): Promise<Handler> {
   serve.mockClear();
@@ -54,6 +57,7 @@ beforeAll(async () => {
   searchJobs = await captureHandler(() => import("../supabase/functions/search-jobs/index.ts"));
   tailorApplication = await captureHandler(() => import("../supabase/functions/tailor-application/index.ts"));
   assessFit = await captureHandler(() => import("../supabase/functions/assess-fit/index.ts"));
+  runAgent = await captureHandler(() => import("../supabase/functions/run-agent/index.ts"));
 });
 
 beforeEach(() => {
@@ -94,8 +98,12 @@ beforeEach(() => {
     expect(init?.redirect).toBe("error");
     const url = new URL(String(input));
     if (url.origin !== "https://db.example.test") return providerFetch(input, init);
+    const authorization = new Headers(init?.headers).get("authorization");
+    const otherAccount = authorization === otherAuthHeader.authorization;
+    const ownerId = otherAccount ? otherUserId : userId;
     if (url.pathname === "/auth/v1/user") {
-      expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
+      if (otherAccount) return Response.json({ id: otherUserId, role: "authenticated", email: "other.account@example.test" });
+      expect(authorization).toBe(authHeader.authorization);
       return Response.json(authUser, { status: authStatus });
     }
     if (url.pathname === "/rest/v1/resumes") {
@@ -109,10 +117,14 @@ beforeEach(() => {
       return Response.json(storedResume === null ? [] : [{ resume_text: storedResume }]);
     }
     if (url.pathname === "/rest/v1/candidate_profiles") {
-      expect(new Headers(init?.headers).get("authorization")).toBe(authHeader.authorization);
-      expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
-      expect(url.searchParams.get("select")).toBe("education,employment,certifications,projects,technical_skills,eligibility");
-      return Response.json(storedProfile === null ? [] : [storedProfile]);
+      expect(authorization).toBe(otherAccount ? otherAuthHeader.authorization : authHeader.authorization);
+      expect(url.searchParams.get("user_id")).toBe(`eq.${ownerId}`);
+      const columns = url.searchParams.get("select")?.split(",") ?? [];
+      expect(columns).toContain("user_id");
+      const profile = otherAccount ? { full_name: "林小梅" } : storedProfile;
+      return Response.json(profile === null ? [] : [
+        Object.fromEntries(Object.entries({ user_id: ownerId, ...profile }).filter(([column]) => columns.includes(column))),
+      ]);
     }
     if (url.pathname === "/rest/v1/jobs") {
       expect(new Headers(init?.headers).get("apikey")).toBe("fixture-server-key");
@@ -135,7 +147,7 @@ beforeEach(() => {
       return Response.json(storedJobMatch ? [storedJobMatch] : []);
     }
     const body = JSON.parse(String(init?.body));
-    expect(body.p_user_id).toBe(userId);
+    expect([userId, otherUserId]).toContain(body.p_user_id);
     if (url.pathname.endsWith("/reserve_agent_run")) return Response.json(quotaResponse);
     if (url.pathname.endsWith("/finish_agent_run")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/reserve_job_provider_request")) {
@@ -167,10 +179,10 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => vi.unstubAllGlobals());
 
-function post(handler: Handler, body: unknown): Promise<Response> {
+function post(handler: Handler, body: unknown, headers = authHeader): Promise<Response> {
   return handler(new Request("https://edge.example.test", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeader },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   }));
 }
@@ -511,6 +523,19 @@ describe("search-jobs", () => {
           pubDate: "2026-12-20T12:00:00Z",
           salaryMin: 90000,
           salaryMax: 125000,
+          salaryCurrency: "USD",
+          salaryPeriod: "yearly",
+        }, {
+          id: 80002,
+          url: "https://jobicy.com/jobs/example-shopback-intern",
+          jobTitle: "Software Engineer Intern",
+          companyName: "ShopBack",
+          jobIndustry: ["Engineering"],
+          jobType: ["Internship"],
+          jobGeo: "USA",
+          jobLevel: "Entry-Level",
+          jobDescription: "<p>ShopBack powers over US$5.5 billion in annual sales and half a million transactions a day.</p><p>Required: Python, machine learning, and SQL.</p>",
+          pubDate: "2026-12-20T12:00:00Z",
         }] });
       }
       return Response.json({ results: [{
@@ -524,11 +549,11 @@ describe("search-jobs", () => {
     });
     const response = await post(searchJobs, {
       resumeText: "Python, machine learning, SQL, Git and Docker. Independent projects and 1 year of experience.",
-      targetTitles: ["Machine Learning Engineer"], searchMode: "remote", seniority: "entry",
+      targetTitles: ["Machine Learning Engineer", "Software Engineer Intern"], searchMode: "remote", seniority: "entry",
     });
     expect(response.status).toBe(200);
     const data = await response.json();
-    const result = allVisibleJobs(data).find((job) => job.source === "Jobicy");
+    const result = allVisibleJobs(data).find((job) => job.source === "Jobicy" && job.externalId === "80001");
     expect(result).toMatchObject({
       source: "Jobicy",
       sourceAttribution: "Jobicy",
@@ -538,7 +563,11 @@ describe("search-jobs", () => {
       employmentType: "Full-Time",
       geographicEligibility: "USA",
       url: "https://jobicy.com/jobs/example-junior-machine-learning-engineer",
+      compensationDetails: { items: [{ minimum: 90_000, maximum: 125_000, currency: "USD", period: "annual", source: "provider_structured" }] },
     });
+    const shopback = allVisibleJobs(data).find((job) => job.externalId === "80002");
+    expect(shopback).toMatchObject({ source: "Jobicy", sourceAttribution: "Jobicy", salaryMin: null, salaryMax: null,
+      compensationDetails: { version: 1, extractionRevision: 2, disclosure: "unknown", items: [] } });
     expect(allVisibleJobs(data).filter((job) => job.externalId === "80001").map((job) => job.source).sort()).toEqual(["Adzuna", "Jobicy"]);
     const jobicyRequest = providerFetch.mock.calls.find(([input]) => new URL(String(input)).hostname === "jobicy.com");
     expect(jobicyRequest).toBeDefined();
@@ -546,8 +575,12 @@ describe("search-jobs", () => {
     expect(data.meta.providers).toContain("jobicy");
     const persistence = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/record_job_search_with_resume_selection"));
     const persisted = JSON.parse(String(persistence?.[1]?.body)).p_matches as Array<Record<string, unknown>>;
-    expect(persisted.find((job) => job.source === "Jobicy")).toMatchObject({
+    expect(persisted.find((job) => job.source === "Jobicy" && job.externalId === "80001")).toMatchObject({
       sourceAttribution: "Jobicy", workplace: "remote", geographicEligibility: "USA", seniority: "Junior", employmentType: "Full-Time",
+    });
+    expect(persisted.find((job) => job.externalId === "80002")).toMatchObject({
+      sourceAttribution: "Jobicy", salaryMin: null, salaryMax: null,
+      providerMetadata: { compensationDetails: { version: 1, extractionRevision: 2, disclosure: "unknown", items: [] } },
     });
   });
 
@@ -1368,9 +1401,14 @@ function expectGroundedDraft(data: { resume: string; cover_letter: string }) {
   expect(data.resume).toContain(tailorRequest.resume);
   expect(data.cover_letter).toContain("Dear Example Labs Hiring Team,");
   expect(data.cover_letter).toContain("• Built Python services.");
+  expect(data.cover_letter).toMatch(/Sincerely,\nAmélie O’Connor$/);
 }
 
 describe("tailor-application", () => {
+  beforeEach(() => {
+    storedProfile = { full_name: "  Amélie  O’Connor " };
+  });
+
   it("uses deterministic résumé-grounded drafting in zero-cost mode even with paid credentials and a client AI request", async () => {
     env.set("CFF_ZERO_COST_MODE", "true");
     env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
@@ -1380,7 +1418,7 @@ describe("tailor-application", () => {
     expect(response.status).toBe(200);
     expect(data.generation_mode).toBe("deterministic_assisted");
     expect(data.resume).toContain("Review your original experience for this role.");
-    expect(data.cover_letter).toContain("Sincerely,");
+    expect(data.cover_letter).toMatch(/Sincerely,\nAmélie O’Connor$/);
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1467,7 +1505,7 @@ describe("tailor-application", () => {
     storedJobExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
     storedJobDescription = "Applicants must be United States citizens.";
     storedJobMetadata = { provider: "usajobs", whoMayApply: "United States Citizens", applicationCloseDate: storedJobExpiresAt };
-    storedProfile = { eligibility: { federal: { citizenship: "permanent_resident" } } };
+    storedProfile = { ...storedProfile, eligibility: { federal: { citizenship: "permanent_resident" } } };
     const response = await post(tailorApplication, { ...tailorRequest, job: { ...tailorRequest.job, source: "USAJOBS" } });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("confirmed mandatory eligibility conflict") });
@@ -1572,7 +1610,7 @@ describe("tailor-application", () => {
     expect(data.resume + data.cover_letter).not.toContain("Certified Kubernetes Administrator");
     expect(data.resume + data.cover_letter).not.toContain("eight years of experience");
     expect(data.cover_letter).toContain("Dear Example Labs Hiring Team,");
-    expect(data.cover_letter).toContain("Sincerely,\nTaylor Example");
+    expect(data.cover_letter).toMatch(/Sincerely,\nAmélie O’Connor$/);
   });
 
   it("omits legally sensitive details from model evidence and from cover letter excerpts", async () => {
@@ -1589,7 +1627,7 @@ describe("tailor-application", () => {
     expect(request.messages[0].content).not.toContain("private answer");
   });
 
-  it("uses the local template without credentials and avoids treating an email as a name", async () => {
+  it("uses the confirmed name when a manual draft has an email in the résumé heading", async () => {
     const response = await post(tailorApplication, {
       resume: "\n candidate@example.test \nBuilt Python services.",
       job: { title: "Backend Engineer", company: "Unknown Company" },
@@ -1597,9 +1635,63 @@ describe("tailor-application", () => {
     const data = await response.json();
 
     expect(response.status).toBe(200);
-    expect(data.cover_letter).toMatch(/^Dear Hiring Team,[\s\S]*Sincerely,\nYour Name$/);
+    expect(data.cover_letter).toMatch(/^Dear Hiring Team,[\s\S]*Sincerely,\nAmélie O’Connor$/);
     expect(data.resume).toContain("Review your original experience for this role.");
     expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("isolates manual signatures for two accounts using the same résumé and spoofed identity fields", async () => {
+    const body = {
+      ...tailorRequest,
+      job: { title: "Backend Engineer" },
+      userId: otherUserId,
+      profile: { user_id: otherUserId, full_name: "Spoofed Name" },
+    };
+    const first = await post(tailorApplication, body);
+    const second = await post(tailorApplication, { ...body, userId }, otherAuthHeader);
+    expect(first.status).toBe(200);
+    expect((await first.json()).cover_letter).toMatch(/Sincerely,\nAmélie O’Connor$/);
+    expect(second.status).toBe(200);
+    expect((await second.json()).cover_letter).toMatch(/Sincerely,\n林小梅$/);
+    const reservations = fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/reserve_agent_run"));
+    expect(reservations.map(([, init]) => JSON.parse(String(init?.body)).p_user_id)).toEqual([userId, otherUserId]);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([null, {}, { full_name: "  " }, { full_name: "taylor@example.test" },
+    { full_name: "Taylor\nExample" }, { full_name: "Your Name" },
+    { full_name: "A".repeat(121) }, { user_id: otherUserId, full_name: "Another Applicant" },
+  ])("requires a valid owner profile for manual drafting and redrafting (%j)", async (profile) => {
+    storedProfile = profile;
+    storedResume = tailorRequest.resume;
+    authUser = { id: userId, role: "authenticated", email: "taylor.example@example.test" };
+    env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
+    env.set("OPENAI_API_KEY", "configured-but-not-used");
+    const manual = await post(tailorApplication, { ...tailorRequest, full_name: "Client Supplied" });
+    const redraft = await post(tailorApplication, {
+      resumeId: storedActiveResumes[0].id, job: tailorRequest.job, applicantName: "Client Supplied",
+    });
+    for (const response of [manual, redraft]) {
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        code: "applicant_name_required",
+        error: expect.stringContaining("candidate profile"),
+      });
+    }
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/reserve_agent_run"))).toHaveLength(0);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("signs a redraft from the owner profile while preserving the stored original text", async () => {
+    storedResume = tailorRequest.resume;
+    const response = await post(tailorApplication, {
+      resumeId: storedActiveResumes[0].id, job: tailorRequest.job, resume: "Client-supplied replacement",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.resume).toContain(storedResume);
+    expect(data.resume).not.toContain("Client-supplied replacement");
+    expect(data.cover_letter).toMatch(/Sincerely,\nAmélie O’Connor$/);
   });
 
   it.each([
@@ -1611,6 +1703,70 @@ describe("tailor-application", () => {
     expect(await response.json()).toEqual({ error: message });
     expect(providerFetch).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  { nameRemoved: false, status: "awaiting_approval" },
+  { nameRemoved: true, status: "partial" },
+])("keeps the agent in zero-cost mode and returns $status through the real tailoring endpoint", async ({ nameRemoved, status }) => {
+  env.set("CFF_ZERO_COST_MODE", "true");
+  env.set("ANTHROPIC_API_KEY", "configured-but-not-used");
+  env.set("OPENAI_API_KEY", "configured-but-not-used");
+  storedProfile = { full_name: "Renée García" };
+  storedResume = tailorRequest.resume;
+  storedJobMatch = { fit_score: 95, original_fit_score: 95, recommendation: "apply" };
+  const fetchDatabase = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.startsWith("/functions/v1/")) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe(authHeader.authorization);
+      if (path.endsWith("/search-jobs")) {
+        return Response.json({
+          jobs: [{
+            ...tailorRequest.job, source: "Adzuna", externalId: "synthetic-job",
+            fitScore: 95, recommendation: "apply", gaps: [], uncertainties: [],
+          }],
+          meta: { failedQueries: 0 },
+        });
+      }
+      const request = new Request(input, init);
+      if (path.endsWith("/assess-fit")) return assessFit(request);
+      if (path.endsWith("/tailor-application")) {
+        if (nameRemoved) storedProfile = { full_name: "" };
+        return tailorApplication(request);
+      }
+    }
+    if (path === "/rest/v1/agent_runs") {
+      return new Response(null, { status: 206, headers: { "Content-Range": "0-0/1" } });
+    }
+    if (path.endsWith("/persist_agent_result")) {
+      const saved = JSON.parse(String(init?.body));
+      expect(saved).toMatchObject({ p_user_id: userId, p_status: status });
+      if (nameRemoved) expect(saved.p_jobs[0]).not.toHaveProperty("draft");
+      else expect(saved.p_jobs[0].draft.cover_letter).toMatch(/Sincerely,\nRenée García$/);
+      return Response.json({ saved: true, run_id: runId, job_count: saved.p_jobs.length });
+    }
+    return fetchDatabase(input, init);
+  });
+
+  const response = await post(runAgent, {
+    resumeId: storedActiveResumes[0].id, targetTitles: ["Backend Engineer"], location: "", searchMode: "remote",
+    userId: otherUserId, applicantName: "Client Supplied", useAI: true,
+  });
+  expect(response.status).toBe(200);
+  const result = await response.json();
+  expect(result).toMatchObject({
+    assistanceMode: "zero_cost_assisted",
+    state: { status },
+  });
+  if (nameRemoved) {
+    expect(result.code).toBe("applicant_name_required");
+    expect(result.jobs[0]).not.toHaveProperty("draft");
+  } else {
+    expect(result.jobs[0].draft.cover_letter).toMatch(/Sincerely,\nRenée García$/);
+  }
+  expect(providerFetch).not.toHaveBeenCalled();
 });
 
 describe("assess-fit", () => {
@@ -1839,6 +1995,7 @@ describe("protected endpoints", () => {
 
   it("fails closed when the quota store is unavailable", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    storedProfile = { full_name: "Example Applicant" };
     quotaResponse = {};
     const response = await post(tailorApplication, tailorRequest);
     expect(response.status).toBe(503);

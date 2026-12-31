@@ -6,7 +6,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { isRecord } from "@/lib/function-responses";
+import { functionResponseCode, isRecord } from "@/lib/function-responses";
+import { ApplicantNamePrompt } from "@/components/ApplicantNamePrompt";
+import { CoverLetterPrintButton } from "@/components/CoverLetterPrintButton";
+import { APPLICANT_NAME_REQUIRED } from "../../../shared/applicant-name.ts";
 import { invokeMessage, messageFor, resumeLabel, useAccount, useAllResumes, useApplications, useRefreshWorkspace, useResumes } from "./data";
 import { EmptyState, Field, LoadState, PageHeading, Panel, selectClass } from "./presentation";
 import { nextStatuses, statusLabel } from "./labels";
@@ -124,6 +127,7 @@ function ApplicationHistory({ application }: { application: Application }) {
                     <summary className="cursor-pointer text-primary">View saved draft</summary>
                     <p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{detail.resume}</p>
                     <p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{detail.cover_letter}</p>
+                    {!!detail.cover_letter.trim() && <CoverLetterPrintButton draft={detail.cover_letter} />}
                   </details>
                 )}
               </li>
@@ -141,6 +145,7 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
   const [resumeId, setResumeId] = useState(application.resume_id);
   const [draftResume, setDraftResume] = useState(application.draft_resume);
   const [draftLetter, setDraftLetter] = useState(application.draft_cover_letter);
+  const [nameRequired, setNameRequired] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const original = resumes.find((resume) => resume.id === resumeId);
@@ -171,6 +176,7 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
 
   async function generate() {
     setBusy(true);
+    setNameRequired(false);
     try {
       const { data, error } = await supabase.functions.invoke<unknown>("tailor-application", {
         body: { resumeId, job: application.jobs },
@@ -185,6 +191,10 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
         ? "A plain template uses only your selected résumé text. Verify every detail before saving and approving."
         : "Verify every detail before saving and approving." });
     } catch (error) {
+      if (await functionResponseCode(error) === APPLICANT_NAME_REQUIRED) {
+        setNameRequired(true);
+        return;
+      }
       toast({ variant: "destructive", title: "Could not generate draft", description: await invokeMessage(error, "Try again.") });
     } finally {
       setBusy(false);
@@ -233,6 +243,7 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
           <Button type="button" variant="outline" size="sm" disabled={busy || listingExpired || !originalAvailable || !original?.resume_text.trim() || !application.jobs}
             onClick={generate}>Generate draft from selected original</Button>
         )}
+        {nameRequired && <ApplicantNamePrompt />}
         {listingExpired && canEdit && <p className="text-sm text-muted-foreground">New draft generation is unavailable because this Himalayas listing is no longer active. Existing private application materials remain available for review.</p>}
         <Field label="Draft résumé">
           <Textarea maxLength={24000} rows={9} value={draftResume} readOnly={!canEdit || busy}
@@ -242,6 +253,7 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
           <Textarea maxLength={12000} rows={7} value={draftLetter} readOnly={!canEdit || busy}
             onChange={(event) => setDraftLetter(event.target.value)} />
         </Field>
+        {!!draftLetter.trim() && <CoverLetterPrintButton draft={draftLetter} />}
         {application.approved_at && (
           <p className="text-sm text-muted-foreground">
             Approved draft v{application.approved_draft_version} using {resumes.find((resume) => resume.id === application.approved_resume_id)?.label}

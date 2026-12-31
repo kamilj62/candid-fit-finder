@@ -1,4 +1,4 @@
-export function jsonResponse(data: unknown, status = 200, headers?: HeadersInit): Response {
+export function jsonResponse(data: unknown, status = 200, headers?: ConstructorParameters<typeof Headers>[0]): Response {
   const responseHeaders = new Headers(headers);
   responseHeaders.set("Content-Type", "application/json");
   return new Response(JSON.stringify(data), { status, headers: responseHeaders });

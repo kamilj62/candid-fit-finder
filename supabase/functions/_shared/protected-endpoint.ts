@@ -39,11 +39,13 @@ type AgentContext = {
   readResumeVersions: (ids: string[]) => Promise<Array<{ id: string; resumeText: string }>>;
   readJob: (id: string) => Promise<ServerJobRecord | null>;
   readJobMatch: (id: string) => Promise<ServerJobMatch | null>;
-  readCandidateProfile: () => Promise<unknown | null>;
+  readCandidateProfile: () => Promise<Record<string, unknown> | null>;
   markPartial: () => void;
 };
 export type ProviderBudgetContext = Pick<AgentContext, "rpc" | "readCandidateProfile">;
 type Endpoint = (body: unknown, context: AgentContext) => Promise<Response>;
+type PreflightContext = Pick<AgentContext, "readCandidateProfile">;
+type Preflight = (body: unknown, context: PreflightContext) => Promise<Response | undefined>;
 
 function cors(origin: string | null): Headers | null {
   const headers = new Headers({ Vary: "Origin", "Cache-Control": "no-store" });
@@ -165,7 +167,7 @@ async function readQuota(
   };
 }
 
-export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
+export function protectedEndpoint(operation: Operation, endpoint: Endpoint, preflight?: Preflight) {
   return async (req: Request): Promise<Response> => {
     const headers = cors(req.headers.get("origin"));
     if (!headers) return jsonResponse({ error: "Origin is not allowed" }, 403, { Vary: "Origin", "Cache-Control": "no-store" });
@@ -205,6 +207,35 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
       const legacyServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
       const secretKey = Deno.env.get("SUPABASE_SECRET_KEY") || legacyServiceKey;
       if (!secretKey) throw new Error("Supabase RPC configuration unavailable");
+
+      let candidateProfilePromise: Promise<Record<string, unknown> | null> | undefined;
+      const readCandidateProfile = (): Promise<Record<string, unknown> | null> => {
+        candidateProfilePromise ??= (async () => {
+          const nameColumn = operation === "tailor-application" || operation === "run-agent" ? "full_name," : "";
+          const query = new URLSearchParams({
+            select: `user_id,${nameColumn}education,employment,certifications,projects,technical_skills,eligibility`,
+            user_id: `eq.${userId}`,
+          });
+          const response = await fetch(`${url}/rest/v1/candidate_profiles?${query}`, {
+            headers: userHeaders,
+            redirect: "error",
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (!response.ok) throw new Error("Candidate profile lookup failed");
+          const rows: unknown = await response.json();
+          const profile: unknown = Array.isArray(rows) ? rows[0] : null;
+          return isRecord(profile) && profile.user_id === userId ? profile : null;
+        })();
+        return candidateProfilePromise;
+      };
+
+      if (preflight) {
+        const response = await preflight(body, { readCandidateProfile });
+        if (response) {
+          headers.forEach((value, name) => response.headers.set(name, value));
+          return response;
+        }
+      }
 
       const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "release_job_provider_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot", args: Record<string, unknown>) => {
         const rpcHeaders: Record<string, string> = { apikey: secretKey, "Content-Type": "application/json" };
@@ -296,21 +327,6 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint) {
           typeof row.resume_text === "string" && row.resume_text.trim() && row.resume_text.length <= 20_000
           ? [{ id: row.id, resumeText: row.resume_text }] : []);
       };
-      const readCandidateProfile = async (): Promise<unknown | null> => {
-        const query = new URLSearchParams({
-          select: "education,employment,certifications,projects,technical_skills,eligibility",
-          user_id: `eq.${userId}`,
-        });
-        const response = await fetch(`${url}/rest/v1/candidate_profiles?${query}`, {
-          headers: userHeaders,
-          redirect: "error",
-          signal: AbortSignal.timeout(5_000),
-        });
-        if (!response.ok) throw new Error("Candidate profile lookup failed");
-        const rows: unknown = await response.json();
-        return Array.isArray(rows) ? rows[0] ?? null : null;
-      };
-
       const readJob = async (jobId: string): Promise<ServerJobRecord | null> => {
         if (!isUuid(jobId)) return null;
         const query = new URLSearchParams({ select: "source,external_id,title,company,location,description,provider_metadata,source_url,application_url,provider_expires_at,provider_closed_at,provider_redacted_at", id: `eq.${jobId}`, limit: "1" });

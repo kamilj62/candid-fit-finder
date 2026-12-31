@@ -1,0 +1,79 @@
+@page {
+  size: letter;
+  margin: 0.8in 0.85in;
+}
+
+body {
+  margin: 0;
+  color: #172033;
+  background: #fff;
+  font-family: Arial, sans-serif;
+}
+
+.print-controls {
+  padding: 1.25rem max(1.25rem, calc((100% - 44rem) / 2));
+  background: #f1f5f9;
+}
+
+.print-controls h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.print-controls button {
+  border: 0;
+  border-radius: 0.4rem;
+  padding: 0.65rem 1rem;
+  background: #253858;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.print-controls button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.cover-letter {
+  box-sizing: border-box;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+  font-size: 11.5pt;
+  line-height: 1.55;
+  text-align: start;
+}
+
+.cover-letter p {
+  margin: 0 0 0.9em;
+}
+
+.cover-letter span {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  orphans: 2;
+  widows: 2;
+}
+
+@media print {
+  .print-controls {
+    display: none;
+  }
+
+  .cover-letter {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    color: #171717;
+  }
+
+  .cover-letter p {
+    break-inside: avoid;
+  }
+
+  .cover-letter p:last-of-type {
+    margin-bottom: 0;
+  }
+}

@@ -12,6 +12,7 @@ import type { AgentRequest } from "./types.ts";
 import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 import { isZeroCostMode } from "../_shared/cost-mode.ts";
+import { APPLICANT_NAME_MESSAGE, APPLICANT_NAME_REQUIRED, confirmedApplicantName } from "../../../shared/applicant-name.ts";
 
 function parseRequest(body: unknown): AgentRequest | null {
   if (!isRecord(body)) return null;
@@ -113,11 +114,17 @@ Deno.serve(
       }, 400);
     }
 
-    const candidateProfile = normalizeCandidateProfile(await context.readCandidateProfile());
+    const profileRecord = await context.readCandidateProfile();
+    if (!confirmedApplicantName(profileRecord?.full_name)) {
+      return jsonResponse({ code: APPLICANT_NAME_REQUIRED, error: APPLICANT_NAME_MESSAGE }, 409);
+    }
+    const candidateProfile = normalizeCandidateProfile(profileRecord);
 
-    const tools = createAgentTools(
-      context.createToolSession(),
-    );
+    let applicantNameRequired = false;
+    const tools = createAgentTools({
+      ...context.createToolSession(),
+      onApplicantNameRequired: () => { applicantNameRequired = true; },
+    });
 
     const resumeById = new Map(activeResumes.map((item) => [item.id, item.resumeText]));
     if (request.resumeSelectionMode !== "automatic") resumeById.set(request.resumeId, resume);
@@ -164,7 +171,17 @@ Deno.serve(
       return jsonResponse({ ...result, assistanceMode, quota: context.quota }, 502);
     }
 
-    return jsonResponse({ ...result, assistanceMode, quota: context.quota });
+    return jsonResponse({
+      ...result,
+      ...(applicantNameRequired ? { code: APPLICANT_NAME_REQUIRED } : {}),
+      assistanceMode,
+      quota: context.quota,
+    });
+  },
+  async (body, context) => {
+    if (!parseRequest(body)) return undefined;
+    if (confirmedApplicantName((await context.readCandidateProfile())?.full_name)) return undefined;
+    return jsonResponse({ code: APPLICANT_NAME_REQUIRED, error: APPLICANT_NAME_MESSAGE }, 409);
   }),
 );
 

@@ -13,7 +13,10 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { type Job } from "@/components/JobCard";
-import { isRecord } from "@/lib/function-responses";
+import { functionResponseCode, isRecord } from "@/lib/function-responses";
+import { ApplicantNamePrompt } from "@/components/ApplicantNamePrompt";
+import { CoverLetterPrintButton } from "@/components/CoverLetterPrintButton";
+import { APPLICANT_NAME_REQUIRED } from "../../shared/applicant-name.ts";
 
 interface Props {
   job: Job;
@@ -30,6 +33,7 @@ interface TailoredApplicationResponse {
 const TailoredApplication = ({ job, resume, resumeId }: Props) => {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
+  const [nameRequired, setNameRequired] = useState(false);
   const [data, setData] = useState<TailoredApplicationResponse | null>(null);
   const [copied, setCopied] = useState<"resume" | "cover" | null>(null);
 
@@ -44,6 +48,7 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
     }
 
     setLoading(true);
+    setNameRequired(false);
 
     try {
       const { data: res, error } = await supabase.functions.invoke<unknown>("tailor-application", {
@@ -70,6 +75,10 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
         ...(res.generation_mode === "deterministic_assisted" || res.generation_mode === "ai_assisted" ? { generation_mode: res.generation_mode } : {}),
       });
     } catch (err: unknown) {
+      if (await functionResponseCode(err) === APPLICANT_NAME_REQUIRED) {
+        setNameRequired(true);
+        return;
+      }
       toast({
         variant: "destructive",
         title: "Failed",
@@ -224,32 +233,30 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
     downloadPdf(data.resume, `${baseName}-resume.pdf`, "Tailored Resume");
   };
 
-  const downloadCoverPdf = () => {
-    if (!data?.cover_letter) return;
-    downloadPdf(data.cover_letter, `${baseName}-cover-letter.pdf`, "Cover Letter");
-  };
-
   if (!data) {
     return (
-      <Button
-        onClick={generate}
-        disabled={loading}
-        size="sm"
-        className="w-full font-mono text-xs"
-        variant="outline"
-      >
-        {loading ? (
-          <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Tailoring...
-          </>
-        ) : (
-          <>
-            <Sparkles className="h-3.5 w-3.5" />
-            Tailor Resume & Cover Letter
-          </>
-        )}
-      </Button>
+      <div className="space-y-2">
+        {nameRequired && <ApplicantNamePrompt />}
+        <Button
+          onClick={generate}
+          disabled={loading}
+          size="sm"
+          className="w-full font-mono text-xs"
+          variant="outline"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Tailoring...
+            </>
+          ) : (
+            <>
+              <Sparkles className="h-3.5 w-3.5" />
+              Tailor Resume & Cover Letter
+            </>
+          )}
+        </Button>
+      </div>
     );
   }
 
@@ -304,10 +311,7 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
               <span className="text-xs ml-1">Word</span>
             </Button>
 
-            <Button variant="ghost" size="sm" onClick={downloadCoverPdf} className="h-6 px-2">
-              <Download className="h-3 w-3" />
-              <span className="text-xs ml-1">PDF</span>
-            </Button>
+            <CoverLetterPrintButton draft={data.cover_letter} compact />
 
             <Button
               variant="ghost"

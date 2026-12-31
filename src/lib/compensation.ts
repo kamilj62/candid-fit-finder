@@ -1,26 +1,9 @@
+import { COMPENSATION_EXTRACTION_REVISION, resolveCompensation, type CompensationDetails, type CompensationDisclosure, type CompensationItem, type CompensationKind, type CompensationPeriod } from "../../supabase/functions/search-jobs/compensation";
+
+export type { CompensationDetails, CompensationDisclosure, CompensationItem, CompensationKind, CompensationPeriod };
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-export type CompensationPeriod = "annual" | "monthly" | "weekly" | "daily" | "hourly" | "contract" | "task" | "unknown";
-export type CompensationKind = "base" | "total" | "ote" | "bonus" | "commission" | "equity" | "contract" | "task" | "other";
-export type CompensationDisclosure = "disclosed" | "unpaid" | "undisclosed" | "unknown";
-export interface CompensationItem {
-  minimum: number | null;
-  maximum: number | null;
-  currency: string | null;
-  period: CompensationPeriod;
-  type: CompensationKind;
-  source: "provider_structured" | "third_party_estimate" | "description";
-  scope?: string;
-  partTimeSchedule?: boolean;
-  variableHours?: boolean;
-}
-export interface CompensationDetails {
-  version: 1;
-  disclosure: CompensationDisclosure;
-  items: CompensationItem[];
-  conflict: boolean;
-  notes: string[];
-}
 export interface CompensationPreference {
   minimum: number | null;
   maximum: number | null;
@@ -46,7 +29,26 @@ export function readCompensationDetails(value: unknown): CompensationDetails | u
       ...(item.partTimeSchedule === true ? { partTimeSchedule: true } : {}), ...(item.variableHours === true ? { variableHours: true } : {}) });
   }
   const notes = Array.isArray(value.notes) ? value.notes.slice(0, 8).filter((item): item is string => typeof item === "string" && item.length <= 240) : [];
-  return { version: 1, disclosure: value.disclosure as CompensationDisclosure, items, conflict: value.conflict, notes };
+  return { version: 1, disclosure: value.disclosure as CompensationDisclosure, items, conflict: value.conflict, notes,
+    ...(value.extractionRevision === COMPENSATION_EXTRACTION_REVISION ? { extractionRevision: COMPENSATION_EXTRACTION_REVISION } : {}) };
+}
+
+export function readProviderSalaryRanges(value: unknown): Parameters<typeof resolveCompensation>[0]["salaryRanges"] {
+  if (!Array.isArray(value)) return undefined;
+  const numeric = (amount: unknown) => typeof amount === "number" && Number.isFinite(amount) ? amount : null;
+  return value.flatMap((item) => {
+    if (!isRecord(item) || (typeof item.currency !== "string" && item.currency !== null)) return [];
+    return { minimum: numeric(item.minimum), maximum: numeric(item.maximum), currency: item.currency,
+      period: typeof item.period === "string" ? item.period : null };
+  });
+}
+
+export function compensationForDisplay(job: Parameters<typeof resolveCompensation>[0], cached: unknown = job.providerMetadata?.compensationDetails): CompensationDetails {
+  const details = readCompensationDetails(cached);
+  if (details?.extractionRevision === COMPENSATION_EXTRACTION_REVISION) return details;
+  return resolveCompensation({ ...job,
+    salaryRanges: job.salaryRanges ?? readProviderSalaryRanges(job.providerMetadata?.salaryRanges),
+  });
 }
 
 export type CompensationPreferenceResult = "meets preference" | "overlaps preference" | "below preference" | "cannot compare reliably" | "undisclosed";
@@ -89,10 +91,10 @@ function periodMultiplier(period: CompensationPeriod): number | null {
 export function formatCompensationItem(item: CompensationItem): string {
   if (item.minimum === null && item.maximum === null) return `${item.type === "commission" ? "Commission-only" : item.type === "equity" ? "Equity-only" : "Compensation"} · amount not stated · ${item.source === "description" ? "extracted from description" : item.source === "third_party_estimate" ? "third-party estimate" : "provider-reported"}`;
   const amount = (value: number) => item.currency && /^[A-Z]{3}$/.test(item.currency)
-    ? new Intl.NumberFormat("en-US", { style: "currency", currency: item.currency, maximumFractionDigits: 0 }).format(value)
-    : new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
+    ? new Intl.NumberFormat("en-US", { style: "currency", currency: item.currency, minimumFractionDigits: Number.isInteger(value) ? 0 : undefined, maximumFractionDigits: 20 }).format(value)
+    : new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 }).format(value);
   let value = item.minimum !== null && item.maximum !== null
-    ? `${amount(item.minimum)}–${amount(item.maximum)}`
+    ? item.minimum === item.maximum ? amount(item.minimum) : `${amount(item.minimum)}–${amount(item.maximum)}`
     : item.minimum !== null ? `${amount(item.minimum)}+` : `Up to ${amount(item.maximum!)}`;
   if (!item.currency) value += " · currency not specified";
   const periodLabel: Record<CompensationPeriod, string> = {

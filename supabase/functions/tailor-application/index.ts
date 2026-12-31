@@ -6,6 +6,7 @@ import { assessMandatoryEligibility } from "../search-jobs/eligibility.ts";
 import { normalizeCandidateProfile } from "../search-jobs/profile-evidence.ts";
 import { isClosedUSAJobsListing, isInactiveHimalayasListing, resolveExternalAIProvenance } from "../_shared/provider-provenance.ts";
 import { isZeroCostMode } from "../_shared/cost-mode.ts";
+import { APPLICANT_NAME_MESSAGE, APPLICANT_NAME_REQUIRED, confirmedApplicantName } from "../../../shared/applicant-name.ts";
 
 const tailorInstructions = `${candidateFactsOnly}
 Select up to five of the numbered résumé lines that best support this role.
@@ -50,7 +51,11 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
     if (isInactiveHimalayasListing(persistedJob)) {
       return jsonResponse({ error: "This Himalayas listing is expired, closed, redacted, or cannot be verified as active. Existing application history is preserved, but new preparation is unavailable." }, 409);
     }
-    const profile = normalizeCandidateProfile(await context.readCandidateProfile());
+  }
+
+  const profileRecord = await context.readCandidateProfile();
+  if (persistedJob) {
+    const profile = normalizeCandidateProfile(profileRecord);
     const eligibility = assessMandatoryEligibility(persistedJob.description, resume, profile, new Date(), persistedJob.providerMetadata);
     if (eligibility.status === "incompatible") {
       return jsonResponse({
@@ -59,6 +64,11 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
       }, 409);
     }
   }
+  const applicantName = confirmedApplicantName(profileRecord?.full_name);
+  if (!applicantName) {
+    return jsonResponse({ code: APPLICANT_NAME_REQUIRED, error: APPLICANT_NAME_MESSAGE }, 409);
+  }
+
   const title = singleLine(persistedJob?.title ?? job.title);
   const employer = singleLine(persistedJob?.company ?? job.company);
   const sourceLines = eligibleLines(resume);
@@ -84,9 +94,15 @@ Deno.serve(protectedEndpoint("tailor-application", async (body, context) => {
   }
 
   return jsonResponse({
-    ...buildDraft(resume, title, employer, excerpts ?? []),
+    ...buildDraft(resume, title, employer, applicantName, excerpts ?? []),
     generation_mode: zeroCostMode || !excerpts?.length ? "deterministic_assisted" : "ai_assisted",
   });
+}, async (body, context) => {
+  if (!isRecord(body) || (body.resumeId != null && !isUuid(body.resumeId))) return undefined;
+  const hasResume = isUuid(body.resumeId) || (typeof body.resume === "string" && !!body.resume.trim() && body.resume.length <= 20_000);
+  if (!hasResume || !isRecord(body.job) || typeof body.job.title !== "string" || !body.job.title.trim()) return undefined;
+  if (confirmedApplicantName((await context.readCandidateProfile())?.full_name)) return undefined;
+  return jsonResponse({ code: APPLICANT_NAME_REQUIRED, error: APPLICANT_NAME_MESSAGE }, 409);
 }));
 
 function singleLine(value: unknown): string {
@@ -120,22 +136,18 @@ function readSelection(text: string, sourceLines: Map<number, string>): string[]
   }
 }
 
-function buildDraft(resume: string, title: string, employer: string, excerpts: string[]) {
+function buildDraft(resume: string, title: string, employer: string, applicantName: string, excerpts: string[]) {
   const knownEmployer = employer && employer.toLowerCase() !== "unknown company" ? employer : "";
   const greeting = knownEmployer ? `Dear ${knownEmployer} Hiring Team,` : "Dear Hiring Team,";
   const highlights = excerpts.map((line) => `> ${line}`).join("\n>\n");
   const letterEvidence = excerpts.length
     ? `\n\nRelevant details from my résumé:\n\n${excerpts.map((line) => `• ${line}`).join("\n")}`
     : "";
-  const nameLine = resume.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
-  const name = nameLine.length < 60 && /^(?:\p{Lu}[\p{L}'’-]+\s+){1,3}\p{Lu}[\p{L}'’-]+$/u.test(nameLine) &&
-    !/\b(engineer|developer|experience|resume|r[ée]sum[ée])\b/i.test(nameLine) ? nameLine : "Your Name";
-
   return {
     resume: excerpts.length
       ? `# Tailored for ${title}\n\n## Selected details from the original résumé\n\n${highlights}\n\n## Original résumé\n\n${resume}`
       : `${resume}\n\n---\n\nTailored for ${title}\nReview your original experience for this role.\n`,
-    cover_letter: `${greeting}\n\nI am applying for the ${title} role${knownEmployer ? ` at ${knownEmployer}` : ""}.${letterEvidence}\n\nThank you for considering my application. I would welcome the opportunity to discuss my experience.\n\nSincerely,\n${name}`,
+    cover_letter: `${greeting}\n\nI am applying for the ${title} role${knownEmployer ? ` at ${knownEmployer}` : ""}.${letterEvidence}\n\nThank you for considering my application. I would welcome the opportunity to discuss my experience.\n\nSincerely,\n${applicantName}`,
   };
 }
 
