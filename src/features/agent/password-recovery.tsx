@@ -11,6 +11,7 @@ import {
   markInvitationSession,
   supabase,
   waitForInvitationSession,
+  waitForPasswordRecoverySession,
 } from "@/integrations/supabase/client";
 
 function RecoveryShell({ title, description, children }: { title: string; description: string; children: ReactNode }) {
@@ -216,13 +217,17 @@ export function PasswordRecoveryPage() {
 
   useEffect(() => {
     let active = true;
-    void hasPasswordRecoverySession().then((valid) => {
+    const controller = new AbortController();
+    void waitForPasswordRecoverySession(4_000, controller.signal).then((valid) => {
       if (!active) return;
       setAllowed(valid);
       if (!valid) setLinkMessage(recoveryLinkMessage());
       setChecking(false);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {

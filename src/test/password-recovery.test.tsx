@@ -8,6 +8,7 @@ const auth = vi.hoisted(() => ({
   updateUser: vi.fn(),
   verifyOtp: vi.fn(),
   hasPasswordRecoverySession: vi.fn(),
+  waitForPasswordRecoverySession: vi.fn(),
   clearPasswordRecoverySession: vi.fn(),
   hasInvitationSession: vi.fn(),
   waitForInvitationSession: vi.fn(),
@@ -18,6 +19,7 @@ const auth = vi.hoisted(() => ({
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { auth: { resetPasswordForEmail: auth.resetPasswordForEmail, updateUser: auth.updateUser, verifyOtp: auth.verifyOtp } },
   hasPasswordRecoverySession: auth.hasPasswordRecoverySession,
+  waitForPasswordRecoverySession: auth.waitForPasswordRecoverySession,
   clearPasswordRecoverySession: auth.clearPasswordRecoverySession,
   hasInvitationSession: auth.hasInvitationSession,
   waitForInvitationSession: auth.waitForInvitationSession,
@@ -41,6 +43,7 @@ function renderRecovery(path: string, page: "request" | "update" | "invite") {
 beforeEach(() => {
   vi.resetAllMocks();
   auth.hasPasswordRecoverySession.mockResolvedValue(true);
+  auth.waitForPasswordRecoverySession.mockResolvedValue(true);
   auth.hasInvitationSession.mockResolvedValue(false);
   auth.waitForInvitationSession.mockResolvedValue(false);
   window.history.replaceState({}, "", "/");
@@ -90,11 +93,28 @@ it("updates only through a valid recovery session and clears the recovery marker
   expect(await screen.findByRole("heading", { name: "Password updated" })).toBeInTheDocument();
   expect(auth.updateUser).toHaveBeenCalledWith({ password: "secure-password-1" });
   expect(auth.clearPasswordRecoverySession).toHaveBeenCalledOnce();
-  expect(auth.hasPasswordRecoverySession).toHaveBeenCalledTimes(2);
+  expect(auth.waitForPasswordRecoverySession).toHaveBeenCalledOnce();
+  expect(auth.hasPasswordRecoverySession).toHaveBeenCalledOnce();
+});
+
+it("keeps the loading state until a delayed recovery callback is validated", async () => {
+  let resolveRecovery!: (valid: boolean) => void;
+  auth.waitForPasswordRecoverySession.mockReturnValue(new Promise<boolean>((resolve) => {
+    resolveRecovery = resolve;
+  }));
+  renderRecovery("/reset-password", "update");
+
+  expect(screen.getByRole("status")).toHaveTextContent("Checking your secure reset link");
+  expect(screen.queryByRole("heading", { name: "Reset link unavailable" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
+
+  resolveRecovery(true);
+  expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
 });
 
 it("keeps invalid, expired, and previously used links out of the password form", async () => {
   auth.hasPasswordRecoverySession.mockResolvedValue(false);
+  auth.waitForPasswordRecoverySession.mockResolvedValue(false);
   renderRecovery("/reset-password", "update");
 
   expect(await screen.findByRole("heading", { name: "Reset link unavailable" })).toBeInTheDocument();
@@ -107,6 +127,7 @@ it("keeps invalid, expired, and previously used links out of the password form",
 it("identifies an expired Supabase recovery callback without exposing raw callback errors", async () => {
   window.history.replaceState({}, "", "/reset-password?error_code=otp_expired&error_description=private-detail");
   auth.hasPasswordRecoverySession.mockResolvedValue(false);
+  auth.waitForPasswordRecoverySession.mockResolvedValue(false);
   renderRecovery("/reset-password", "update");
 
   expect(await screen.findByText(/This password reset link has expired/i)).toBeInTheDocument();
@@ -145,6 +166,7 @@ it("rejects a normal authenticated session without an invitation marker", async 
 it("does not let an invitation marker authorize password recovery", async () => {
   auth.hasInvitationSession.mockResolvedValue(true);
   auth.hasPasswordRecoverySession.mockResolvedValue(false);
+  auth.waitForPasswordRecoverySession.mockResolvedValue(false);
   renderRecovery("/reset-password", "update");
 
   expect(await screen.findByRole("heading", { name: "Reset link unavailable" })).toBeInTheDocument();

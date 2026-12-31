@@ -21,8 +21,20 @@ function isInvitationCallbackUrl(): boolean {
   return queryTokenHash || fragmentSession;
 }
 
+function isPasswordRecoveryCallbackUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const query = new URLSearchParams(window.location.search);
+  const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const hasRecoverySession = (params: URLSearchParams) =>
+    params.get('type') === 'recovery' && Boolean(params.get('access_token')) && Boolean(params.get('refresh_token'));
+  return hasRecoverySession(query) || hasRecoverySession(fragment);
+}
+
 // Capture the invite callback before Supabase consumes and removes its URL tokens.
 let invitationCallbackPending = isInvitationCallbackUrl();
+// Supabase clears implicit-grant tokens before notifying listeners. Keep only
+// a tab-local boolean so the recovery page can wait for that specific event.
+let passwordRecoveryCallbackPending = isPasswordRecoveryCallbackUrl();
 
 function writeAuthCompletion(flow: AuthCompletionFlow, userId: string): void {
   try {
@@ -117,6 +129,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabasePublishableK
 
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === 'PASSWORD_RECOVERY' && session) {
+    passwordRecoveryCallbackPending = false;
     writeAuthCompletion('recovery', session.user.id);
   } else if (event === 'SIGNED_IN' && session && invitationCallbackPending) {
     invitationCallbackPending = false;
@@ -125,6 +138,7 @@ supabase.auth.onAuthStateChange((event, session) => {
     // browser history after Supabase has accepted the session.
     if (typeof window !== 'undefined') window.history.replaceState({}, document.title, window.location.pathname);
   } else if (event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
+    passwordRecoveryCallbackPending = false;
     clearAuthCompletion();
   }
 });
@@ -138,6 +152,49 @@ export async function hasPasswordRecoverySession(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function waitForPasswordRecoverySession(timeoutMs = 4_000, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (await hasPasswordRecoverySession()) return true;
+  if (signal?.aborted) return false;
+  if (!passwordRecoveryCallbackPending) return await hasPasswordRecoverySession();
+
+  let cancelled = false;
+  const receivedRecoveryEvent = await new Promise<boolean>((resolve) => {
+    let settled = false;
+    let subscription: { unsubscribe: () => void } | null = null;
+    const finish = (valid: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      subscription?.unsubscribe();
+      signal?.removeEventListener('abort', cancelWait);
+      resolve(valid);
+    };
+    const cancelWait = () => {
+      cancelled = true;
+      finish(false);
+    };
+    const timer = setTimeout(() => finish(false), Math.max(0, Math.min(timeoutMs, 5_000)));
+    signal?.addEventListener('abort', cancelWait, { once: true });
+    const registration = supabase.auth.onAuthStateChange((event, session) => {
+      if (event !== 'PASSWORD_RECOVERY' || !session) return;
+      const marker = readAuthCompletion();
+      finish(marker?.flow === 'recovery' && marker.userId === session.user.id);
+    });
+    subscription = registration.data.subscription;
+    if (settled) subscription.unsubscribe();
+    if (signal?.aborted) cancelWait();
+
+    // Close the gap if the global listener recorded recovery just before this
+    // subscription was installed.
+    if (!settled) void hasPasswordRecoverySession().then((valid) => { if (valid) finish(true); });
+  });
+
+  if (!receivedRecoveryEvent && !cancelled) passwordRecoveryCallbackPending = false;
+  if (cancelled || signal?.aborted) return false;
+  return receivedRecoveryEvent && await hasPasswordRecoverySession();
 }
 
 export function clearPasswordRecoverySession(): void {
