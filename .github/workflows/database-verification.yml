@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_restoration_rehearsal:
+        description: Run the synthetic database restoration rehearsal
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -129,6 +135,10 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s scripts/ci -p 'test_db_concurrency.py'
 
+      - name: Test restoration rehearsal safety and planning
+        shell: bash
+        run: python3 -m unittest discover -s scripts/ci -p 'test_database_restoration_rehearsal.py'
+
       - name: Verify supautils provenance, loading, and permission-denied behavior
         shell: bash
         run: |
@@ -213,6 +223,11 @@ jobs:
       - name: Exercise simultaneous database connections
         shell: bash
         run: python3 scripts/ci/test-db-concurrency.py
+
+      - name: Run synthetic migration-016 restoration rehearsal
+        if: github.event_name == 'workflow_dispatch' && inputs.run_restoration_rehearsal
+        shell: bash
+        run: python3 scripts/ci/run_database_restoration_rehearsal.py
 
       - name: Stop the isolated local stack
         if: always()
