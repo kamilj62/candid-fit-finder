@@ -114,9 +114,9 @@ def psql(sql: str, variables: dict[str, str] | None = None) -> tuple[int, str]:
         if name in UUID_PSQL_VARIABLES:
             value = parse_uuid_text(value, f"psql variable {name}")
         command.extend(["-v", f"{name}={value}"])
-    # PostgreSQL sends NOTICE/ERROR diagnostics to stderr and psql commands
-    # such as \\echo to stdout. Capture both onto one pipe so their temporal
-    # ordering remains usable by the concurrency assertions.
+    # Capture diagnostics and query output together for complete failure
+    # context. psql may buffer these streams independently, so callers must
+    # use explicit status markers instead of inferring SQL order from output.
     result = subprocess.run(
         command,
         input=sql,
@@ -246,18 +246,38 @@ def scenario_pass(name: str) -> None:
 
 
 def expected_usajobs_deadline_commit_rejection(
-    output: str, persisted_count_marker: str = "CI_USAJOBS_APPLICATION_COUNT=0"
+    output: str,
 ) -> bool:
-    """Require the deferred database check, not a test-generated failure."""
-    rpc_returned = output.find("CI_USAJOBS_RPC=returned")
-    commit_attempted = output.find("CI_USAJOBS_COMMIT=attempted")
-    deadline_error = output.find("23514: Closed or unverifiable USAJOBS announcements")
-    zero_persisted = output.find(persisted_count_marker)
+    """Require a successful RPC followed by the expected failed COMMIT.
+
+    Output order is deliberately ignored: psql can buffer stdout and server
+    diagnostics separately. The SQLSTATE and ERROR markers are emitted by
+    psql immediately after the statements they describe.
+    """
+    precommit_errors = re.findall(r"(?m)^CI_USAJOBS_PRECOMMIT_ERROR=(\w+)\s*$", output)
+    precommit_sqlstates = re.findall(r"(?m)^CI_USAJOBS_PRECOMMIT_SQLSTATE=([A-Z0-9]{5})\s*$", output)
+    commit_errors = re.findall(r"(?m)^CI_USAJOBS_COMMIT_ERROR=(\w+)\s*$", output)
+    commit_sqlstates = re.findall(r"(?m)^CI_USAJOBS_COMMIT_SQLSTATE=([A-Z0-9]{5})\s*$", output)
+    errors = re.findall(r"(?m)^ERROR:.*$", output)
     return (
-        output.count("ERROR:") == 1
+        output.count("CI_USAJOBS_APPLICATION_CALL=started") == 1
+        and output.count("CI_USAJOBS_RPC=returned") == 1
+        and output.count("CI_USAJOBS_COMMIT=attempted") == 1
+        and precommit_errors == ["false"]
+        and precommit_sqlstates == ["00000"]
+        and commit_errors == ["true"]
+        and commit_sqlstates == ["23514"]
+        and len(errors) == 1
+        and errors[0].startswith(
+            "ERROR: 23514: Closed or unverifiable USAJOBS announcements cannot start or update application preparation"
+        )
         and "FATAL:" not in output
-        and 0 <= rpc_returned < commit_attempted < deadline_error < zero_persisted
     )
+
+
+def usajobs_application_count_is_zero(returncode: int, output: str) -> bool:
+    """Validate a separately queried persisted count without accepting noise."""
+    return returncode == 0 and output.strip() == "0"
 
 
 def main() -> int:
@@ -1341,10 +1361,11 @@ def main() -> int:
           raise notice 'CI_USAJOBS_COMMIT=attempted';
         end;
         $$;
+        \\echo CI_USAJOBS_PRECOMMIT_ERROR=:ERROR
+        \\echo CI_USAJOBS_PRECOMMIT_SQLSTATE=:SQLSTATE
         commit;
-        select 'CI_USAJOBS_APPLICATION_COUNT=' || count(*)::text from public.applications
-          where user_id = current_setting('request.jwt.claim.sub')::uuid
-            and job_id = current_setting('candid_ci.usajobs_job_id')::uuid;
+        \\echo CI_USAJOBS_COMMIT_ERROR=:ERROR
+        \\echo CI_USAJOBS_COMMIT_SQLSTATE=:SQLSTATE
         """,
         }
         deadline_race_outputs = run_pair(deadline_race_sql, {
@@ -1370,7 +1391,7 @@ def main() -> int:
             "select count(*) from public.applications where user_id = :'owner_id' and job_id = :'usajobs_lifecycle_job_id';",
             {"owner_id": OWNER_ID, "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID},
         )
-        if code or output.strip() != "0":
+        if not usajobs_application_count_is_zero(code, output):
             print("Concurrent USAJOBS deadline race persisted an application after expiry.")
             print(output[-2000:])
             return code or 1
@@ -1402,11 +1423,14 @@ def main() -> int:
         select set_config('candid_ci.resume_id', :'resume_id', false);
         begin;
         do $$
-        declare deadline timestamptz; app public.applications; prepared_at timestamptz;
+        declare deadline timestamptz; app public.applications; call_started timestamptz; prepared_at timestamptz;
         begin
           select provider_expires_at into deadline from public.jobs
             where id = current_setting('candid_ci.usajobs_job_id')::uuid;
-          if clock_timestamp() >= deadline then raise exception 'USAJOBS fixture expired before preparation'; end if;
+          call_started := clock_timestamp();
+          if call_started >= deadline then raise exception 'USAJOBS fixture expired before preparation'; end if;
+          raise notice 'CI_USAJOBS_APPLICATION_CALL=started deadline=% wall=% transaction=% statement=%',
+            deadline, call_started, transaction_timestamp(), statement_timestamp();
           app := public.create_application(current_setting('candid_ci.usajobs_job_id')::uuid,
             current_setting('candid_ci.resume_id')::uuid);
           app := public.save_application_draft(app.id, app.revision,
@@ -1419,14 +1443,14 @@ def main() -> int:
             deadline, prepared_at, transaction_timestamp(), statement_timestamp();
           perform pg_sleep(greatest(0, extract(epoch from (deadline + interval '0.05 seconds' - clock_timestamp()))));
           raise notice 'CI_USAJOBS_PREPARED=after-close wall=%', clock_timestamp();
+          raise notice 'CI_USAJOBS_COMMIT=attempted';
         end;
         $$;
+        \\echo CI_USAJOBS_PRECOMMIT_ERROR=:ERROR
+        \\echo CI_USAJOBS_PRECOMMIT_SQLSTATE=:SQLSTATE
         commit;
-        \\echo CI_USAJOBS_COMMIT=attempted
-        \\echo CI_USAJOBS_PREPARE_COMMIT=finished
-        select 'CI_USAJOBS_PREPARE_APPLICATION_COUNT=' || count(*)::text from public.applications
-          where user_id = current_setting('request.jwt.claim.sub')::uuid
-            and job_id = current_setting('candid_ci.usajobs_job_id')::uuid;
+        \\echo CI_USAJOBS_COMMIT_ERROR=:ERROR
+        \\echo CI_USAJOBS_COMMIT_SQLSTATE=:SQLSTATE
         """
         code, output = psql(prepare_then_expire_sql, {
             "owner_id": OWNER_ID, "resume_id": RESUME_ID,
@@ -1435,13 +1459,21 @@ def main() -> int:
         if (
             code
             or not expected_usajobs_deadline_commit_rejection(
-                output, "CI_USAJOBS_PREPARE_APPLICATION_COUNT=0"
+                output
             )
             or "CI_USAJOBS_PREPARED=before-close" not in output
             or "CI_USAJOBS_PREPARED=after-close" not in output
         ):
             print("USAJOBS preparation created before close was not rejected when its transaction committed after close.")
             print(output[-4000:])
+            return code or 1
+        code, output = psql(
+            "select count(*) from public.applications where user_id = :'owner_id' and job_id = :'usajobs_lifecycle_job_id';",
+            {"owner_id": OWNER_ID, "usajobs_lifecycle_job_id": USAJOBS_LIFECYCLE_JOB_ID},
+        )
+        if not usajobs_application_count_is_zero(code, output):
+            print("USAJOBS prepare-before-close race persisted an application after expiry.")
+            print(output[-2000:])
             return code or 1
 
         expired_persistence_sql = """
