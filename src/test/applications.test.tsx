@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import ApplicationsPage from "@/features/agent/applications";
 
-const { invoke, rpc, from, openPrint } = vi.hoisted(() => ({
-  invoke: vi.fn(), rpc: vi.fn(), from: vi.fn(), openPrint: vi.fn(() => true),
+const { invoke, rpc, from, openPrint, toast } = vi.hoisted(() => ({
+  invoke: vi.fn(), rpc: vi.fn(), from: vi.fn(), openPrint: vi.fn(() => true), toast: vi.fn(),
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke }, from, rpc } }));
 vi.mock("@/lib/cover-letter-print", () => ({ openCoverLetterPrintView: openPrint }));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 
 const original = {
   id: "resume-id", label: "Original résumé", version: 1, category: "Engineering",
@@ -30,6 +31,14 @@ vi.mock("@/features/agent/data", async (load) => ({
   useRefreshWorkspace: () => vi.fn(),
   useResumes: () => ({ data: [original] }),
 }));
+
+beforeEach(() => {
+  invoke.mockReset();
+  rpc.mockReset();
+  from.mockReset();
+  openPrint.mockClear();
+  toast.mockClear();
+});
 
 it("prompts before redrafting and keeps existing materials and approval until the applicant saves changes", async () => {
   const query = {
@@ -76,4 +85,54 @@ it("prompts before redrafting and keeps existing materials and approval until th
   expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Record submission" })).toBeDisabled();
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it("clears a candidate's submission confirmation as soon as an approved draft is edited and explains reapproval", async () => {
+  rpc.mockResolvedValue({ data: null, error: null });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter><ApplicationsPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  const confirmation = screen.getByRole("checkbox", { name: /I already submitted these approved materials/ });
+  fireEvent.click(confirmation);
+  expect(confirmation).toBeChecked();
+  fireEvent.change(screen.getByRole("textbox", { name: "Draft cover letter" }), { target: { value: "Edited after approval" } });
+
+  expect(confirmation).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Record submission" })).toBeDisabled();
+  const save = screen.getByRole("button", { name: "Save draft" });
+  fireEvent.click(save);
+  fireEvent.click(save);
+
+  await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+  expect(rpc).toHaveBeenCalledWith("save_application_draft", {
+    p_id: application.id,
+    p_revision: application.revision,
+    p_resume_id: original.id,
+    p_draft_resume: application.draft_resume,
+    p_draft_cover_letter: "Edited after approval",
+  });
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+    title: "Draft saved",
+    description: expect.stringMatching(/cleared approval.*approve it again.*confirm again/i),
+  }));
+});
+
+it("refreshes workspace state after a stale application revision is rejected", async () => {
+  rpc.mockResolvedValue({ data: null, error: { code: "40001", message: "Application changed. Reload before editing." } });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter><ApplicationsPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Preparing" }));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+    variant: "destructive", title: "Could not update application",
+  })));
+  expect(rpc).toHaveBeenCalledWith("transition_application", {
+    p_id: application.id, p_revision: application.revision, p_status: "preparing", p_confirm_submission: false,
+  });
 });

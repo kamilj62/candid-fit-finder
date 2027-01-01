@@ -43,6 +43,7 @@ JOB_ID = str(uuid.uuid4())
 EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
+APPLICATION_REVISION_BARRIER_ID = str(uuid.uuid4())
 JOBICY_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRY_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRED_EXTERNAL_ID = f"ci-usajobs-expired-{uuid.uuid4()}"
@@ -66,7 +67,7 @@ UUID_PSQL_VARIABLES = frozenset({
     "reference_resume_id", "reference_series_id", "reference_job_id", "search_resume_id",
     "search_series_id", "compare_resume_id", "compare_resume_v2_id", "compare_series_id", "job_id",
     "himalayas_job_id", "himalayas_agent_job_id", "himalayas_agent_run_id", "usajobs_lifecycle_job_id",
-    "other_resume_id", "barrier_id",
+    "other_resume_id", "application_id", "barrier_id",
 })
 PSQL_VARIABLE_REFERENCE = re.compile(r":'([a-z_][a-z0-9_]*)'")
 
@@ -741,6 +742,144 @@ def main() -> int:
                 print(output[-2000:])
             return 1
         scenario_pass("duplicate authenticated application creation race")
+
+        scenario_start("concurrent application approval and edit revision race")
+        prepare_revision_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.job_id', :'job_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        do $$
+        declare app public.applications;
+        begin
+          select * into app from public.applications
+            where user_id = current_setting('request.jwt.claim.sub')::uuid
+              and job_id = current_setting('candid_ci.job_id')::uuid;
+          app := public.transition_application(app.id, app.revision, 'preparing');
+          app := public.save_application_draft(app.id, app.revision, current_setting('candid_ci.resume_id')::uuid,
+            'Race approved draft', 'Race approved cover letter');
+          app := public.transition_application(app.id, app.revision, 'ready_for_review');
+        end;
+        $$;
+        select id::text || '|' || revision::text from public.applications
+          where user_id = current_setting('request.jwt.claim.sub')::uuid
+            and job_id = current_setting('candid_ci.job_id')::uuid;
+        """
+        code, output = psql(prepare_revision_sql, {"owner_id": OWNER_ID, "job_id": JOB_ID, "resume_id": RESUME_ID})
+        if code:
+            print("Could not prepare the synthetic approval/edit race:")
+            print(output[-3000:])
+            return code
+        revision_fixture = output.strip().splitlines()[-1].split("|")
+        if len(revision_fixture) != 2 or not re.fullmatch(r"[0-9a-f-]{36}", revision_fixture[0]) or not revision_fixture[1].isdigit():
+            print("Could not read the isolated application ID and revision for the approval/edit race.")
+            print(output[-3000:])
+            return 1
+        application_revision_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        insert into public.ci_concurrency_barrier (barrier_id, worker)
+        values (:'barrier_id', :'worker');
+        select set_config('candid_ci.barrier_id', :'barrier_id', false);
+        select set_config('candid_ci.application_id', :'application_id', false);
+        select set_config('candid_ci.application_revision', :'application_revision', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        select set_config('candid_ci.worker', :'worker', false);
+        do $$
+        declare deadline timestamptz := clock_timestamp() + interval '10 seconds';
+          application_id uuid := current_setting('candid_ci.application_id')::uuid;
+          application_revision integer := current_setting('candid_ci.application_revision')::integer;
+          worker integer := current_setting('candid_ci.worker')::integer;
+          changed public.applications;
+        begin
+          while (select count(*) from public.ci_concurrency_barrier
+            where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
+            if clock_timestamp() >= deadline then raise exception 'Application revision barrier timed out'; end if;
+            perform pg_sleep(0.02);
+          end loop;
+          perform pg_sleep(0.05);
+          begin
+            if worker = 1 then
+              changed := public.transition_application(application_id, application_revision, 'approved');
+              raise notice 'CI_REVISION_APPROVAL=accepted';
+            else
+              changed := public.save_application_draft(application_id, application_revision,
+                current_setting('candid_ci.resume_id')::uuid, 'Concurrent edited draft', 'Concurrent edited letter');
+              raise notice 'CI_REVISION_EDIT=accepted';
+            end if;
+          exception when serialization_failure then
+            if worker = 1 then raise notice 'CI_REVISION_APPROVAL=stale';
+            else raise notice 'CI_REVISION_EDIT=stale'; end if;
+          end;
+        end;
+        $$;
+        """
+        revision_outputs = run_pair(application_revision_sql, {
+            "owner_id": OWNER_ID, "resume_id": RESUME_ID,
+            "application_id": revision_fixture[0], "application_revision": revision_fixture[1],
+        }, APPLICATION_REVISION_BARRIER_ID)
+        accepted_revision_calls = marker_count(revision_outputs, "=accepted")
+        stale_revision_calls = marker_count(revision_outputs, "=stale")
+        if accepted_revision_calls != 1 or stale_revision_calls != 1:
+            print("Concurrent approval and draft-edit RPCs did not serialize to one accepted and one stale revision.")
+            for output in revision_outputs:
+                print(output[-2000:])
+            return 1
+        code, output = psql(
+            "select status::text || '|' || draft_version::text || '|' || coalesce(approved_draft_version::text, 'none') || '|' || draft_resume "
+            "from public.applications where id = :'application_id';",
+            {"application_id": revision_fixture[0]},
+        )
+        if code or output.strip() not in {
+            "approved|1|1|Race approved draft",
+            "preparing|2|none|Concurrent edited draft",
+        }:
+            print("Concurrent approval/edit left a mismatched approval and draft version.")
+            print(output[-2000:])
+            return code or 1
+        scenario_pass("concurrent approval and draft edit serialized to one revision; stale write rejected")
+
+        persist_edit_sql = """
+        set role authenticated;
+        select set_config('request.jwt.claim.sub', :'owner_id', false);
+        select set_config('candid_ci.application_id', :'application_id', false);
+        select set_config('candid_ci.resume_id', :'resume_id', false);
+        do $$
+        declare
+          application_id uuid := current_setting('candid_ci.application_id')::uuid;
+          original_resume_id uuid := current_setting('candid_ci.resume_id')::uuid;
+          app public.applications;
+        begin
+          select * into app from public.applications where id = application_id;
+          if app.status = 'preparing' then
+            app := public.transition_application(app.id, app.revision, 'ready_for_review');
+            app := public.transition_application(app.id, app.revision, 'approved');
+          elsif app.status <> 'approved' then
+            raise exception 'Unexpected application state before persisted edit: %', app.status;
+          end if;
+          app := public.save_application_draft(app.id, app.revision, original_resume_id,
+            'Reload-visible edited draft', 'Reload-visible edited letter');
+        end;
+        $$;
+        """
+        code, output = psql(persist_edit_sql, {
+            "owner_id": OWNER_ID, "application_id": revision_fixture[0], "resume_id": RESUME_ID,
+        })
+        if code:
+            print("Could not save the post-approval persistence fixture:")
+            print(output[-2500:])
+            return code
+        code, output = psql(
+            "select status::text || '|' || draft_version::text || '|' || coalesce(approved_draft_version::text, 'none') "
+            "|| '|' || draft_resume from public.applications where id = :'application_id';",
+            {"application_id": revision_fixture[0]},
+        )
+        persisted_edit = re.fullmatch(r"preparing\|[2-3]\|none\|Reload-visible edited draft", output.strip())
+        if code or persisted_edit is None:
+            print("A fresh database read did not observe the edited, unapproved draft revision.")
+            print(output[-2000:])
+            return code or 1
+        scenario_pass("post-approval edit persisted as a new unapproved revision on a fresh database connection")
 
         code, output = psql(
             "set role authenticated; select set_config('request.jwt.claim.sub', :'owner_id', false); select public.set_default_resume(:'library_resume_id'::uuid);",

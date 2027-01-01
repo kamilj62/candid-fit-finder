@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -148,6 +148,9 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
   const [nameRequired, setNameRequired] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setConfirmed(false);
+  }, [application.id, application.revision, application.status, application.approved_draft_version]);
   const original = resumes.find((resume) => resume.id === resumeId);
   const originalAvailable = Boolean(original && !original.archived_at && !original.deletion_pending_at);
   const canEdit = ["discovered", "shortlisted", "preparing", "ready_for_review", "approved"].includes(application.status);
@@ -159,13 +162,13 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
   const applicationUrl = safeExternalJobUrl(identity.applicationUrl);
   const sourceUrl = listingExpired ? null : safeExternalJobUrl(application.jobs?.source_url);
 
-  async function update(commit: () => PromiseLike<{ error: unknown }>, success: string) {
+  async function update(commit: () => PromiseLike<{ error: unknown }>, success: string, successDescription?: string) {
     setBusy(true);
     try {
       const { error } = await commit();
       if (error) throw error;
       await refresh();
-      toast({ title: success });
+      toast({ title: success, ...(successDescription ? { description: successDescription } : {}) });
     } catch (error) {
       if (isRecord(error) && error.code === "40001") await refresh();
       toast({ variant: "destructive", title: "Could not update application", description: messageFor(error, "Please try again.") });
@@ -227,6 +230,7 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
               setResumeId(event.target.value);
               setDraftResume("");
               setDraftLetter("");
+              setConfirmed(false);
             }}>
             {original?.archived_at && <option value={original.id} disabled>{resumeLabel(original)} · archived historical version</option>}
             {activeResumes.map((resume) => <option value={resume.id} key={resume.id}>{resumeLabel(resume)}</option>)}
@@ -247,11 +251,11 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
         {listingExpired && canEdit && <p className="text-sm text-muted-foreground">New draft generation is unavailable because this Himalayas listing is no longer active. Existing private application materials remain available for review.</p>}
         <Field label="Draft résumé">
           <Textarea maxLength={24000} rows={9} value={draftResume} readOnly={!canEdit || busy}
-            onChange={(event) => setDraftResume(event.target.value)} />
+            onChange={(event) => { setDraftResume(event.target.value); setConfirmed(false); }} />
         </Field>
         <Field label="Draft cover letter">
           <Textarea maxLength={12000} rows={7} value={draftLetter} readOnly={!canEdit || busy}
-            onChange={(event) => setDraftLetter(event.target.value)} />
+            onChange={(event) => { setDraftLetter(event.target.value); setConfirmed(false); }} />
         </Field>
         {!!draftLetter.trim() && <CoverLetterPrintButton draft={draftLetter} />}
         {application.approved_at && (
@@ -266,7 +270,9 @@ function ApplicationEditor({ application, resumes, activeResumes }: { applicatio
             onClick={() => update(() => supabase.rpc("save_application_draft", {
               p_id: application.id, p_revision: application.revision, p_resume_id: resumeId,
               p_draft_resume: draftResume, p_draft_cover_letter: draftLetter,
-            }), "Draft saved")}>Save draft</Button>
+            }), "Draft saved", application.approved_at
+              ? `This edit created a new draft revision and cleared approval for draft v${application.approved_draft_version}. Mark this draft ready, approve it again, then confirm again after you submit it.`
+              : undefined)}>Save draft</Button>
         )}
         {application.status === "approved" && (
           <label className="flex items-start gap-2 text-sm">

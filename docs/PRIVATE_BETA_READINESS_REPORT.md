@@ -10,6 +10,8 @@ The following checks were completed after the earlier JSearch and ARM64 database
 - Audited the authenticated production workspace at all six routes and all four widths (24 route/width combinations). No horizontal overflow was found. Fixed a mobile drawer that could receive focus while closed and could remain modal with body scrolling locked after resizing to desktop. The navigation now becomes inert while closed, restores focus accessibly, and closes on resize or brand navigation. Added regression coverage.
 - Checked loading and injected backend-error states in the real app. External Google Fonts could not resolve in the isolated browser, so the existing local/system fallback rendered; the only 400 auth console entry came from the intentional invalid-password recovery check.
 - Completed a local browser workflow using Supabase Auth, PostgREST, Storage, and deterministic local Edge Function fixtures. It covered sign-in, profile persistence, two résumé versions, upload rejection, job discovery and duplicate removal, fit comparison, agent persistence, draft preparation, application creation and deduplication, approval, explicit confirmation before recording a synthetic submission, and persistence after reload. Original résumé bytes were unchanged; attempts to overwrite the stored object and extracted text were rejected (HTTP 400 and 403). No external application was submitted.
+- Application approvals bind to both the selected immutable résumé ID and `draft_version`. Saving changed materials calls the owner-scoped, revision-checked RPC under a row lock; it increments the draft and application revisions, clears approval metadata, and records an `approval_invalidated` event without deleting prior draft history. Direct authenticated table updates are denied, and submitting with either a stale revision or the current unapproved revision is rejected.
+- Added application UI regression coverage: editing draft text immediately clears the candidate's previous submission confirmation; saving an approved draft explains that the changed version needs fresh approval and a new submission confirmation; stale revision errors refresh workspace state. Added SQL checks for read-after-edit invalidation, exact new-version approval, required confirmation, stale and duplicate submissions, authenticated write denial, and preserved history. A two-session local PostgreSQL race between approval and editing produced exactly one accepted write and one `40001` stale-revision rejection, leaving either the approved original revision or the edited unapproved revision. A subsequent edit-after-approval was read on a fresh database connection and remained in `preparing` with approval metadata cleared.
 - Fixed the agent history presentation so review-only results no longer claim a draft exists. Fixed the owner profile projection so search eligibility can use the saved location without transmitting that location to a provider query. Regression tests cover both changes.
 
 ### Printed documents
@@ -21,13 +23,13 @@ The following checks were completed after the earlier JSearch and ARM64 database
 
 | Check | Result |
 | --- | --- |
-| Complete Vitest suite | 818 tests across 52 files passed. |
+| Complete Vitest suite | 820 tests across 52 files passed, including edited-approval feedback, confirmation reset, duplicate UI actions, and stale-revision refresh regressions. |
 | TypeScript application and Node projects | Both `tsconfig.app.json` and `tsconfig.node.json` passed after the final fixes. |
 | ESLint | Passed. |
 | Deno check and lint | All 7 Edge Function entry points checked; 38 files linted. |
 | Python CI unit suite | 42 passed. |
 | Production build | Passed. Existing chunk-size warning remains for the 571 kB app chunk and 501 kB PDF chunk; the PDF worker is 1.27 MB. |
-| Local database | No schema or migration files changed in this sprint. Earlier isolated ARM64 verification of all 20 migrations and 12 SQL suites remains the applicable database evidence. |
+| Local database | The authenticated application approval SQL regression passed in isolated PostgreSQL. The concurrent approval/edit RPC race and prerequisite concurrency cases passed: exactly one operation succeeded and the other received a stale-revision rejection. No migration changes were needed. This checkout's older local verification container lacks the JSearch quota-window migration, so the broader provider concurrency harness stopped after the application scenario; earlier isolated ARM64 verification of the full 20-migration chain and 12 SQL suites remains separate evidence. |
 
 The preview, authenticated UI, and local workflow results are separate kinds of evidence. The first is a synthetic UI preview; the second uses production routes with an isolated local account; the third uses local Auth/Storage/database services and mocked Edge Function provider responses. No live job provider, JSearch, paid inference, hosted database, or external submission was used. Local JSearch remained disabled.
 
@@ -172,7 +174,7 @@ Names identified in source include `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHAB
 - Run the documented compensation and provider cases against fixtures when doing the release operator walkthrough; unit suites cover structured/description pay, source links, partial results, cancellation, and duplicate prevention.
 - Review agent progress, failure recovery, and cancellation in supported browsers; local execution used deterministic fixtures and unit tests cover bounded runtime and cancellation.
 - Recheck print output in each supported beta browser. Local Chrome PDF pages were inspected for content, margins, links, signature, and mixed-script glyph rendering.
-- In supported browsers, verify editing a draft invalidates approval as intended and check interview tracking if enabled. Local browser verification covered explicit confirmation before synthetic submission recording.
+- In supported browsers, verify edit-after-approval invalidation and interview tracking. Local application tests and isolated SQL covered approval invalidation, reapproval, explicit confirmation, persistence, stale requests, authorization, and the concurrent edit/approval race.
 - Complete assistive-technology and cross-browser keyboard/screen-reader review. Local checks covered keyboard navigation, responsive layouts, empty/loading/error states, and duplicate prevention.
 
 ## Deployment and rollback checklist

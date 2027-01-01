@@ -158,6 +158,7 @@ begin
   perform set_config('test.application', app.id::text, true);
   perform pg_temp.expect_error(format('select public.create_application(%L, %L)', job, original), '23505');
   perform pg_temp.expect_error('update public.applications set status = ''submitted''', '42501');
+  perform pg_temp.expect_error('update public.applications set draft_cover_letter = ''bypassed approval''', '42501');
   perform pg_temp.expect_error(format('select public.transition_application(%L, %s, %L, true)', app.id, app.revision, 'submitted'), '23514');
   app := public.transition_application(app.id, app.revision, 'preparing');
   perform pg_temp.expect_error(format('select public.transition_application(%L, %s, %L)', app.id, app.revision, 'ready_for_review'), '23514');
@@ -174,6 +175,11 @@ begin
   app := public.save_application_draft(app.id, app.revision, replacement, 'Changed résumé', 'Changed cover');
   perform pg_temp.check_true(app.status = 'preparing' and app.approved_at is null and app.approved_resume_id is null
     and app.approved_draft_version is null and app.draft_version = 3, 'editing approved materials revokes approval');
+  perform pg_temp.expect_error(format('select public.transition_application(%L, %s, %L, true)',
+    app.id, app.revision, 'submitted'), '23514');
+  perform pg_temp.check_true((select status = 'preparing' and draft_version = 3 and approved_at is null
+      and approved_draft_version is null from public.applications where id = app.id),
+    'fresh authenticated read after edit observes approval invalidation and the new draft version');
   perform pg_temp.expect_error(format('select public.transition_application(%L, %s, %L, true)', app.id, app.revision - 1, 'submitted'), '40001');
   perform pg_temp.check_true(exists (select 1 from public.application_events where application_id = app.id
     and kind = 'draft_saved' and details->>'resume' = 'Draft for review'), 'approved draft stays in history');
@@ -182,8 +188,14 @@ begin
 
   app := public.transition_application(app.id, app.revision, 'ready_for_review');
   app := public.transition_application(app.id, app.revision, 'approved');
+  perform pg_temp.check_true(app.approved_draft_version = app.draft_version and app.approved_resume_id = replacement,
+    'fresh approval binds the exact edited draft version and selected original résumé');
+  perform pg_temp.expect_error(format('select public.transition_application(%L, %s, %L)',
+    app.id, app.revision, 'submitted'), '23514');
   app := public.transition_application(app.id, app.revision, 'submitted', true);
   perform pg_temp.check_true(app.submitted_at is not null, 'explicit user confirmation records submission');
+  perform pg_temp.expect_error(format('select public.transition_application(%L, %s, %L, true)',
+    app.id, app.revision - 1, 'submitted'), '40001');
   perform pg_temp.check_true(exists (select 1 from public.application_events where application_id = app.id
     and details->>'submission_confirmation' = 'user_confirmed'), 'submission confirmation in history');
   perform pg_temp.expect_error(format('select public.save_application_draft(%L, %s, %L, %L, %L)',
