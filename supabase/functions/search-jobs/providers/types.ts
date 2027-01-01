@@ -1,4 +1,4 @@
-export type JobProviderId = "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs";
+export type JobProviderId = "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs" | "jsearch";
 export type DescriptionCompleteness = "full" | "excerpt" | "unknown";
 
 export interface NormalizedJobRecord {
@@ -62,6 +62,7 @@ export interface ProviderBudgetDecision {
   allowed: boolean;
   reason?: "disabled" | "permission_required" | "rate_limited" | "budget_exhausted";
   retryAfterSeconds?: number;
+  requestBeforeMs?: number;
 }
 
 export interface ProviderBudget {
@@ -71,6 +72,8 @@ export interface ProviderBudget {
   claimSnapshot?(provider: JobProviderId, cacheKey: string): Promise<unknown>;
   completeSnapshot?(provider: JobProviderId, cacheKey: string, records: NormalizedJobRecord[], leaseId: string, closedProviderJobIds?: string[]): Promise<NormalizedJobRecord[] | void>;
   releaseSnapshot?(provider: JobProviderId, cacheKey: string, leaseId: string, closedProviderJobIds?: string[]): Promise<void>;
+  /** Returns only publisher keys with a current, explicit database authorization. */
+  authorizePublishers?(provider: JobProviderId, publisherKeys: string[]): Promise<Array<{ key: string; cacheTtlSeconds: number; displayName?: string }>>;
 }
 
 export interface JobProvider {

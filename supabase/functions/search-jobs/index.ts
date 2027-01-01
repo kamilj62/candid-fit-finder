@@ -12,8 +12,9 @@ import { AdzunaProvider } from "./providers/adzuna.ts";
 import { JobicyProvider } from "./providers/jobicy.ts";
 import { HimalayasProvider } from "./providers/himalayas.ts";
 import { normalizeUSAJobsRegion, USAJobsProvider } from "./providers/usajobs.ts";
+import { JSearchProvider } from "./providers/jsearch.ts";
 import { countryForLocation } from "./providers/geography.ts";
-import { JobProviderError, type JobProvider, type NormalizedJobRecord } from "./providers/types.ts";
+import { JobProviderError, type JobProvider, type JobProviderId, type NormalizedJobRecord } from "./providers/types.ts";
 import { providerMetadataForPersistence, resolveCompensation, type CompensationDetails } from "./compensation.ts";
 
 type TitleSearchStatus = "succeeded" | "no_results" | "failed" | "not_searched";
@@ -80,7 +81,8 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   const jobicyEnabled = Deno.env.get("JOBICY_ENABLED") === "true";
   const himalayasEnabled = Deno.env.get("HIMALAYAS_ENABLED") === "true";
   const usaJobsEnabled = Deno.env.get("USAJOBS_ENABLED") === "true";
-  if (mode === "nearby" && !adzunaEnabled && !usaJobsEnabled) {
+  const jsearchEnabled = Deno.env.get("JSEARCH_ENABLED") === "true";
+  if (mode === "nearby" && !adzunaEnabled && !usaJobsEnabled && !jsearchEnabled) {
     return jsonResponse({ jobs: [], recommendedJobs: [], reviewRequiredJobs: [], notRecommendedJobs: [], excludedJobs: [],
       meta: { providerStatus: "not_used", providers: [], titleSearches: [], noNearbyProviderEnabled: true,
         message: "No compatible nearby job provider is enabled. Remote-only feeds were not queried." } });
@@ -107,7 +109,7 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   if (adzunaEnabled && (!appId || !appKey)) {
     return jsonResponse({ error: "Adzuna is enabled but its server configuration is unavailable", code: "provider_failure", provider: "Adzuna" }, 503);
   }
-  if (!adzunaEnabled && !jobicyEnabled && !himalayasEnabled && !usaJobsEnabled) {
+  if (!adzunaEnabled && !jobicyEnabled && !himalayasEnabled && !usaJobsEnabled && !jsearchEnabled) {
     return jsonResponse({ error: "Job discovery providers are disabled by server configuration", code: "provider_disabled", provider: null }, 503);
   }
 
@@ -121,6 +123,11 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
   }
   const usaJobs = usaJobsEnabled && usaJobsKey && usaJobsUserAgent
     ? new USAJobsProvider(usaJobsKey, usaJobsUserAgent) : null;
+  const jsearchApiKey = jsearchEnabled ? Deno.env.get("JSEARCH_API_KEY") : undefined;
+  if (jsearchEnabled && !jsearchApiKey) {
+    return jsonResponse({ error: "JSearch is enabled but its server configuration is unavailable", code: "provider_failure", provider: "JSearch" }, 503);
+  }
+  const jsearch = jsearchEnabled && jsearchApiKey ? new JSearchProvider(jsearchApiKey) : null;
   const initialQueries: ScopedQuery[] = searchTitles.flatMap((title) => {
     const queries: ScopedQuery[] = [];
     if (adzuna && mode !== "remote" && preferredLocation && geography) {
@@ -135,6 +142,17 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
     if (adzuna && mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, scope: "remote", provider: adzuna });
     if (jobicy && mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, country: candidateCountry, scope: "remote", provider: jobicy });
     if (himalayas && mode !== "nearby") queries.push({ title, location: "remote", experienceLevel: seniority, country: candidateCountry, scope: "remote", provider: himalayas });
+    // JSearch receives only an explicit job title and the explicit search
+    // location (or a generic US remote query), never résumé/profile text or
+    // automatically inferred candidate titles.
+    if (jsearch && explicitTitles.includes(title)) {
+      if (mode !== "remote" && preferredLocation && geography) {
+        queries.push({ title, location: geography.primaryLocation, radiusMiles, workplaceScope: "nearby", experienceLevel: null, country: "US", scope: "nearby", provider: jsearch });
+      }
+      if (mode !== "nearby") {
+        queries.push({ title, location: "remote", workplaceScope: "remote", experienceLevel: null, country: "US", scope: "remote", provider: jsearch });
+      }
+    }
     return queries;
   });
   const initialBatches = await runProviderQueries(initialQueries.map(({ provider, ...query }) => ({
@@ -164,15 +182,22 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
     ? [{ reason: providerFailure(batch.result.reason), queryIndex: index }] : []);
   const failedQueries = failedBatches.length;
   const rateLimitedQueries = failedBatches.filter((failure) => failure.reason === "rate_limited").length;
+  const jsearchDiagnostics = jsearch?.diagnostics();
   const providerDiagnostics = {
     ...(adzuna?.diagnostics() ?? {}),
     ...(jobicy?.diagnostics() ?? {}),
     ...(himalayas?.diagnostics() ?? {}),
     ...(usaJobs?.diagnostics() ?? {}),
+    ...(jsearchDiagnostics ? {
+      jsearchProviderRequests: jsearchDiagnostics.providerRequests,
+      jsearchCacheHits: jsearchDiagnostics.cacheHits,
+      jsearchPartialQueries: jsearchDiagnostics.partialQueries,
+    } : {}),
   };
   const retryAfterSeconds = Math.max(0, ...batches.flatMap((batch) => batch.result.status === "rejected" && batch.result.reason instanceof JobProviderError
     ? [batch.result.reason.retryAfterSeconds] : []));
-  const providerStatus = failedQueries === 0 && !(usaJobs?.diagnostics().partialQueries ?? 0) ? "success" : allJobs.length ? "partial" : rateLimitedQueries ? "rate_limited" : "failed";
+  const hasPartialPagination = (usaJobs?.diagnostics().partialQueries ?? 0) > 0 || (jsearchDiagnostics?.partialQueries ?? 0) > 0;
+  const providerStatus = failedQueries === 0 && !hasPartialPagination ? "success" : allJobs.length ? "partial" : rateLimitedQueries ? "rate_limited" : "failed";
   const scopedJobs = batches.flatMap((batch) => batch.result.status === "fulfilled"
     ? batch.result.value.map((item) => ({ item, scope: batch.scope, queryTitle: batch.title })) : []);
   const modeMatches = scopedJobs.flatMap(({ item, scope, queryTitle }) => {
@@ -234,7 +259,7 @@ Deno.serve(protectedEndpoint("search-jobs", async (body, context) => {
       meta: { providerStatus, failedQueries, totalQueries: activeBatches.length, titleSearches, ...providerDiagnostics, rateLimitedQueries, retryAfterSeconds },
     }, rateLimitedQueries ? 429 : permissionBlocked ? 503 : 502, headers);
   }
-  if (failedQueries || (usaJobs?.diagnostics().partialQueries ?? 0) > 0) context.markPartial();
+  if (failedQueries || hasPartialPagination) context.markPartial();
 
   const rankingInput = { resume, resumeSkills, profile: candidateProfile, targets: searchTitles, seniority, nearby: mode !== "remote", searchMode: mode as "remote" | "nearby" | "both" };
   const policy = resumeSelectionMode === "automatic"
@@ -402,7 +427,7 @@ function toSearchRecord(job: NormalizedJobRecord, area: string[]): SearchRecord 
     url: job.applicationUrl ?? job.originalUrl,
     applicationUrl: job.applicationUrl,
     sourceUrl: job.originalUrl,
-    source: job.provider === "adzuna" ? "Adzuna" : job.provider === "jobicy" ? "Jobicy" : job.provider === "usajobs" ? "USAJOBS" : job.provider,
+    source: job.provider === "adzuna" ? "Adzuna" : job.provider === "jobicy" ? "Jobicy" : job.provider === "usajobs" ? "USAJOBS" : job.provider === "jsearch" ? "JSearch" : job.provider,
     sourceAttribution: job.sourceAttribution,
     postedDate: job.publishedAt,
     category: job.category,
@@ -474,7 +499,7 @@ function withoutPrivateEvidence(value: unknown): unknown {
 
 function providerBudget(context: ProviderBudgetContext) {
   return {
-    reserve: async (provider: "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs") => {
+    reserve: async (provider: JobProviderId) => {
       let response: unknown;
       try {
         response = await context.rpc("reserve_job_provider_request", { p_provider: provider });
@@ -488,25 +513,33 @@ function providerBudget(context: ProviderBudgetContext) {
         allowed: response.allowed,
         reason: isProviderBlockReason(response.reason) ? response.reason : undefined,
         retryAfterSeconds: typeof response.retry_after === "number" ? response.retry_after : 0,
+        requestBeforeMs: typeof response.request_before_ms === "number" ? response.request_before_ms : undefined,
       };
     },
-    cooldown: async (provider: "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs", seconds: number) => {
+    cooldown: async (provider: JobProviderId, seconds: number) => {
       await context.rpc("set_job_provider_cooldown", { p_provider: provider, p_seconds: Math.min(3600, Math.max(1, seconds)) });
     },
-    claimSnapshot: async (provider: "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs", cacheKey: string) =>
+    claimSnapshot: async (provider: JobProviderId, cacheKey: string) =>
       await context.rpc("claim_job_provider_snapshot", { p_provider: provider, p_cache_key: cacheKey }),
-    completeSnapshot: async (provider: "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs", cacheKey: string, records: NormalizedJobRecord[], leaseId: string, closedProviderJobIds: string[] = []) => {
+    completeSnapshot: async (provider: JobProviderId, cacheKey: string, records: NormalizedJobRecord[], leaseId: string, closedProviderJobIds: string[] = []) => {
       const response = await context.rpc("complete_job_provider_snapshot", {
         p_provider: provider, p_cache_key: cacheKey, p_records: records, p_lease_id: leaseId,
         p_closed_external_ids: provider === "himalayas" ? closedProviderJobIds : [],
       });
       return Array.isArray(response) ? response as NormalizedJobRecord[] : undefined;
     },
-    releaseSnapshot: async (provider: "adzuna" | "jobicy" | "himalayas" | "greenhouse" | "lever" | "ashby" | "usajobs", cacheKey: string, leaseId: string, closedProviderJobIds: string[] = []) => {
+    releaseSnapshot: async (provider: JobProviderId, cacheKey: string, leaseId: string, closedProviderJobIds: string[] = []) => {
       await context.rpc("release_job_provider_snapshot", {
         p_provider: provider, p_cache_key: cacheKey, p_lease_id: leaseId,
         p_closed_external_ids: provider === "himalayas" ? closedProviderJobIds : [],
       });
+    },
+    authorizePublishers: async (provider: "jsearch", publishers: string[]) => {
+      const response = await context.rpc("authorize_job_provider_sources", { p_provider: provider, p_source_keys: publishers });
+      if (!Array.isArray(response)) throw new JobProviderError(provider, "permission_required");
+      return response.flatMap((row: unknown) => isRecord(row) && typeof row.source_key === "string" && typeof row.cache_ttl_seconds === "number"
+        ? [{ key: row.source_key, cacheTtlSeconds: row.cache_ttl_seconds,
+          ...(typeof row.display_name === "string" ? { displayName: row.display_name } : {}) }] : []);
     },
   };
 }

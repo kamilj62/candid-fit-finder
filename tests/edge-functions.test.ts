@@ -27,6 +27,7 @@ let storedJobApplicationUrl: string | null;
 let storedJobExpiresAt: string | null;
 let storedJobClosedAt: string | null;
 let storedJobRedactedAt: string | null;
+let storedJobPermissionExpiresAt: string | null;
 let storedJobTombstoned: boolean;
 let storedJobMatch: { fit_score: number; original_fit_score: number; recommendation: "apply" | "maybe" | "skip" } | null;
 let authUser: unknown;
@@ -35,6 +36,7 @@ let providerBudgetRpcFails: boolean;
 let jobicySnapshot: unknown;
 let himalayasSnapshot: unknown;
 let usaJobsSnapshot: unknown;
+let jsearchSnapshot: unknown;
 
 const env = new Map<string, string>();
 
@@ -76,6 +78,7 @@ beforeEach(() => {
   jobicySnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000099", records: [] };
   himalayasSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000098", records: [] };
   usaJobsSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000097", records: [] };
+  jsearchSnapshot = { allowed: true, action: "refresh", lease_id: "00000000-0000-4000-8000-000000000096", records: [] };
   storedResume = null;
   storedActiveResumes = [
     { id: "81639c92-e478-48b8-9db5-8c6492793031", label: "Software", category: "Software Engineer", version: 1, is_default: true, resume_text: "Python React JavaScript SQL FastAPI software engineer." },
@@ -90,6 +93,7 @@ beforeEach(() => {
   storedJobExpiresAt = null;
   storedJobClosedAt = null;
   storedJobRedactedAt = null;
+  storedJobPermissionExpiresAt = null;
   storedJobTombstoned = false;
   storedJobMatch = null;
   storedIds = new Map();
@@ -135,6 +139,7 @@ beforeEach(() => {
         ...(storedJobExpiresAt ? { provider_expires_at: storedJobExpiresAt } : {}),
         ...(storedJobClosedAt ? { provider_closed_at: storedJobClosedAt } : {}),
         ...(storedJobRedactedAt ? { provider_redacted_at: storedJobRedactedAt } : {}),
+        ...(storedJobPermissionExpiresAt ? { provider_permission_expires_at: storedJobPermissionExpiresAt } : {}),
         ...(storedJobMetadata ? { provider_metadata: storedJobMetadata } : {}) }] : []);
     }
     if (url.pathname === "/rest/v1/himalayas_listing_tombstones") {
@@ -155,8 +160,9 @@ beforeEach(() => {
       return Response.json(providerBudgetDecision);
     }
     if (url.pathname.endsWith("/set_job_provider_cooldown")) return new Response(null, { status: 204 });
-    if (url.pathname.endsWith("/claim_job_provider_snapshot")) return Response.json(body.p_provider === "himalayas" ? himalayasSnapshot : body.p_provider === "usajobs" ? usaJobsSnapshot : jobicySnapshot);
+    if (url.pathname.endsWith("/claim_job_provider_snapshot")) return Response.json(body.p_provider === "himalayas" ? himalayasSnapshot : body.p_provider === "usajobs" ? usaJobsSnapshot : body.p_provider === "jsearch" ? jsearchSnapshot : jobicySnapshot);
     if (url.pathname.endsWith("/complete_job_provider_snapshot")) return Response.json(body.p_records);
+    if (url.pathname.endsWith("/authorize_job_provider_sources")) return Response.json((body.p_source_keys as string[]).map((source_key) => ({ source_key, cache_ttl_seconds: 3600 })));
     if (url.pathname.endsWith("/release_job_provider_snapshot")) return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/claim_jobicy_snapshot")) return Response.json(jobicySnapshot);
     if (url.pathname.endsWith("/complete_jobicy_snapshot") || url.pathname.endsWith("/release_jobicy_snapshot")) return new Response(null, { status: 204 });
@@ -210,6 +216,54 @@ const sampleListing = {
 };
 
 describe("search-jobs", () => {
+  it("keeps JSearch off by default and never contacts it when only a client requests provider selection", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    const response = await post(searchJobs, { resumeText: "Private résumé marker 9412.", targetTitles: ["Analyst"], searchMode: "remote", provider: "jsearch" });
+    expect(response.status).toBe(503);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("skips JSearch for titles inferred from a résumé even when the provider is enabled", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("JSEARCH_ENABLED", "true");
+    env.set("JSEARCH_API_KEY", "synthetic-key");
+    await post(searchJobs, { resumeText: "Python React JavaScript SQL FastAPI software engineer.", searchMode: "remote" });
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/claim_job_provider_snapshot"))).toBe(false);
+  });
+
+  it("uses only explicit job-search intent for JSearch and keeps credentials server-side", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("JSEARCH_ENABLED", "true");
+    env.set("JSEARCH_API_KEY", "server-only-synthetic-jsearch-key");
+    providerBudgetDecision = { allowed: true, request_before_ms: Date.now() + 30_000 };
+    providerFetch.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.hostname).toBe("api.openwebninja.com");
+      expect(new Headers(init?.headers).get("x-api-key")).toBe("server-only-synthetic-jsearch-key");
+      expect(url.searchParams.get("country")).toBe("us");
+      expect(url.searchParams.get("work_from_home")).toBe("true");
+      expect(url.searchParams.get("query")).toBe("Data Analyst remote");
+      return Response.json({ status: "success", request_id: "synthetic", parameters: {}, data: { jobs: [{
+        job_id: "synthetic-jsearch-id", job_title: "Data Analyst", employer_name: "Synthetic Labs",
+        job_publisher: "Reviewed Publisher", job_apply_link: "https://careers.example.test/apply",
+        job_google_link: "https://jobs.example.test/source", job_description: "Analyze synthetic reports and explain methods.",
+        job_is_remote: true, job_country: "US", job_posted_at_datetime_utc: "2026-12-29T00:00:00Z",
+        job_min_salary: 90000, job_max_salary: 110000, job_salary_period: "YEAR",
+      }], cursor: null } });
+    });
+    const response = await post(searchJobs, {
+      resumeText: "PRIVATE_RESUME_MARKER_7281 Python and data analysis.",
+      targetTitles: ["Data Analyst"], searchMode: "remote", seniority: "mid",
+    });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(allVisibleJobs(data)[0]).toMatchObject({ source: "JSearch", sourceAttribution: "JSearch via Reviewed Publisher" });
+    expect(JSON.stringify(data)).not.toContain("server-only-synthetic-jsearch-key");
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/authorize_job_provider_sources"))).toBe(true);
+  });
+
   it("compares up to five active owned résumés after one provider retrieval and persists the selected per-job result", async () => {
     mockAdzunaCredentials();
     storedActiveResumes = [
@@ -1405,6 +1459,23 @@ function expectGroundedDraft(data: { resume: string; cover_letter: string }) {
 }
 
 describe("tailor-application", () => {
+  it("requires an owned, currently authorized JSearch match and uses deterministic drafting", async () => {
+    storedJobSource = "JSearch";
+    storedJobDescription = "Analyze reports and create summaries.";
+    storedJobMetadata = { jsearchPublisherKey: "reviewed publisher" };
+    storedJobPermissionExpiresAt = new Date(Date.now() + 120_000).toISOString();
+    const request = { ...tailorRequest, job: { ...tailorRequest.job, id: "81639c92-e478-48b8-9db5-8c6492793031" } };
+
+    expect((await post(tailorApplication, request)).status).toBe(404);
+    storedJobMatch = { fit_score: 80, original_fit_score: 80, recommendation: "maybe" };
+    const allowed = await post(tailorApplication, request);
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toMatchObject({ generation_mode: "deterministic_assisted" });
+
+    storedJobPermissionExpiresAt = new Date(Date.now() - 1_000).toISOString();
+    expect((await post(tailorApplication, request)).status).toBe(404);
+  });
+
   beforeEach(() => {
     storedProfile = { full_name: "  Amélie  O’Connor " };
   });

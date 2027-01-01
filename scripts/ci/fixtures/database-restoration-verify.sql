@@ -9,8 +9,14 @@ begin
     '20261225000100','20261225000200','20261226000100','20261226000200','20261226000300',
     '20261226000400','20261226000500','20261226000600','20261226000900','20261226001000',
     '20261226001100','20261226001200','20261226001300','20261227000100','20261227000200',
-    '20261227000300','20261227000400','20261229000100','20261229000200');
-  if v_count <> 19 then raise exception 'Migration history count mismatch'; end if;
+    '20261227000300','20261227000400','20261229000100','20261229000200','20261230000100');
+  if v_count <> 20 then raise exception 'Migration history count mismatch'; end if;
+  if not exists (select 1 from public.job_provider_controls where provider = 'jsearch'
+    and not enabled and permission_status = 'review_required' and subscription_expires_at is null)
+    or exists (select 1 from public.jsearch_quota_windows)
+    or exists (select 1 from public.job_provider_source_controls where provider = 'jsearch') then
+    raise exception 'JSearch must restore without activation, a quota window, or publisher permissions';
+  end if;
   if (select count(*) from auth.users where id in
       ('00000000-0000-4000-8000-000000000a01','00000000-0000-4000-8000-000000000a02')) <> 2 then
     raise exception 'Synthetic Auth records did not restore';

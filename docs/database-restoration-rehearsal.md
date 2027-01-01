@@ -13,7 +13,7 @@ application, and Storage metadata rows. It exports the source schema and
 selected synthetic data in runner temporary storage. A second fresh project is
 then built to migration 016 from the same migration files; the exported schema
 is compared with the independently reconstructed schema and the synthetic data
-is restored into that second database. Migrations 017–019 are applied locally
+is restored into that second database. Migrations 017–020 are applied locally
 to the restored target.
 
 The schema is reconstructed from the migration baseline rather than executed
@@ -36,7 +36,7 @@ object hash. A future byte-level rehearsal would need a separately approved,
 digest-pinned local Storage API/object-store service. This workflow deliberately
 does not add that service or fetch an additional image.
 
-After migrations, assertions cover the exact 19-entry migration ledger,
+After migrations, assertions cover the exact 20-entry migration ledger and disabled JSearch controls,
 synthetic row counts and foreign-key relationships, owner versus cross-user
 RLS visibility, valid and rejected USAJOBS deadline invariants, Himalayas
 metadata clearing, the nine account write triggers, the Storage upload barrier,

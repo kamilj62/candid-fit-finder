@@ -13,7 +13,7 @@ class RestorationRehearsalUnitTests(unittest.TestCase):
     def test_current_release_has_exact_baseline_and_pending_migration_counts(self):
         files = rehearsal.migration_files(REPOSITORY)
         self.assertEqual(len(files[: rehearsal.BASELINE_MIGRATION_COUNT]), 16)
-        self.assertEqual(len(files[rehearsal.BASELINE_MIGRATION_COUNT :]), 3)
+        self.assertEqual(len(files[rehearsal.BASELINE_MIGRATION_COUNT :]), 4)
         self.assertEqual(
             tuple(path.name for path in files[rehearsal.BASELINE_MIGRATION_COUNT :]),
             rehearsal.EXPECTED_POST_BASELINE_MIGRATIONS,

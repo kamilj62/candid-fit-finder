@@ -33,7 +33,7 @@ type AgentContext = {
     anonKey: string;
     accessToken: string;
   };
-  rpc: (name: "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot", args: Record<string, unknown>) => Promise<unknown>;
+  rpc: (name: "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "release_job_provider_snapshot" | "authorize_job_provider_sources", args: Record<string, unknown>) => Promise<unknown>;
   readResume: (id: string) => Promise<string | null>;
   readActiveResumes: (limit?: number, ids?: string[]) => Promise<ServerResumeVersion[]>;
   readResumeVersions: (ids: string[]) => Promise<Array<{ id: string; resumeText: string }>>;
@@ -237,7 +237,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint, pref
         }
       }
 
-      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "release_job_provider_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot", args: Record<string, unknown>) => {
+      const rpc = async (name: "reserve_agent_run" | "finish_agent_run" | "record_job_search" | "record_job_search_with_resume_selection" | "set_job_match_resume_selection" | "persist_agent_result" | "reserve_job_provider_request" | "set_job_provider_cooldown" | "claim_jobicy_snapshot" | "complete_jobicy_snapshot" | "release_jobicy_snapshot" | "release_job_provider_snapshot" | "claim_job_provider_snapshot" | "complete_job_provider_snapshot" | "authorize_job_provider_sources", args: Record<string, unknown>) => {
         const rpcHeaders: Record<string, string> = { apikey: secretKey, "Content-Type": "application/json" };
         if (secretKey === legacyServiceKey) rpcHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
@@ -329,7 +329,7 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint, pref
       };
       const readJob = async (jobId: string): Promise<ServerJobRecord | null> => {
         if (!isUuid(jobId)) return null;
-        const query = new URLSearchParams({ select: "source,external_id,title,company,location,description,provider_metadata,source_url,application_url,provider_expires_at,provider_closed_at,provider_redacted_at", id: `eq.${jobId}`, limit: "1" });
+        const query = new URLSearchParams({ select: "source,external_id,title,company,location,description,provider_metadata,source_url,application_url,provider_expires_at,provider_closed_at,provider_redacted_at,provider_permission_expires_at", id: `eq.${jobId}`, limit: "1" });
         const jobHeaders: Record<string, string> = { apikey: secretKey };
         if (secretKey === legacyServiceKey) jobHeaders.authorization = `Bearer ${legacyServiceKey}`;
         const response = await fetch(`${url}/rest/v1/jobs?${query}`, {
@@ -342,6 +342,14 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint, pref
         const row: unknown = Array.isArray(rows) ? rows[0] : null;
         if (!isRecord(row) || typeof row.source !== "string" || typeof row.title !== "string" ||
           typeof row.company !== "string" || typeof row.location !== "string" || typeof row.description !== "string") return null;
+        if (row.source.toLowerCase() === "jsearch") {
+          const expiresAt = typeof row.provider_permission_expires_at === "string" ? Date.parse(row.provider_permission_expires_at) : NaN;
+          const publisherKey = isRecord(row.provider_metadata) ? row.provider_metadata.jsearchPublisherKey : null;
+          if (row.provider_redacted_at != null || !Number.isFinite(expiresAt) || expiresAt <= Date.now() ||
+            typeof publisherKey !== "string" || !await readJobMatch(jobId)) return null;
+          const activeSources = await rpc("authorize_job_provider_sources", { p_provider: "jsearch", p_source_keys: [publisherKey] });
+          if (!Array.isArray(activeSources) || !activeSources.some((source) => isRecord(source) && source.source_key === publisherKey)) return null;
+        }
         let providerIdTombstoned = false;
         if (row.source.toLowerCase() === "himalayas" && row.provider_redacted_at == null && typeof row.external_id === "string") {
           const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(row.external_id));

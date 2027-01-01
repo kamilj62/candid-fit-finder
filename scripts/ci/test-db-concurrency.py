@@ -44,7 +44,6 @@ EXTERNAL_ID = f"ci-concurrency-{uuid.uuid4()}"
 QUOTA_BARRIER_ID = str(uuid.uuid4())
 APPLICATION_BARRIER_ID = str(uuid.uuid4())
 JOBICY_BARRIER_ID = str(uuid.uuid4())
-USAJOBS_LEASE_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRY_BARRIER_ID = str(uuid.uuid4())
 USAJOBS_EXPIRED_EXTERNAL_ID = f"ci-usajobs-expired-{uuid.uuid4()}"
 USAJOBS_CACHE_KEY = uuid.uuid4().hex + uuid.uuid4().hex
@@ -426,6 +425,7 @@ def main() -> int:
         print(output[-4000:])
         return code
 
+    jsearch_fixture_ready = False
     try:
         resume_compare_sql = """
         select set_config('candid_ci.owner_id', :'owner_id', false);
@@ -1143,6 +1143,47 @@ def main() -> int:
                     print(result[-2000:])
                 return 1
 
+        code, output = psql(
+            """
+            begin;
+            do $$
+            begin
+              if exists (select 1 from public.jsearch_quota_windows)
+                or exists (select 1 from public.job_provider_source_controls where provider = 'jsearch')
+                or not exists (select 1 from public.job_provider_controls where provider = 'jsearch'
+                  and not enabled and permission_status = 'review_required' and subscription_expires_at is null) then
+                raise exception 'JSearch concurrency requires a fresh isolated database';
+              end if;
+            end;
+            $$;
+            update public.job_provider_controls
+            set enabled = true, permission_status = 'verified',
+              subscription_expires_at = clock_timestamp() + interval '10 days'
+            where provider = 'jsearch';
+            insert into public.job_provider_source_controls (
+              provider, source_key, display_name, permission_status, permission_basis, permission_expires_at, reviewed_at
+            ) values ('jsearch', 'synthetic race publisher', 'Synthetic Race Publisher', 'verified',
+              'synthetic test fixture', clock_timestamp() + interval '5 days', clock_timestamp());
+            insert into public.jsearch_quota_windows (quota_window, request_limit)
+            values (tstzrange(clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 hour', '[)'), 1);
+            commit;
+            """
+        )
+        if code:
+            print("Could not prepare the synthetic JSearch quota cycle:")
+            print(output[-3000:])
+            return code
+        jsearch_fixture_ready = True
+        outputs = run_pair(provider_sql,
+            {"owner_id": OWNER_ID, "budget_window": "provider_cycle", "provider": "jsearch"}, str(uuid.uuid4()))
+        if marker_count(outputs, "CI_PROVIDER=reserved:provider_cycle") != 1 or marker_count(
+            outputs, "CI_PROVIDER=blocked:provider_cycle"
+        ) != 1:
+            print("Concurrent JSearch reservations did not enforce the provider cycle budget.")
+            for result in outputs:
+                print(result[-2000:])
+            return 1
+
         scenario_pass("shared provider request-budget races")
         code, output = psql(
             """
@@ -1202,7 +1243,7 @@ def main() -> int:
             return 1
         scenario_pass("Jobicy shared refresh-lease race")
 
-        scenario_start("USAJOBS shared refresh-lease race")
+        scenario_start("USAJOBS and JSearch shared refresh-lease races")
         code, output = psql(
             """
             update public.job_provider_controls
@@ -1218,9 +1259,10 @@ def main() -> int:
             print(output[-3000:])
             return code
 
-        usajobs_sql = """
+        provider_lease_sql = """
         set role service_role;
         select set_config('candid_ci.owner_id', :'owner_id', false);
+        select set_config('candid_ci.provider', :'provider', false);
         select set_config('candid_ci.cache_key', :'cache_key', false);
         insert into public.ci_concurrency_barrier (barrier_id, worker)
         values (:'barrier_id', :'worker');
@@ -1230,33 +1272,34 @@ def main() -> int:
         begin
           while (select count(*) from public.ci_concurrency_barrier
             where barrier_id = current_setting('candid_ci.barrier_id')::uuid) < 2 loop
-            if clock_timestamp() >= deadline then raise exception 'Concurrent USAJOBS lease barrier timed out'; end if;
+            if clock_timestamp() >= deadline then raise exception 'Concurrent provider lease barrier timed out'; end if;
             perform pg_sleep(0.02);
           end loop;
           perform pg_sleep(0.05);
           claim := public.claim_job_provider_snapshot(
-            current_setting('candid_ci.owner_id')::uuid, 'usajobs', current_setting('candid_ci.cache_key'));
+            current_setting('candid_ci.owner_id')::uuid, current_setting('candid_ci.provider'), current_setting('candid_ci.cache_key'));
           if claim->>'action' = 'refresh' and claim->>'lease_id' is not null then
-            raise notice 'CI_USAJOBS=refresh';
+            raise notice 'CI_PROVIDER_LEASE=refresh';
           elsif claim->>'action' = 'refreshing' then
-            raise notice 'CI_USAJOBS=refreshing';
+            raise notice 'CI_PROVIDER_LEASE=refreshing';
           else
-            raise exception 'Unexpected concurrent USAJOBS snapshot claim: %', claim->>'action';
+            raise exception 'Unexpected concurrent provider snapshot claim: %', claim->>'action';
           end if;
         end;
         $$;
         """
-        usajobs_outputs = run_pair(usajobs_sql,
-            {"owner_id": OWNER_ID, "cache_key": USAJOBS_CACHE_KEY}, USAJOBS_LEASE_BARRIER_ID)
-        if marker_count(usajobs_outputs, "CI_USAJOBS=refresh\n") != 1 or marker_count(
-            usajobs_outputs, "CI_USAJOBS=refreshing"
-        ) != 1:
-            print("Concurrent USAJOBS snapshot claims did not produce exactly one refresh lease.")
-            for result in usajobs_outputs:
-                print(result[-2000:])
-            return 1
+        for provider in ("usajobs", "jsearch"):
+            outputs = run_pair(provider_lease_sql,
+                {"owner_id": OWNER_ID, "cache_key": USAJOBS_CACHE_KEY, "provider": provider}, str(uuid.uuid4()))
+            if marker_count(outputs, "CI_PROVIDER_LEASE=refresh\n") != 1 or marker_count(
+                outputs, "CI_PROVIDER_LEASE=refreshing"
+            ) != 1:
+                print(f"Concurrent {provider} snapshot claims did not produce exactly one refresh lease.")
+                for result in outputs:
+                    print(result[-2000:])
+                return 1
 
-        scenario_pass("USAJOBS shared refresh-lease race")
+        scenario_pass("USAJOBS and JSearch shared refresh-lease races")
         scenario_start("USAJOBS deadline and deferred-commit races")
         code, output = psql(
             """
@@ -1775,6 +1818,23 @@ def main() -> int:
         print("PASS: persistent rows confirm exactly one run, one application, and one final monthly provider reservation.")
         return 0
     finally:
+        if jsearch_fixture_ready:
+            code, output = psql(
+                """
+                begin;
+                delete from public.job_provider_query_cache where provider = 'jsearch' and cache_key = :'cache_key';
+                delete from public.job_provider_request_budget where provider = 'jsearch';
+                delete from public.jsearch_quota_windows;
+                delete from public.job_provider_source_controls
+                where provider = 'jsearch' and source_key = 'synthetic race publisher';
+                update public.job_provider_controls
+                set enabled = false, permission_status = 'review_required', subscription_expires_at = null
+                where provider = 'jsearch';
+                commit;
+                """, {"cache_key": USAJOBS_CACHE_KEY},
+            )
+            if code:
+                raise RuntimeError(f"Could not remove the isolated JSearch fixtures: {output[-3000:]}")
         psql(
             "delete from public.himalayas_listing_tombstones where external_id_hash in (encode(pg_catalog.sha256(convert_to(:'himalayas_external_id', 'UTF8')), 'hex'), encode(pg_catalog.sha256(convert_to(:'himalayas_agent_external_id', 'UTF8')), 'hex')); delete from public.job_provider_query_cache where provider = 'usajobs' and cache_key = :'usajobs_cache_key'; delete from auth.users where id in (:'owner_id', :'quota_owner_id'); delete from public.jobs where id in (:'job_id', :'himalayas_job_id', :'himalayas_agent_job_id') or external_id in (:'himalayas_external_id', :'himalayas_agent_external_id'); delete from public.job_provider_request_budget where provider in ('adzuna','usajobs'); update public.job_provider_controls set enabled = false, permission_status = 'legacy_active', requests_per_minute = 6, requests_per_day = 40, requests_per_month = 1200, cooldown_until = null where provider = 'adzuna'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 1, requests_per_day = 24, requests_per_month = 744, minimum_refresh_interval_seconds = 3600, cooldown_until = null where provider = 'jobicy'; update public.job_provider_controls set enabled = false, permission_status = 'review_required', requests_per_minute = 6, requests_per_day = 200, requests_per_month = 3000, minimum_refresh_interval_seconds = 900, cooldown_until = null where provider = 'usajobs'; update public.job_provider_feed_cache set records = '[]'::jsonb, refreshed_at = null, refresh_lease_until = null, refresh_lease_id = null, next_refresh_at = null where provider = 'jobicy'; drop table if exists public.ci_concurrency_barrier;",
             {"owner_id": OWNER_ID, "quota_owner_id": QUOTA_OWNER_ID, "job_id": JOB_ID, "himalayas_job_id": HIMALAYAS_JOB_ID, "himalayas_external_id": HIMALAYAS_EXTERNAL_ID, "himalayas_agent_job_id": HIMALAYAS_AGENT_JOB_ID, "himalayas_agent_external_id": HIMALAYAS_AGENT_EXTERNAL_ID, "usajobs_cache_key": USAJOBS_CACHE_KEY},

@@ -147,7 +147,7 @@ jobs:
             --expected-image-id "$(cat "$RUNNER_TEMP/pinned-postgres-image-id")" \
             --container "supabase_db_${SUPABASE_CI_PROJECT_ID}"
 
-      - name: Apply and verify all nineteen application migrations
+      - name: Apply and verify all twenty application migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -181,13 +181,14 @@ jobs:
               '20261227000300',
               '20261227000400',
               '20261229000100',
-              '20261229000200'
+              '20261229000200',
+              '20261230000100'
             )")"
-          if [[ "$applied" != "19" ]]; then
-            echo "Expected nineteen application migrations to be recorded; found ${applied}."
+          if [[ "$applied" != "20" ]]; then
+            echo "Expected twenty application migrations to be recorded; found ${applied}."
             exit 1
           fi
-          echo "All nineteen application migrations are recorded in the isolated database."
+          echo "All twenty application migrations are recorded in the isolated database."
 
       - name: Verify the résumé migration preserves existing profiles
         shell: bash
@@ -212,6 +213,7 @@ jobs:
             supabase/tests/resume_library_management.sql \
             supabase/tests/himalayas_provider.sql \
             supabase/tests/usajobs_provider.sql \
+            supabase/tests/jsearch_provider.sql \
             supabase/tests/multi_resume_matching.sql \
             supabase/tests/account_data_lifecycle.sql >"$log" 2>&1; then
             echo "A SQL integration suite failed; sanitized CLI output follows."

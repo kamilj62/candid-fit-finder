@@ -13,12 +13,13 @@ import tempfile
 
 
 BASELINE_MIGRATION_COUNT = 16
-EXPECTED_MIGRATION_COUNT = 19
+EXPECTED_MIGRATION_COUNT = 20
 POSTGRES_IMAGE_VERSION = "17.6.1.155"
 EXPECTED_POST_BASELINE_MIGRATIONS = (
     "20261227000400_usajobs_deadline_lifecycle.sql",
     "20261229000100_himalayas_provider_metadata_retention.sql",
     "20261229000200_account_data_lifecycle.sql",
+    "20261230000100_jsearch_provider.sql",
 )
 EXCLUDED_SERVICES = (
     "gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,"
@@ -185,9 +186,9 @@ def main() -> int:
     baseline_files = files[:BASELINE_MIGRATION_COUNT]
     pending_files = files[BASELINE_MIGRATION_COUNT:]
     if len(pending_files) != EXPECTED_MIGRATION_COUNT - BASELINE_MIGRATION_COUNT:
-        raise RehearsalError("Expected exactly three post-baseline migrations")
+        raise RehearsalError("Expected exactly four post-baseline migrations")
     if tuple(path.name for path in pending_files) != EXPECTED_POST_BASELINE_MIGRATIONS:
-        raise RehearsalError("The post-baseline migration sequence differs from the reviewed 017–019 chain")
+        raise RehearsalError("The post-baseline migration sequence differs from the reviewed 017–020 chain")
 
     source_id = f"rs{run_id}a{run_attempt}"
     target_id = f"rt{run_id}a{run_attempt}"

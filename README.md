@@ -140,7 +140,7 @@ supabase test db
 supabase gen types typescript --local --schema public > src/integrations/supabase/types.ts
 ```
 
-Database CI applies all nineteen application migrations, runs the SQL suites for agent foundations and results, concurrency, provider budgets, Jobicy, candidate eligibility, résumé management, Himalayas, USAJOBS, multi-résumé matching, and account data lifecycle, then opens simultaneous PostgreSQL connections to verify execution quotas, duplicate application prevention, and shared provider-budget reservation. These SQL checks use synthetic records and roll back their fixtures where possible.
+Database CI applies all twenty application migrations, runs the SQL suites for agent foundations and results, concurrency, provider budgets, Jobicy, candidate eligibility, résumé management, Himalayas, USAJOBS, JSearch, multi-résumé matching, and account data lifecycle, then opens simultaneous PostgreSQL connections to verify execution quotas, duplicate application prevention, and shared provider-budget reservation. These SQL checks use synthetic records and roll back their fixtures where possible.
 
 ## Author
 
