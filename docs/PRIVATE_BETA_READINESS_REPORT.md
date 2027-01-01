@@ -5,6 +5,7 @@
 - Repository: `candid-fit-finder-private-beta-release`
 - Branch: `release/private-beta`
 - Starting commit: `9efa2e1d32273e0b7324ec465b03c9e3bce18f45`
+- Database verification commit `4990eca` on `release/private-beta`, checked on 2026-12-31 using Supabase CLI 3.8.0 and the isolated local project `cff-local-verify`.
 - The worktree already contained applicant-name, cover-letter print, compensation, agent, endpoint, and TypeScript changes. They were reviewed and preserved. `wrangler.jsonc` was present as an untracked release configuration and was not edited.
 - No development worktree, hosted database, paid API, job application, deployment, or remote Git operation was used.
 
@@ -12,7 +13,7 @@
 
 The release worktree passes its local frontend, TypeScript, lint, Edge Function, build, and Python CI unit checks. The applicant-name and compensation safeguards remain in place. A confirmed flow defect was fixed: valid draft and agent requests with an invalid profile name now stop before reserving a per-account operation quota slot.
 
-This is a code-level readiness review, not a full private-beta activation signoff. Local PostgreSQL/RLS/concurrency checks could not run because Docker access is denied. A real browser could not be connected to verify printed PDF output. JSearch activation and its account terms are unconfirmed, and the end-to-end candidate journey still needs manual browser verification.
+Local ARM64 PostgreSQL verification passed the 19-migration ledger check, the complete sequential SQL suite, the simultaneous-connection tests, and the synthetic restoration rehearsal. The AMD64 CI workflow, printed PDF output, and the end-to-end candidate journey still need verification. JSearch activation and its account terms are unconfirmed.
 
 ## Preserved and reviewed work
 
@@ -37,27 +38,27 @@ The README verification instructions also described an obsolete eight-migration 
 | --- | --- | --- |
 | Registration, sign-in, recovery | Existing auth and recovery unit tests pass, including recovery callback handling. | No email delivery or live Supabase auth flow was exercised. |
 | Profile and applicant name | Profile UI supports a full name; shared validation handles Unicode letters and rejects blank, placeholder, email-like, multiline, overlong, and wrong-owner data. | Manual browser entry and assistive-technology review remain. |
-| Résumé upload and versions | Existing extraction, ownership, active-version, immutable-original, and resume-selection tests pass. | Storage policies and migration behavior need isolated PostgreSQL execution. |
+| Résumé upload and versions | Extraction, ownership, active-version, immutable-original, and résumé-selection tests pass. Isolated PostgreSQL verified migration compatibility, ownership, version selection, and concurrent writes. | Actual Storage API uploads and object bytes are outside the PostgreSQL-only run. |
 | Discovery, relevance, compensation | Mocked provider, ranking, and compensation tests pass. ShopBack regression and legitimate structured/description ranges are covered. | No external provider request was made. |
-| Saving, skipping, agent | Existing mocks cover per-run budgets, cancellation propagation, deduplication, skipped candidates, partial results, response validation, and failed assessments. | Database-backed race and quota assertions remain unverified locally. |
+| Saving, skipping, agent | Existing mocks cover per-run budgets, cancellation propagation, deduplication, skipped candidates, partial results, response validation, and failed assessments. Live PostgreSQL sessions verified quota reservations and duplicate prevention. | The manual browser journey remains pending. |
 | Drafting and approval | Server uses the owner profile and original résumé; drafts remain reviewable and do not auto-approve or submit. Existing save and approval behavior is preserved. | No real application was submitted. |
-| Applications and interviews | Application list, draft editing, status transitions, approval guardrails, and history are implemented and unit tested. | No manual full journey or live database transition test was possible. |
+| Applications and interviews | Unit tests cover list, editing, status transitions, approval, and history. Local PostgreSQL tests covered application state, approval isolation, and concurrent duplicate creation. | The manual browser journey remains pending. |
 | Unicode PDF | Unit tests cover exact accented, CJK, Arabic, and Devanagari strings, per-line direction, escaping as text, print control visibility rules, and preserving draft state. | Actual rendered PDF could not be verified. No standalone browser executable was installed, and the in-app browser runtime failed to initialize because its referenced browser service module was unavailable. |
 
 ## Security and privacy findings
 
 - Edge Functions validate Supabase Auth identity before protected operations and use that identity for résumé/profile queries and RPC ownership arguments. Agent adapters forward the user token and cancellation signal. Client-supplied user IDs, profile names, and budget settings are not authoritative.
-- Existing policies and SQL tests cover owner access, service-only RPCs, résumé ownership, application approval, and account lifecycle. These were reviewed in source, but the local database suites could not be run in this environment.
+- The live SQL suite passed checks for owner access, service-only RPCs, résumé ownership, application approval, and account lifecycle.
 - Secret scanning patterns found no private-key, AWS-key, or common paid-provider-key matches in the changed and untracked files. Test credentials are synthetic.
 - Edge Function errors are bounded/sanitized in the protected endpoint. Existing resume parsing logs report counts rather than résumé text in the test-observed paths.
 - The default Edge Function CORS allowlist is localhost. A beta deployment needs an explicit `ALLOWED_ORIGINS` value for the intended application origin. This was not set or tested here.
-- Upload size/type validation and private storage behavior have unit/source coverage, but real object storage and RLS enforcement were not available for verification.
+- Upload size/type validation and private storage behavior have unit and source coverage. PostgreSQL exercised RLS and the account-deletion Storage write guard. Actual object storage remains outside the database-only run.
 
 ## Agent reliability
 
 The production budget is explicit and enforced by the orchestrator. Tool calls are reserved before execution, execution is deadline-bounded, and signals are passed into function calls. Duplicate external job IDs are removed, skipped recommendations are excluded, incomplete provider results remain marked partial, invalid tool responses fail safely, and assessment failures do not automatically authorize drafts. A draft remains `awaiting_approval`; transfer to Applications is a separate explicit action.
 
-Local integration tests do not prove concurrent database behavior. CI’s isolated SQL and simultaneous-connection checks remain required before beta activation.
+The simultaneous PostgreSQL sessions verified quota enforcement, duplicate application rejection, and preserved data under concurrent writes on ARM64. The equivalent AMD64 CI check remains pending for this commit.
 
 ## JSearch readiness
 
@@ -67,7 +68,7 @@ OpenWeb Ninja JSearch is **not integrated or activated**. No live requests were 
 
 ## Verification results
 
-All application checks below used synthetic Supabase environment values and mocked external services.
+The earlier readiness review recorded the application check results below using synthetic Supabase values and mocked external services. The ARM64 continuation reran the three Python helper suites and used real, isolated local PostgreSQL for the database checks.
 
 | Command | Result |
 | --- | --- |
@@ -83,7 +84,23 @@ All application checks below used synthetic Supabase environment values and mock
 | `python3 -m unittest discover -s scripts/ci -p 'test_db_concurrency.py'` | Pass: 25 tests |
 | `python3 -m unittest discover -s scripts/ci -p 'test_database_restoration_rehearsal.py'` | Pass: 8 tests |
 
-The isolated PostgreSQL migration, RLS, SQL integration, and concurrency workflow was **not run**. Docker reported permission denied for `/Users/josephkamil/.docker/run/docker.sock`; no hosted project was used as a fallback. The restoration rehearsal’s Python safety/planning unit tests passed, but the actual two-database rehearsal was not run.
+### Local database verification
+
+| Check | Result |
+| --- | --- |
+| Immutable image provenance and Supautils | Passed in the preceding local setup using Supautils 3.4.0. This continuation confirmed PostgreSQL 17.6 and matched the running Linux ARM64 image for `ghcr.io/supabase/postgres:17.6.1.155` to the locally cached immutable digest specified by the workflow. |
+| Migration ledger | All 19 migrations applied in the preceding setup. This continuation matched all 19 live migration timestamps to the workflow's exact list. |
+| Résumé and candidate eligibility migration compatibility | Both compatibility scripts passed in the preceding local setup. |
+| CI helper unit tests | 42 passed in this continuation, consisting of 9 for Supautils verification, 25 for concurrency helpers, and 8 for restoration planning and safety. |
+| Sequential pgTAP run | 11 files and 11 TAP results passed using the workflow's exact file list and `--jobs 1`. Each file reports one TAP result after its SQL assertions complete. |
+| Simultaneous-connection harness | All 11 scenario groups passed. Both USAJOBS deadline races rejected the commit with SQLSTATE `23514` and left zero applications. The harness also checked quota races, duplicate applications, résumé concurrency, provider budgets and refresh leases, Himalayas redaction, and the account deletion barrier. |
+| Synthetic restoration rehearsal | Passed one complete rehearsal across two temporary local projects. Both started at migration 016. The target schema matched the source export, synthetic data restored, and migrations 017–019 applied. The verification SQL passed the 19-entry ledger, synthetic relationships, ownership and RLS, USAJOBS deadlines, Himalayas metadata clearing, and account-deletion barrier checks. |
+
+The sandbox initially denied access to the Docker socket. Approved Docker access resolved that execution limitation. No application defect was observed in the completed database checks. The concurrency harness was adapted in memory to accept the exact local project ID because its CI entry point requires an ID such as `ci123a1`. The restoration harness used a temporary wrapper and a separate database port to keep the primary local project running. The same rehearsal SQL and pinned image were used, and both temporary projects were cleaned up.
+
+The local run exercised the Linux ARM64 image on an ARM64 Mac. The workflow selects Linux AMD64 on GitHub Actions `ubuntu-24.04` using the pinned multi-architecture index. AMD64 image selection, runner startup, and the workflow result for commit `4990eca` remain to be verified in GitHub Actions. The restoration step is opt-in on manual dispatch. Its PostgreSQL-only checks cover Storage metadata and write barriers. Recovery of actual object bytes and hash verification remain unverified.
+
+Available disk space started at about 18 GiB and reached a monitored low of 16.70 GiB during the rehearsal. The 11 GiB cutoff was never triggered. The primary local container and the original repository configuration were preserved. The run used no hosted database and performed no Docker prune, image deletion, remote Git operation, or deployment.
 
 ## Environment configuration
 
@@ -104,17 +121,17 @@ Names identified in source include `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHAB
 
 1. Keep the provider gates and zero-cost setting closed as intended. Confirm CORS origins and required environment variable names with the operator; do not include secrets in client configuration.
 2. Confirm JSearch activation and billing terms separately before any integration or request. Do not assume the allowance prevents charges.
-3. Run the complete isolated database CI workflow against all nineteen migrations, SQL suites, and concurrency checks. Verify its exact commit and image provenance before a future hosted change.
-4. Review backup/PITR and migration sequencing with the database owner. Apply no migration as part of this work.
+3. Confirm the complete Linux AMD64 database workflow and the opt-in restoration rehearsal in GitHub Actions, with the exact release commit and pinned image recorded before a future hosted change.
+4. Review backup/PITR and migration sequencing with the database owner before a hosted migration.
 5. Verify actual printed PDF output in supported browsers and complete the manual checklist with synthetic accounts before beta activation.
 6. Deploy only after an explicit release decision. Roll back application bundles and Edge Function versions using the approved release process. Treat database changes as forward-only unless a separately reviewed restore plan is approved; do not reverse migrations casually.
 
 ## Local commits and remaining blockers
 
-Local commits are recorded in Git after successful verification. No commit is pushed. `wrangler.jsonc` remains preserved; its Cloudflare project association was not independently validated.
+The database tests ran at `4990eca`, and this report records their results in a documentation-only follow-up. `wrangler.jsonc` remains untracked and byte-for-byte unchanged. Its Cloudflare project association was outside the scope of this verification.
 
-Remaining blockers are isolated PostgreSQL/CI verification, real-browser PDF rendering, manual end-to-end browser checks, confirmed CORS deployment origin, and JSearch plan/API confirmation. Performance follow-up should evaluate code splitting for the large application/PDF worker chunks.
+Remaining release blockers include the Linux AMD64 GitHub Actions run and opt-in restoration rehearsal, real-browser PDF rendering, manual end-to-end browser checks, and a confirmed CORS deployment origin. JSearch plan and API confirmation remain separate from this database verification. The app and PDF worker chunk-size warnings remain open.
 
 ## Verdict
 
-**Not ready for external beta activation yet.** The local code checks pass and the reviewed user-controlled drafting, compensation, and agent safeguards are in place. Proceed to a controlled private beta only after the remaining database, browser, configuration, and manual workflow checks are completed.
+**External beta activation remains pending.** Local code and ARM64 database checks passed. The AMD64 CI, browser, deployment configuration, and manual workflow checks remain open.
