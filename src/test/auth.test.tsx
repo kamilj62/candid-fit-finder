@@ -1,5 +1,5 @@
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -74,7 +74,7 @@ beforeEach(() => {
   sdk.listener = null;
 });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("protects a direct private route and opens it after a successful sign-in", async () => {
   sdk.signInWithPassword.mockImplementation(async () => {
@@ -161,17 +161,22 @@ it("restores a persisted session and removes private cache entries on sign-out",
 });
 
 it("opens accessible mobile navigation, traps keyboard focus, and closes with Escape", async () => {
+  vi.stubGlobal("innerWidth", 320);
   sdk.existingSession = session;
   workspace();
 
   expect(await screen.findByRole("heading", { name: "Private applications" })).toBeInTheDocument();
   const open = screen.getByRole("button", { name: "Open navigation" });
+  vi.spyOn(open, "getClientRects").mockReturnValue([new DOMRect(0, 0, 40, 40)] as unknown as DOMRectList);
+  expect(document.getElementById("workspace-navigation")).toHaveAttribute("inert");
   expect(open).toHaveAttribute("aria-controls", "workspace-navigation");
   fireEvent.click(open);
 
   const navigation = screen.getByRole("dialog", { name: "Workspace navigation" });
   const close = screen.getByRole("button", { name: "Close navigation" });
   expect(navigation).toHaveAttribute("aria-modal", "true");
+  expect(navigation).not.toHaveAttribute("inert");
+  expect(screen.getByRole("main").parentElement).toHaveAttribute("inert");
   expect(close).toHaveFocus();
   expect(screen.getByRole("link", { name: "Profile" })).toBeInTheDocument();
 
@@ -191,6 +196,30 @@ it("opens accessible mobile navigation, traps keyboard focus, and closes with Es
   fireEvent.click(screen.getByRole("link", { name: "Profile" }));
   expect(await screen.findByRole("heading", { name: "Private profile" })).toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: "Workspace navigation" })).not.toBeInTheDocument();
+});
+
+it("unlocks the workspace when an open mobile drawer crosses the desktop breakpoint", async () => {
+  vi.stubGlobal("innerWidth", 393);
+  const media = new EventTarget() as MediaQueryList;
+  vi.stubGlobal("matchMedia", vi.fn(() => media));
+  sdk.existingSession = session;
+  workspace();
+
+  const open = await screen.findByRole("button", { name: "Open navigation" });
+  fireEvent.click(open);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(document.body.style.overflow).toBe("hidden");
+
+  vi.stubGlobal("innerWidth", 768);
+  act(() => media.dispatchEvent(new Event("change")));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByRole("main").parentElement).not.toHaveAttribute("inert");
+  expect(document.body.style.overflow).toBe("");
+
+  vi.stubGlobal("innerWidth", 393);
+  act(() => media.dispatchEvent(new Event("change")));
+  await waitFor(() => expect(document.getElementById("workspace-navigation")).toHaveAttribute("inert"));
+  expect(open).toHaveAttribute("aria-expanded", "false");
 });
 
 it("keeps useOutletContext connected while navigating between authenticated routes", async () => {

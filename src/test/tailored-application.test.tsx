@@ -1,38 +1,23 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { jsPDFOptions } from "jspdf";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import TailoredApplication from "@/components/TailoredApplication";
 import type { Job } from "@/components/JobCard";
 
-const { invoke, saveWord, savePdf, openPrint } = vi.hoisted(() => ({
+const { invoke, saveWord, openResumePrint, openPrint } = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveWord: vi.fn<(blob: Blob, filename: string) => void>(),
-  savePdf: vi.fn<(contents: ArrayBuffer, filename?: string) => void>(),
+  openResumePrint: vi.fn<(content: HTMLElement) => boolean>(() => true),
   openPrint: vi.fn(() => true),
 }));
 
-vi.mock("@/lib/cover-letter-print", () => ({ openCoverLetterPrintView: openPrint }));
+vi.mock("@/lib/cover-letter-print", () => ({ openCoverLetterPrintView: openPrint, openResumePrintView: openResumePrint }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke } },
 }));
 vi.mock("file-saver", () => ({ default: saveWord }));
-vi.mock("jspdf", async (importOriginal) => {
-  const { default: JsPDF } = await importOriginal<typeof import("jspdf")>();
-  return {
-    default: function (options: jsPDFOptions) {
-      const pdf = new JsPDF(options);
-      return Object.assign(pdf, {
-        save(filename?: string) {
-          savePdf(pdf.output("arraybuffer"), filename);
-          return pdf;
-        },
-      });
-    },
-  };
-});
 
-it("keeps résumé downloads and sends the selected cover letter to browser print", async () => {
+it("keeps Word downloads and sends both selected drafts to browser print", async () => {
   const job: Job = {
     title: "Backend Engineer",
     company: "Example Labs",
@@ -59,27 +44,28 @@ it("keeps résumé downloads and sends the selected cover letter to browser prin
   expect(screen.getByText(/Dear Example Labs Hiring Team,/)).toBeInTheDocument();
   expect(invoke).toHaveBeenCalledWith("tailor-application", { body: { job, resume } });
   expect(saveWord).not.toHaveBeenCalled();
-  expect(savePdf).not.toHaveBeenCalled();
+  expect(openResumePrint).not.toHaveBeenCalled();
 
   const resumeToolbar = screen.getByText("Tailored Resume").parentElement;
   const coverToolbar = screen.getByText("Cover Letter").parentElement;
   if (!resumeToolbar || !coverToolbar) throw new Error("Expected document export buttons");
   fireEvent.click(within(coverToolbar).getByRole("button", { name: "Print cover letter" }));
   expect(openPrint).toHaveBeenCalledWith(letter);
-  expect(savePdf).not.toHaveBeenCalled();
+  expect(openResumePrint).not.toHaveBeenCalled();
   expect(invoke).toHaveBeenCalledTimes(1);
   fireEvent.click(within(resumeToolbar).getByRole("button", { name: "Word" }));
-  fireEvent.click(within(resumeToolbar).getByRole("button", { name: "PDF" }));
+  fireEvent.click(within(resumeToolbar).getByRole("button", { name: "Print résumé" }));
+  expect(openResumePrint).toHaveBeenCalledOnce();
+  const [printContent] = openResumePrint.mock.calls[0];
+  expect(printContent.querySelector("h1")).toHaveTextContent("Taylor Example");
+  expect(printContent.querySelector("img, script")).toBeNull();
 
   await waitFor(() => {
     expect(saveWord).toHaveBeenCalledWith(expect.any(Blob), "backend-engineer-resume.docx");
-    expect(savePdf).toHaveBeenCalledWith(expect.any(ArrayBuffer), "backend-engineer-resume.pdf");
   }, { timeout: 5000 });
   const [wordBlob] = saveWord.mock.calls[0];
-  const [pdfBuffer] = savePdf.mock.calls[0];
   expect(wordBlob.type).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
   expect(wordBlob.size).toBeGreaterThan(0);
-  expect(new TextDecoder().decode(pdfBuffer.slice(0, 5))).toBe("%PDF-");
 });
 
 it("explains deterministic assisted drafts without framing them as failed AI output", async () => {

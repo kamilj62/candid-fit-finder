@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -10,12 +10,14 @@ import {
   FileText,
   Mail,
   Download,
+  Printer,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { type Job } from "@/components/JobCard";
 import { functionResponseCode, isRecord } from "@/lib/function-responses";
 import { ApplicantNamePrompt } from "@/components/ApplicantNamePrompt";
 import { CoverLetterPrintButton } from "@/components/CoverLetterPrintButton";
+import { openResumePrintView } from "@/lib/cover-letter-print";
 import { APPLICANT_NAME_REQUIRED } from "../../shared/applicant-name.ts";
 
 interface Props {
@@ -32,6 +34,7 @@ interface TailoredApplicationResponse {
 
 const TailoredApplication = ({ job, resume, resumeId }: Props) => {
   const { toast } = useToast();
+  const resumePreview = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [nameRequired, setNameRequired] = useState(false);
   const [data, setData] = useState<TailoredApplicationResponse | null>(null);
@@ -166,52 +169,6 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
     }
   };
 
-  const downloadPdf = async (content: string, filename: string, title: string) => {
-    try {
-      const { default: jsPDF } = await import("jspdf");
-      const pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "pt",
-        format: "letter",
-      });
-
-      const margin = 40;
-      const maxWidth = 530;
-      const lineHeight = 18;
-      let y = 50;
-
-      pdf.setFont("helvetica", "bold");
-      pdf.setFontSize(16);
-      pdf.text(title, margin, y);
-      y += 30;
-
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(11);
-
-      const lines: string[] = pdf.splitTextToSize(
-        markdownToPlainLines(content).join("\n"),
-        maxWidth
-      );
-
-      for (const line of lines) {
-        if (y > 740) {
-          pdf.addPage();
-          y = 50;
-        }
-        pdf.text(line, margin, y);
-        y += lineHeight;
-      }
-
-      pdf.save(filename);
-    } catch {
-      toast({
-        variant: "destructive",
-        title: "Download failed",
-        description: "Could not generate PDF.",
-      });
-    }
-  };
-
   const baseName = slugify(job.title || "application");
 
   const downloadResumeDocx = async () => {
@@ -228,9 +185,15 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
     );
   };
 
-  const downloadResumePdf = () => {
-    if (!data?.resume) return;
-    downloadPdf(data.resume, `${baseName}-resume.pdf`, "Tailored Resume");
+  const printResume = () => {
+    if (!resumePreview.current) return;
+    if (!openResumePrintView(resumePreview.current)) {
+      toast({
+        variant: "destructive",
+        title: "Could not open print preview",
+        description: "Allow pop-ups for this site, then try again.",
+      });
+    }
   };
 
   if (!data) {
@@ -276,9 +239,9 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
               <span className="text-xs ml-1">Word</span>
             </Button>
 
-            <Button variant="ghost" size="sm" onClick={downloadResumePdf} className="h-6 px-2">
-              <Download className="h-3 w-3" />
-              <span className="text-xs ml-1">PDF</span>
+            <Button variant="ghost" size="sm" onClick={printResume} className="h-6 px-2">
+              <Printer className="h-3 w-3" />
+              <span className="text-xs ml-1">Print résumé</span>
             </Button>
 
             <Button
@@ -293,8 +256,8 @@ const TailoredApplication = ({ job, resume, resumeId }: Props) => {
           </div>
         </div>
 
-        <div className="break-words p-3 text-sm text-foreground/80 prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-mono prose-strong:text-foreground prose-p:text-foreground/80 prose-li:text-foreground/80">
-          <ReactMarkdown disallowedElements={["img"]}>{data.resume}</ReactMarkdown>
+        <div ref={resumePreview} className="break-words p-3 text-sm text-foreground/80 prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-mono prose-strong:text-foreground prose-p:text-foreground/80 prose-li:text-foreground/80">
+          <ReactMarkdown skipHtml disallowedElements={["img"]}>{data.resume}</ReactMarkdown>
         </div>
       </div>
 

@@ -211,9 +211,10 @@ export function protectedEndpoint(operation: Operation, endpoint: Endpoint, pref
       let candidateProfilePromise: Promise<Record<string, unknown> | null> | undefined;
       const readCandidateProfile = (): Promise<Record<string, unknown> | null> => {
         candidateProfilePromise ??= (async () => {
-          const nameColumn = operation === "tailor-application" || operation === "run-agent" ? "full_name," : "";
+          const operationColumn = operation === "tailor-application" || operation === "run-agent" ? "full_name,"
+            : operation === "search-jobs" ? "preferred_location," : "";
           const query = new URLSearchParams({
-            select: `user_id,${nameColumn}education,employment,certifications,projects,technical_skills,eligibility`,
+            select: `user_id,${operationColumn}education,employment,certifications,projects,technical_skills,eligibility`,
             user_id: `eq.${userId}`,
           });
           const response = await fetch(`${url}/rest/v1/candidate_profiles?${query}`, {

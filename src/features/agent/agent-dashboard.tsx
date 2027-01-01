@@ -325,6 +325,7 @@ function ResultJobCard({ result, job, application, resumeOptions, compensationPr
   const listing = job.listing;
   const [selectionBusy, setSelectionBusy] = useState(false);
   if (!listing) return null;
+  const hasDraft = Boolean(job.draft_resume && job.draft_cover_letter);
   const eligibilityPenalties = Array.isArray(job.eligibility_penalties)
     ? job.eligibility_penalties.filter((item): item is { requirement: string; points: number } => isRecord(item) && typeof item.requirement === "string" && typeof item.points === "number")
     : [];
@@ -420,10 +421,10 @@ function ResultJobCard({ result, job, application, resumeOptions, compensationPr
         uncertainties={Array.isArray(recommendedResume.uncertainties) ? recommendedResume.uncertainties.filter((item): item is string => typeof item === "string") : []}
       />}
       {!listingInactive && !!resumeScores.length && <details className="mt-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-sm">
-        <summary className="min-h-9 cursor-pointer font-semibold text-primary">Résumé comparison · recommended version used for this draft</summary>
+        <summary className="min-h-9 cursor-pointer font-semibold text-primary">{hasDraft ? "Résumé comparison · recommended version used for this draft" : "Résumé comparison"}</summary>
         <div className="mt-2 space-y-2">{orderedResumeScores.map((score) => <div key={String(score.resumeId)} className="rounded-md border border-blue-100 bg-white p-2">
           <p className="font-medium">{String(score.resumeLabel)} · {String(score.fitScore)}/100{score.resumeId === job.resume_id ? " · used for this run" : ""}</p>
-          <p className="text-xs text-muted-foreground">{recommendationLabel[buildMatchingPresentation({ recommendation: toFitRecommendation(score.recommendation), eligibilityStatus }).recommendation ?? toFitRecommendation(score.recommendation)]} recommendation. Switching a résumé for future preparation does not rewrite this saved draft.</p>
+          <p className="text-xs text-muted-foreground">{recommendationLabel[buildMatchingPresentation({ recommendation: toFitRecommendation(score.recommendation), eligibilityStatus }).recommendation ?? toFitRecommendation(score.recommendation)]} recommendation.{hasDraft && " Switching a résumé for future preparation does not rewrite this saved draft."}</p>
           <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-medium">
             {score.resumeId === job.recommended_resume_id && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-primary">Recommended</span>}
             {score.resumeId === selectedForPreparationId && <span role="status" className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">Selected for preparation</span>}
@@ -443,7 +444,7 @@ function ResultJobCard({ result, job, application, resumeOptions, compensationPr
         </div>
       </details>}
       {!listingInactive && <p className="mt-2 text-xs text-muted-foreground">Estimated fit is a heuristic score based on résumé evidence and listing details, not a probability of getting hired.</p>}
-          {job.resume_id && <p className="mt-2 text-xs text-muted-foreground">Draft prepared with the résumé version selected for this job. Transferring this draft will keep that résumé version bound to the new application.</p>}
+          {hasDraft && job.resume_id && <p className="mt-2 text-xs text-muted-foreground">Draft prepared with the résumé version selected for this job. Transferring this draft will keep that résumé version bound to the new application.</p>}
           {!listingInactive && job.assessment && <details className="mt-3 text-sm"><summary className="cursor-pointer font-medium text-primary">AI assessment · {job.verdict ?? "Review"}</summary><p className="mt-2 leading-6 text-muted-foreground">{job.assessment}</p></details>}
       <TransferDraft result={result} job={job} alreadyTracked={application} onTransferred={onTransferred} />
     </li>

@@ -667,6 +667,25 @@ describe("search-jobs", () => {
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("claim_jobicy_snapshot"))).toBe(false);
   });
 
+  it("uses the owner’s saved location for remote provider eligibility when search has no location", async () => {
+    env.set("ADZUNA_ENABLED", "false");
+    env.set("JOBICY_ENABLED", "true");
+    storedProfile = { preferred_location: "Los Angeles, CA" };
+    providerFetch.mockResolvedValue(Response.json({ jobs: [
+      { id: 8, url: "https://jobicy.com/jobs/synthetic-us", jobTitle: "Backend Engineer", companyName: "US fixture",
+        jobGeo: "USA", jobDescription: "Build Python REST APIs." },
+      { id: 9, url: "https://jobicy.com/jobs/synthetic-canada", jobTitle: "Backend Engineer", companyName: "Canada fixture",
+        jobGeo: "Canada", jobDescription: "Build Python REST APIs." },
+    ] }));
+    const response = await post(searchJobs, {
+      resumeText: "Python and SQL backend engineer.", targetTitles: ["Backend Engineer"], searchMode: "remote",
+    });
+    expect(response.status).toBe(200);
+    const records = allVisibleJobs(await response.json());
+    expect(records.map((job) => job.company)).toEqual(["US fixture"]);
+    expect(String(providerFetch.mock.calls[0][0])).not.toContain("Los");
+  });
+
   it("loads only the authenticated owner's confirmed profile projection and keeps profile evidence out of provider queries", async () => {
     env.set("JOBICY_ENABLED", "false");
     mockAdzunaCredentials();

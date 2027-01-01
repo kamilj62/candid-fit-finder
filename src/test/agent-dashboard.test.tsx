@@ -416,3 +416,21 @@ it("shows empty, partial, completed, and failed historical states", () => {
   expect(screen.getAllByText(/Completed/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/Failed/).length).toBeGreaterThan(0);
 });
+
+it("shows résumé comparisons without claiming a draft was created for a review-only result", () => {
+  const withoutDraft = {
+    ...result,
+    jobs: [{
+      ...result.jobs[0],
+      draft_resume: null,
+      draft_cover_letter: null,
+      resume_id: "resume-1",
+      resume_scores: [{ resumeId: "resume-1", resumeLabel: "Original v1", fitScore: 62, recommendation: "maybe" }],
+    }],
+  };
+  render(<MemoryRouter><AgentHistory results={[withoutDraft]} applications={[]} onTransferred={vi.fn()} onRefresh={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText("Résumé comparison")).toBeInTheDocument();
+  expect(screen.getByText("No suggested application draft for this job.")).toBeInTheDocument();
+  expect(screen.queryByText(/Draft prepared with the résumé/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/this saved draft/)).not.toBeInTheDocument();
+});

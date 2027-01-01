@@ -1,5 +1,36 @@
 # Private Beta Readiness Report
 
+## Release-readiness sprint from `c096d38`
+
+The following checks were completed after the earlier JSearch and ARM64 database verification. They use production components with isolated local services and synthetic candidate/listing data where a provider would otherwise be required. They do not represent external beta acceptance or hosted configuration verification.
+
+### UI and candidate workflow
+
+- Audited all five workspace sections (Overview, AI Agent, Discover Jobs, Applications, and Profile & Résumés) at 1440, 768, 393, and 320 CSS pixels in the synthetic preview, across populated, empty, loading, and error states. The 80 combinations had no state mismatch or horizontal overflow. Keyboard activation opened recommendations at each width, and expanded recommendation cards stayed within the viewport.
+- Audited the authenticated production workspace at all six routes and all four widths (24 route/width combinations). No horizontal overflow was found. Fixed a mobile drawer that could receive focus while closed and could remain modal with body scrolling locked after resizing to desktop. The navigation now becomes inert while closed, restores focus accessibly, and closes on resize or brand navigation. Added regression coverage.
+- Checked loading and injected backend-error states in the real app. External Google Fonts could not resolve in the isolated browser, so the existing local/system fallback rendered; the only 400 auth console entry came from the intentional invalid-password recovery check.
+- Completed a local browser workflow using Supabase Auth, PostgREST, Storage, and deterministic local Edge Function fixtures. It covered sign-in, profile persistence, two résumé versions, upload rejection, job discovery and duplicate removal, fit comparison, agent persistence, draft preparation, application creation and deduplication, approval, explicit confirmation before recording a synthetic submission, and persistence after reload. Original résumé bytes were unchanged; attempts to overwrite the stored object and extracted text were rejected (HTTP 400 and 403). No external application was submitted.
+- Fixed the agent history presentation so review-only results no longer claim a draft exists. Fixed the owner profile projection so search eligibility can use the saved location without transmitting that location to a provider query. Regression tests cover both changes.
+
+### Printed documents
+
+- Generated résumé and cover-letter PDFs from the production browser UI using a long synthetic fixture with an unusual Unicode identity, multiple pages, a long unbroken token, mixed writing systems, and a portfolio URL. Both rendered as three-page US Letter PDFs. Inspected page images and extracted text: margins and page breaks remained in bounds, long content and the exact Latin/CJK applicant name remained present, the final signature was present, and the portfolio link remained clickable. The unbroken token wrapped without clipping.
+- The browser rendering visibly retained Arabic, Devanagari, and Japanese glyphs, but PDF text extraction did not preserve those strings byte-for-byte. Cross-browser font rendering and assistive-technology reading order remain unverified. Résumé PDF export now uses the browser print view over the rendered résumé structure; Word download and cover-letter print remain available. Print links are URL-scheme checked and raw HTML/remote images are excluded from résumé rendering.
+
+### Regression checks
+
+| Check | Result |
+| --- | --- |
+| Complete Vitest suite | 818 tests across 52 files passed. |
+| TypeScript application and Node projects | Both `tsconfig.app.json` and `tsconfig.node.json` passed after the final fixes. |
+| ESLint | Passed. |
+| Deno check and lint | All 7 Edge Function entry points checked; 38 files linted. |
+| Python CI unit suite | 42 passed. |
+| Production build | Passed. Existing chunk-size warning remains for the 571 kB app chunk and 501 kB PDF chunk; the PDF worker is 1.27 MB. |
+| Local database | No schema or migration files changed in this sprint. Earlier isolated ARM64 verification of all 20 migrations and 12 SQL suites remains the applicable database evidence. |
+
+The preview, authenticated UI, and local workflow results are separate kinds of evidence. The first is a synthetic UI preview; the second uses production routes with an isolated local account; the third uses local Auth/Storage/database services and mocked Edge Function provider responses. No live job provider, JSearch, paid inference, hosted database, or external submission was used. Local JSearch remained disabled.
+
 ## Scope and starting state
 
 - Repository: `candid-fit-finder-private-beta-release`
@@ -12,9 +43,9 @@
 
 ## Summary
 
-The release worktree passes its local frontend, TypeScript, lint, Edge Function, build, and Python CI unit checks. The applicant-name and compensation safeguards remain in place. A confirmed flow defect was fixed: valid draft and agent requests with an invalid profile name now stop before reserving a per-account operation quota slot.
+The release worktree passes its frontend, TypeScript, lint, Edge Function, build, and Python CI unit checks. The applicant-name and compensation safeguards remain in place. A confirmed flow defect was fixed: valid draft and agent requests with an invalid profile name now stop before reserving a per-account operation quota slot. The browser and local synthetic workflow sprint results are recorded above.
 
-JSearch is integrated and disabled. The prior ARM64 baseline covered 19 migrations. The integration verification below covers the added provider, the 20-migration chain, and the release regressions. The AMD64 CI workflow, printed PDF output, and end-to-end candidate journey remain open.
+JSearch is integrated and disabled. The prior ARM64 baseline covered 19 migrations. The integration verification below covers the added provider, the 20-migration chain, and the release regressions. The local browser and synthetic candidate journey have now been exercised; AMD64 CI and hosted deployment verification remain open.
 
 ## Preserved and reviewed work
 
@@ -37,14 +68,14 @@ The README verification instructions also described an obsolete eight-migration 
 
 | Area | Evidence and result | Limits |
 | --- | --- | --- |
-| Registration, sign-in, recovery | Existing auth and recovery unit tests pass, including recovery callback handling. | No email delivery or live Supabase auth flow was exercised. |
+| Registration, sign-in, recovery | Existing auth and recovery unit tests pass, including recovery callback handling. A synthetic account signed into isolated local Auth; an invalid password path was checked. | No email delivery, reset-link delivery, or hosted Supabase auth flow was exercised. |
 | Profile and applicant name | Profile UI supports a full name; shared validation handles Unicode letters and rejects blank, placeholder, email-like, multiline, overlong, and wrong-owner data. | Manual browser entry and assistive-technology review remain. |
 | Résumé upload and versions | Extraction, ownership, active-version, immutable-original, and résumé-selection tests pass. Isolated PostgreSQL verified migration compatibility, ownership, version selection, and concurrent writes. | Actual Storage API uploads and object bytes are outside the PostgreSQL-only run. |
 | Discovery, relevance, compensation | Mocked provider, ranking, and compensation tests pass. ShopBack regression and legitimate structured/description ranges are covered. | No external provider request was made. |
-| Saving, skipping, agent | Existing mocks cover per-run budgets, cancellation propagation, deduplication, skipped candidates, partial results, response validation, and failed assessments. Live PostgreSQL sessions verified quota reservations and duplicate prevention. | The manual browser journey remains pending. |
-| Drafting and approval | Server uses the owner profile and original résumé; drafts remain reviewable and do not auto-approve or submit. Existing save and approval behavior is preserved. | No real application was submitted. |
-| Applications and interviews | Unit tests cover list, editing, status transitions, approval, and history. Local PostgreSQL tests covered application state, approval isolation, and concurrent duplicate creation. | The manual browser journey remains pending. |
-| Unicode PDF | Unit tests cover exact accented, CJK, Arabic, and Devanagari strings, per-line direction, escaping as text, print control visibility rules, and preserving draft state. | Actual rendered PDF could not be verified. No standalone browser executable was installed, and the in-app browser runtime failed to initialize because its referenced browser service module was unavailable. |
+| Saving, skipping, agent | Unit and isolated PostgreSQL checks cover budgets, cancellation, deduplication, skipped candidates, partial results, validation, and failed assessments. The synthetic browser workflow exercised discovery, matching, agent execution, persistence, and duplicate handling. | Provider responses were deterministic local fixtures. |
+| Drafting and approval | Server uses the owner profile and original résumé; drafts remain reviewable and do not auto-approve. The local browser flow prepared, saved, approved, and recorded a submission only after explicit confirmation. | The submission record was synthetic and local; no real application was submitted. |
+| Applications and interviews | Unit tests cover list, editing, status transitions, approval, and history. Local PostgreSQL tests covered application state, approval isolation, and concurrent duplicate creation. The local browser flow persisted approval and a confirmed synthetic submission after reload. | Interview tracking and edit-after-approval behavior remain for supported-browser review. |
+| Unicode PDF | Unit tests cover exact accented, CJK, Arabic, and Devanagari strings, per-line direction, escaping as text, print control visibility rules, and preserving draft state. Long browser-generated résumé and cover-letter PDFs were visually inspected. | Mixed-script visual rendering was present in the local browser PDF, but extracted Unicode text was not byte-for-byte preserved. Cross-browser behavior remains unverified. |
 
 ## Security and privacy findings
 
@@ -133,16 +164,16 @@ Available disk space started at about 18 GiB and reached a monitored low of 16.7
 
 Names identified in source include `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_PRIVATE_BETA`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY`, `SUPABASE_SECRET_KEY` or the legacy `SUPABASE_SERVICE_ROLE_KEY`, `ALLOWED_ORIGINS`, and `CFF_ZERO_COST_MODE`. Provider integrations use server-only keys and activation flags, including Adzuna, USAJOBS, and Himalayas. Keep zero-cost mode enabled for the beta unless external AI use is explicitly approved. No values are included in this report.
 
-## Manual verification checklist
+## Remaining manual verification checklist
 
-- Register a synthetic beta account, sign in, request password recovery, and complete a reset using the configured local/approved test email flow.
-- Add a Unicode full name to the candidate profile. Confirm manual draft, saved application redraft, and agent-generated letter signatures use that exact name. Clear or invalidate it and verify the profile prompt appears without consuming an operation quota.
-- Upload two synthetic résumés, confirm the original versions remain unchanged, switch the selected version, and check draft provenance.
-- Inspect mocked/local job discovery and verify structured ranges, legitimate description pay, unavailable pay, source links, and skipped jobs.
-- Run an agent with synthetic fixtures. Check visible progress, partial search recovery, failure states, cancellation, duplicates, and that no tool continues after the run deadline.
-- Save a draft, print it in the supported beta browsers, verify Latin, CJK, Arabic, and Devanagari text and right-to-left paragraphs in the resulting PDF, and confirm print controls are absent. Check the résumé PDF path separately.
-- Save and edit a draft, approve a specific revision, verify later edits invalidate approval as intended, and record submission only after the candidate confirms they submitted it. Check interview tracking if enabled in the UI.
-- Test keyboard navigation, screen reader labels, responsive layouts, empty/loading/error states, and duplicate-action prevention.
+- Configure and verify the approved beta email flow for password recovery and reset; local auth email delivery was not exercised.
+- In supported browsers, review manual and saved-application redrafts plus the invalid-name profile prompt; local browser generation and unit tests verified owner-derived Unicode identity and pre-quota validation.
+- Review draft provenance and selected résumé version in supported browsers; the local two-version workflow confirmed immutable original bytes.
+- Run the documented compensation and provider cases against fixtures when doing the release operator walkthrough; unit suites cover structured/description pay, source links, partial results, cancellation, and duplicate prevention.
+- Review agent progress, failure recovery, and cancellation in supported browsers; local execution used deterministic fixtures and unit tests cover bounded runtime and cancellation.
+- Recheck print output in each supported beta browser. Local Chrome PDF pages were inspected for content, margins, links, signature, and mixed-script glyph rendering.
+- In supported browsers, verify editing a draft invalidates approval as intended and check interview tracking if enabled. Local browser verification covered explicit confirmation before synthetic submission recording.
+- Complete assistive-technology and cross-browser keyboard/screen-reader review. Local checks covered keyboard navigation, responsive layouts, empty/loading/error states, and duplicate prevention.
 
 ## Deployment and rollback checklist
 
@@ -157,8 +188,8 @@ Names identified in source include `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHAB
 
 The baseline database tests ran at `4990eca`. JSearch verification ran in the uncommitted release worktree based on `4601e58`. Its checkout remains three commits ahead of origin. `wrangler.jsonc` remains untracked and byte-for-byte unchanged.
 
-Remaining release blockers include the Linux AMD64 GitHub Actions run and opt-in restoration rehearsal, real-browser PDF rendering, manual end-to-end browser checks, and a confirmed CORS deployment origin. JSearch requires publisher-specific authorization, the exact subscription expiration and quota reset instant, a current balance and quota allocation, and activation approval. A live provider smoke test and hosted configuration verification remain pending. The build still reports chunk-size warnings.
+Remaining release blockers include the Linux AMD64 GitHub Actions run and opt-in restoration rehearsal, a confirmed CORS deployment origin, supported-browser/assistive-technology review, and hosted configuration verification. JSearch remains disabled and requires publisher-specific authorization, the exact subscription expiration and quota reset instant/time zone, a current balance and deployment allocation, and activation approval. No live provider smoke test was run. The build still reports chunk-size warnings.
 
 ## Verdict
 
-**External beta activation remains pending.** Local code and ARM64 database checks passed. The AMD64 CI, browser, deployment configuration, and manual workflow checks remain open.
+**External beta activation remains pending.** Local code, the synthetic local browser workflow, rendered-document inspection, and ARM64 database checks passed. The AMD64 CI, supported-browser and assistive-technology review, deployment configuration, and JSearch activation prerequisites remain open.

@@ -77,3 +77,71 @@ body {
     margin-bottom: 0;
   }
 }
+
+.resume-print {
+  box-sizing: border-box;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+  font-size: 11pt;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.resume-print h1,
+.resume-print h2,
+.resume-print h3,
+.resume-print h4,
+.resume-print h5,
+.resume-print h6 {
+  break-after: avoid;
+  line-height: 1.25;
+  margin: 0.8em 0 0.35em;
+}
+
+.resume-print h1 {
+  font-size: 19pt;
+  margin-top: 0;
+}
+
+.resume-print h2 {
+  font-size: 14pt;
+}
+
+.resume-print h3,
+.resume-print h4,
+.resume-print h5,
+.resume-print h6 {
+  font-size: 12pt;
+}
+
+.resume-print p,
+.resume-print li {
+  margin: 0 0 0.35em;
+  orphans: 2;
+  widows: 2;
+}
+
+.resume-print ul,
+.resume-print ol {
+  margin: 0.3em 0 0.65em;
+  padding-inline-start: 1.35em;
+}
+
+.resume-print pre {
+  white-space: pre-wrap;
+}
+
+.cover-letter a,
+.resume-print a {
+  color: #17466f;
+  text-decoration: underline;
+}
+
+@media print {
+  .resume-print {
+    max-width: none;
+    padding: 0;
+    color: #171717;
+  }
+}

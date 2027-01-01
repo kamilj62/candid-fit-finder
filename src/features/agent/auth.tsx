@@ -22,6 +22,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useToast } from "@/hooks/use-toast";
 import { hasInvitationErrorCallback, hasPendingInvitationForUser, supabase } from "@/integrations/supabase/client";
 
@@ -35,9 +36,9 @@ const pages = [
   { to: "/profile", label: "Profile", icon: UserRound, end: false },
 ];
 
-function Brand({ compact = false, inverse = false }: { compact?: boolean; inverse?: boolean }) {
+function Brand({ compact = false, inverse = false, onClick }: { compact?: boolean; inverse?: boolean; onClick?: () => void }) {
   return (
-    <Link to="/" className="flex min-h-11 min-w-0 items-center gap-3" aria-label="Candidate Fit Finder overview">
+    <Link to="/" onClick={onClick} className="flex min-h-11 min-w-0 items-center gap-3" aria-label="Candidate Fit Finder overview">
       <img src="/compass-logo.svg" alt="" aria-hidden="true" className="size-10 shrink-0 rounded-xl shadow-sm" />
       {!compact && <span className="min-w-0"><span className={`block truncate text-sm font-semibold tracking-tight ${inverse ? "text-white" : "text-foreground"}`}>Candidate Fit Finder</span><span className={`block text-xs ${inverse ? "text-sky-200" : "text-muted-foreground"}`}>Your AI career navigator</span></span>}
     </Link>
@@ -145,10 +146,16 @@ function Workspace({ session }: { session: Session }) {
   useEffect(() => () => cache.removeQueries({ queryKey: ["workspace", accountId] }), [cache, accountId]);
   const [signingOut, setSigningOut] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const isMobile = useIsMobile();
+  const [drawerRequested, setMobileOpen] = useState(false);
+  const mobileOpen = isMobile && drawerRequested;
   const menuButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const mobileNavigation = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!isMobile) setMobileOpen(false);
+  }, [isMobile]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -182,7 +189,7 @@ function Workspace({ session }: { session: Session }) {
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", onKeyDown);
-      trigger?.focus();
+      if (trigger?.getClientRects().length) trigger.focus();
     };
   }, [mobileOpen]);
 
@@ -201,9 +208,9 @@ function Workspace({ session }: { session: Session }) {
   return (
     <div className="min-h-screen bg-background md:flex">
       {mobileOpen && <button type="button" aria-label="Close workspace navigation" aria-hidden="true" tabIndex={-1} className="fixed inset-0 z-40 bg-slate-950/30 md:hidden" onClick={() => setMobileOpen(false)} />}
-      <aside ref={mobileNavigation} id="workspace-navigation" aria-label="Workspace navigation" aria-modal={mobileOpen || undefined} role={mobileOpen ? "dialog" : undefined} className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-[transform,width] duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${collapsed ? "md:w-[84px]" : "md:w-[232px]"} ${mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
+      <aside ref={mobileNavigation} id="workspace-navigation" {...(isMobile && !mobileOpen ? { inert: "" } : {})} aria-label="Workspace navigation" aria-modal={mobileOpen || undefined} role={mobileOpen ? "dialog" : undefined} className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-[transform,width] duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${collapsed ? "md:w-[84px]" : "md:w-[232px]"} ${mobileOpen ? "translate-x-0" : "invisible -translate-x-full md:visible md:translate-x-0"}`}>
         <div className={`flex h-[76px] items-center border-b border-sidebar-border px-4 ${collapsed ? "md:justify-center md:px-2" : ""}`}>
-          <Brand compact />
+          <Brand compact onClick={() => setMobileOpen(false)} />
           <span className={`${collapsed ? "md:hidden" : ""} ml-3 min-w-0 flex-1`}><span className="block truncate text-sm font-semibold tracking-tight text-foreground">Candidate Fit Finder</span><span className="block text-xs text-muted-foreground">Your AI career navigator</span></span>
           <Button ref={closeButton} type="button" variant="ghost" size="icon" aria-label="Close navigation" className="ml-auto md:hidden" onClick={() => setMobileOpen(false)}><X className="size-4" /></Button>
         </div>
@@ -240,7 +247,7 @@ function Workspace({ session }: { session: Session }) {
         </div>
       </aside>
 
-      <div className="min-w-0 flex-1" aria-hidden={mobileOpen || undefined}>
+      <div className="min-w-0 flex-1" {...(mobileOpen ? { inert: "" } : {})}>
         <header className="sticky top-0 z-30 flex h-[68px] items-center justify-between border-b border-border/80 bg-background/95 px-4 backdrop-blur sm:px-6 md:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <Button ref={menuButton} type="button" variant="outline" size="icon" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-navigation" aria-expanded={mobileOpen} className="md:hidden" onClick={() => setMobileOpen(true)}><Menu className="size-4" /></Button>

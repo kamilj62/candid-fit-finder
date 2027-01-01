@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { openCoverLetterPrintView } from "@/lib/cover-letter-print";
+import { openCoverLetterPrintView, openResumePrintView } from "@/lib/cover-letter-print";
 
 afterEach(() => {
   document.querySelector("iframe")?.remove();
@@ -41,4 +41,35 @@ it("opens an isolated print view and preserves the exact draft text and per-line
 it("reports a blocked print preview", () => {
   vi.spyOn(window, "open").mockReturnValue(null);
   expect(openCoverLetterPrintView("Sincerely,\n林小梅")).toBe(false);
+});
+
+it("makes safe standalone cover letter URLs clickable while preserving the draft exactly", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  vi.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  const draft = "Portfolio: https://portfolio.example.test/project. Contact information is confirmed.";
+  expect(openCoverLetterPrintView(draft)).toBe(true);
+  const main = frame.contentDocument!.querySelector("main")!;
+  expect(main.textContent).toBe(draft);
+  expect(main.querySelector("a")?.getAttribute("href")).toBe("https://portfolio.example.test/project");
+});
+
+it("prints rendered résumé structure, Unicode identity, and only safe links without changing the preview", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  vi.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  const content = document.createElement("div");
+  content.innerHTML = '<h1>Zoë 李</h1><ul><li>العربية</li><li>हिन्दी</li></ul>' +
+    '<p><a href="https://portfolio.example.test/project">Portfolio</a> https://example.test/site. ' +
+    '<a href="javascript:alert(1)">Unsafe link text</a></p>';
+  const previewHtml = content.innerHTML;
+  expect(openResumePrintView(content)).toBe(true);
+  const main = frame.contentDocument!.querySelector("main")!;
+  expect(main.textContent).toBe(content.textContent);
+  expect(main.querySelector("h1")).toHaveAttribute("dir", "auto");
+  expect(main.querySelectorAll("li")).toHaveLength(2);
+  expect(Array.from(main.querySelectorAll("a[href]"), (link) => link.getAttribute("href"))).toEqual([
+    "https://portfolio.example.test/project", "https://example.test/site",
+  ]);
+  expect(content.innerHTML).toBe(previewHtml);
 });
